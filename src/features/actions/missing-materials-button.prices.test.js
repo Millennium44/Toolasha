@@ -53,7 +53,7 @@ vi.mock('../../core/data-manager.js', () => ({
 }));
 vi.mock('../../core/config.js', () => ({
     default: {
-        getSetting: (key) => state.settings[key] ?? false,
+        getSetting: (key) => state.settings[key] ?? key === 'actions_missingMaterialsButton_countOrders',
         getSettingValue: (key, fallback) => state.settings[key] ?? fallback,
         onSettingChange: () => () => {},
     },
@@ -401,6 +401,61 @@ describe('units already on order', () => {
     });
 });
 
+describe('open orders not counted', () => {
+    const OFF = { actions_missingMaterialsButton_countOrders: false };
+    const orderSwitch = (level = 0) => tabFor(CHEESE, level).querySelector('[data-mwi-order-switch]');
+
+    test.each([
+        ['an order placed after the bill opened', line(), [order(20)], 0, 'Missing: 20', 20],
+        ['a bill netted by its caller', line({ count: 5, onOrder: 15 }), [order(15)], 0, 'Missing: 20', 20],
+        [
+            'an enhanced line, whose bought and uncollected unit still counts',
+            line({ count: 3, enhancementLevel: 7 }),
+            [order(2, { enhancementLevel: 7, filledQuantity: 1, unclaimedItemCount: 1 })],
+            7,
+            'Missing: 2 · 1 on order',
+            2,
+        ],
+    ])('setting off: %s', async (_name, billLine, rows, level, text, quantity) => {
+        state.settings = { ...state.settings, ...OFF };
+        state.listings = rows;
+        await open([billLine]);
+        expect(badge(CHEESE, level)).toBe(text);
+        expect(orderSwitch(level)).toBeNull();
+        await press(CHEESE, level);
+        expect(armedQuantity()).toBe(quantity);
+    });
+
+    test('a press on the words switches one line off and on, and does not open the item', async () => {
+        state.listings = [order(15)];
+        await open([line({ count: 5, onOrder: 15 })]);
+        listings([order(15), order(3)]);
+        expect(badge(CHEESE)).toBe('Missing: 2 · 3 on order');
+
+        orderSwitch().click();
+        await vi.advanceTimersByTimeAsync(1500);
+        expect(badge(CHEESE)).toBe('Missing: 20 · order not counted');
+        expect(tabFor(CHEESE).hasAttribute('data-on-order')).toBe(false);
+        expect(state.opened).toEqual([]);
+        expect(armedQuantity()).toBeUndefined();
+
+        // A redraw keeps it, and a press of the tab fills everything
+        listings([order(15), order(3)]);
+        await press();
+        expect(armedQuantity()).toBe(20);
+
+        closeForm();
+        orderSwitch().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+        expect(badge(CHEESE)).toBe('Missing: 2 · 3 on order');
+        expect(armedQuantity()).toBe(2);
+
+        // A new bill starts with every line counted again
+        orderSwitch().click();
+        await open([line()]);
+        expect(badge(CHEESE)).toBe('Missing: 2 · 18 on order');
+    });
+});
+
 describe('a priced buy listing', () => {
     test('opens the buy listing with price and amount, and presses nothing', async () => {
         book({ bids: [[900]] });
@@ -718,7 +773,7 @@ describe('the arming ends with its need', () => {
         listings([order(20, { price: 1 })]);
         await press();
         expect(state.toasts).toEqual([
-            'All 20 are on order (20 at 1), so nothing was filled. Type an amount to order more',
+            'All 20 are on order (20 at 1), so nothing was filled. Type an amount to order more, or press "On order" to fill them',
         ]);
         await byHand();
         expect(state.bestPriceClicks).toBe(1);

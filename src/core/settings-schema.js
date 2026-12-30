@@ -891,6 +891,16 @@ export const settingsGroups = {
                 help: 'When enabled, missing materials calculation only considers current action request, ignoring materials already reserved by queued actions. Default (off) accounts for queue.',
                 requires: 'actions_missingMaterialsButton',
             },
+            actions_missingMaterialsButton_countOrders: {
+                id: 'actions_missingMaterialsButton_countOrders',
+                label: 'Missing materials: count my open buy orders',
+                type: 'checkbox',
+                default: true,
+                // On is how the tabs already behaved, so "new settings start turned off" leaves it on
+                keepsBehavior: true,
+                help: 'Units on your open buy orders are not filled in again; press "On order" on a tab to skip that for one item. Off: tabs ask for the full missing amount. Items bought and waiting to be collected always count.',
+                requires: 'actions_missingMaterialsButton',
+            },
             actions_budgetCalculator: {
                 id: 'actions_budgetCalculator',
                 needsPrices: true,

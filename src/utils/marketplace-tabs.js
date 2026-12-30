@@ -187,6 +187,8 @@ const POLL_MS = 3000;
  *   `data-mwi-tab-owner` so `removeMaterialTabs({ owner })` can clear this caller's
  *   tabs without also clearing every other feature's — see that function's doc for
  *   why an owner-less tab is still swept by an owner-less (global) clear.
+ * @param {Function} [options.onToggleOrders] - Called with `material` when the "on order" words of a line with
+ *   `orderSwitch` are pressed. That press does nothing else
  * @returns {HTMLElement} Created tab element
  */
 /**
@@ -267,9 +269,28 @@ export function materialTabName(material) {
     return level > 0 && !titleCase.endsWith(` +${level}`) ? `${titleCase} +${level}` : titleCase;
 }
 
+const ORDER_SWITCH = '[data-mwi-order-switch]';
+
+/**
+ * The words of a status line that switch the line's open orders off and on again. The padding is the tap area; the
+ * matching negative margin keeps the tab its height.
+ */
+function orderSwitch(material, text) {
+    if (!material.orderSwitch) return text;
+    const title = material.ordersOff
+        ? 'Press to count your buy orders for this item again'
+        : 'Press to stop counting your buy orders for this item on this list';
+    return (
+        `<span data-mwi-order-switch role="button" tabindex="0" title="${title}" style="display:inline-block; ` +
+        'position:relative; padding:8px 6px 12px; margin:-8px -6px -12px; cursor:pointer; ' +
+        `text-decoration:underline dotted;">${text}</span>`
+    );
+}
+
 /**
  * The colored status line of a material tab. `orderedUnits` is how many of the missing units are already on the
- * player's own buy orders, for a line that counts them.
+ * player's own buy orders, for a line that counts them. `orderSwitch` makes the words about orders pressable, and
+ * `ordersOff` says open orders are being left out.
  * @param {Object} material - A material line
  * @returns {{statusColor: string, statusText: string}}
  */
@@ -280,16 +301,19 @@ function materialStatus(material) {
     }
     const ordered = material.orderedUnits || 0;
     if (ordered >= material.missing) {
-        return { statusColor: '#60a5fa', statusText: `On order: ${formatWithSeparator(material.missing)}` };
+        const words = `On order: ${formatWithSeparator(material.missing)}`;
+        return { statusColor: '#60a5fa', statusText: orderSwitch(material, words) };
     }
     // Show queued amount if any materials are reserved by queue
     const queuedText = material.queued > 0 ? ` (${formatWithSeparator(material.queued)} Q'd)` : '';
-    const orderedText = ordered > 0 ? ` · ${formatWithSeparator(ordered)} on order` : '';
+    const orderedText = ordered > 0 ? ` · ${orderSwitch(material, `${formatWithSeparator(ordered)} on order`)}` : '';
+    const offText = material.ordersOff ? ` · ${orderSwitch(material, 'order not counted')}` : '';
     return {
         statusColor: '#ef4444',
         statusText:
             `Missing: ${formatWithSeparator(material.missing - ordered)}${queuedText}${orderedText}` +
-            missingCostSuffix(material),
+            missingCostSuffix(material) +
+            offText,
     };
 }
 
@@ -354,6 +378,12 @@ export function createMaterialTab(material, referenceTab, onClickCallback, optio
         e.preventDefault();
         e.stopPropagation();
 
+        if (e.target.closest?.(ORDER_SWITCH)) {
+            // The second click of a double click would only switch it back
+            if (!(e.detail > 1)) options.onToggleOrders?.(material);
+            return;
+        }
+
         if (!material.isTradeable) {
             // Not tradeable - do nothing
             return;
@@ -363,6 +393,16 @@ export function createMaterialTab(material, referenceTab, onClickCallback, optio
         if (onClickCallback) {
             onClickCallback(e, material);
         }
+    });
+
+    tab.addEventListener('keydown', (e) => {
+        if ((e.key !== 'Enter' && e.key !== ' ') || !e.target.closest?.(ORDER_SWITCH)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        if (e.repeat) return;
+        options.onToggleOrders?.(material);
+        // The redraw replaced the words that had focus
+        tab.querySelector(ORDER_SWITCH)?.focus();
     });
 
     attachDismissButton(tab, material, options.onDismiss);

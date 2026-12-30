@@ -45,7 +45,7 @@ vi.mock('../../core/data-manager.js', () => ({
 }));
 vi.mock('../../core/config.js', () => ({
     default: {
-        getSetting: (key) => state.settings[key] ?? false,
+        getSetting: (key) => state.settings[key] ?? key === 'actions_missingMaterialsButton_countOrders',
         getSettingValue: (key, fallback) => fallback,
         onSettingChange: () => () => {},
     },

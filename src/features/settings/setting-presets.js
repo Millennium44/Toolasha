@@ -450,6 +450,7 @@ const GUILD_EXTRAS = [
  * @type {Object<string, string>}
  */
 export const LEFT_OUT = {
+    actions_missingMaterialsButton_countOrders: 'how a player shops around their own orders; a preset leaves it',
     inventory_queueDots: 'marks icons, so off until the player asks for it; no preset turns it on',
     ironCowFarm: 'a mode helper for Iron Cow; a preset must not decide it',
     notifications_trialGearGuard: 'needs TrialMaxxing, which the player may not run; a preset leaves it as it is',
