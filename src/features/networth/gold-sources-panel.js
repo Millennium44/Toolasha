@@ -2177,10 +2177,21 @@ goldSourcesPanel.openModal = async function openModal() {
     if (loadingPromise) await loadingPromise;
 };
 
-/** Close the panel, forgetting whatever was on screen. */
-goldSourcesPanel.closeModal = function closeModal() {
-    goldSourcesPanel.hide();
+/**
+ * Close the panel, forgetting whatever was on screen.
+ * @param {{remember?: boolean}} [options] - `remember: false` for a teardown, which is not the player closing it
+ */
+goldSourcesPanel.closeModal = function closeModal(options) {
+    goldSourcesPanel.hide(options);
 };
+
+// Turning the feature off is the player closing the panel. It is recorded here, since the teardown is not
+// remembered and a panel left recorded as open would come back with the feature off.
+for (const key of ['networth', 'networth_goldSources']) {
+    config.onSettingChange?.(key, (on) => {
+        if (!on) goldSourcesPanel.closeModal();
+    });
+}
 
 /**
  * Open the panel, or close it if it is already open.

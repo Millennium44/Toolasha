@@ -366,6 +366,9 @@ const PROGRESS_FILL_START = 'rgba(74, 158, 255, 0.2)';
 const GAME_BTN_CSS = `background:${BUTTON_LOOK.primary.rest}; color:${GAME_COLORS.text}; border:none; border-radius:var(--radius-sm, 0.25rem); font-weight:600; cursor:pointer; font-family:inherit;`;
 const GAME_BTN_HOVER = `onmouseover="this.style.background='${BUTTON_LOOK.primary.hover}'" onmouseout="this.style.background='${BUTTON_LOOK.primary.rest}'"`;
 
+/** Between a comparison row's two crosses; only the touch stylesheet shows it */
+const HISTORY_CROSS_GAP = '<td class="mwi-csim-cross-gap" style="display:none;"></td>';
+
 /** Storage key for the remembered Upgrade-tab candidate sets */
 const UPGRADE_MODES_KEY = 'combatSimUpgradeModes';
 const UPGRADE_COLUMNS_KEY = 'combatSimUpgradeColumns';
@@ -14238,6 +14241,7 @@ class CombatSimUI {
         html += '<th style="text-align:right; padding:2px 4px;">XP/hr</th>';
         if (hasDungeon) html += '<th style="text-align:right; padding:2px 4px;">Success</th>';
         html += '<th style="width:20px;"></th>';
+        html += '<th class="mwi-csim-cross-gap" style="display:none;"></th>';
         html += '<th style="width:20px;"></th>';
         html += '</tr>';
 
@@ -14284,6 +14288,7 @@ class CombatSimUI {
                 '</td>';
         }
         html += '<td></td>';
+        html += HISTORY_CROSS_GAP;
         html +=
             '<td style="text-align:center; padding:2px; cursor:pointer; color:' +
             GAME_COLORS.textDim +
@@ -14372,6 +14377,7 @@ class CombatSimUI {
                 ';" data-remove-comparison="' +
                 idx +
                 '" title="Remove from comparison">×</td>';
+            html += HISTORY_CROSS_GAP;
             html +=
                 '<td style="text-align:center; padding:2px; cursor:pointer; color:' +
                 GAME_COLORS.textDim +
