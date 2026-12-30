@@ -127,12 +127,6 @@ const OWN_FIELDS = [
 export const isRuleId = (id) => typeof id === 'string' && /^[a-z-]{1,32}$/.test(id);
 
 /**
- * @returns {boolean} Whether a tab fills by mark. Any non-empty id counts, so one this build cannot read leaves the
- *   tab waiting rather than acting on its stored items
- */
-export const isRuleTab = (tab) => typeof tab?.rule === 'string' && tab.rule !== '';
-
-/**
  * When a tab's OWN fields last changed: its name, its color and the order of its children.
  *
  * `updatedAt` dates every edit to a tab and to any tab under it, since an edit to a nested tab still stamps each

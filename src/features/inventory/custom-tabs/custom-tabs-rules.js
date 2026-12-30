@@ -18,7 +18,6 @@ import {
     getAssignedItemSet,
     getBaseHrid,
     isRuleId,
-    isRuleTab,
     shownTabEntries,
 } from './custom-tabs-data.js';
 
@@ -116,6 +115,25 @@ dataManager.on?.('character_switching', () => {
     version += 1;
 });
 
+/**
+ * @returns {boolean} Whether a tab fills by mark. Any non-empty id counts, so one this build cannot read leaves the
+ *   tab waiting rather than acting on its stored items
+ */
+export const isRuleTab = (tab) => typeof tab?.rule === 'string' && tab.rule !== '';
+
+/** @returns {Set<string>} Every key the rule tabs of a resolved view hold */
+export function markedKeys(view) {
+    const keys = new Set();
+    const walk = (tabs) => {
+        for (const tab of tabs || []) {
+            if (isRuleTab(tab)) for (const key of tab.items) keys.add(key);
+            walk(tab.children);
+        }
+    };
+    walk(view?.tabs);
+    return keys;
+}
+
 /** @returns {boolean} Whether any tab, nested ones included, fills by mark */
 export const hasRuleTab = (tabs) => (tabs || []).some((tab) => isRuleTab(tab) || hasRuleTab(tab.children));
 
@@ -189,6 +207,13 @@ export function actableEntries(config, tabId, { drawn, live, topTabPriority }) {
 export function tabSellSets(config, tabId, { drawn, live, topTabPriority }) {
     const found = findTab(config, tabId);
     if (!found) return null;
+    if (!hasRuleTab(config.tabs)) {
+        return {
+            tab: found.tab,
+            tabItems: collectTabItems(found.tab),
+            aboveItems: collectItemsAboveTab(config, tabId),
+        };
+    }
     const sets = (rules) => {
         const view = resolveRuleTabs(config, rules, topTabPriority);
         const tab = findTab(view, tabId).tab;
@@ -198,7 +223,7 @@ export function tabSellSets(config, tabId, { drawn, live, topTabPriority }) {
         };
     };
     let { tabItems, aboveItems } = sets(live);
-    if (drawn !== undefined && hasRuleTab(config.tabs)) {
+    if (drawn !== undefined) {
         const seen = sets(drawn);
         tabItems = new Set([...tabItems].filter((key) => seen.tabItems.has(key)));
         aboveItems = new Set([...aboveItems, ...seen.aboveItems]);

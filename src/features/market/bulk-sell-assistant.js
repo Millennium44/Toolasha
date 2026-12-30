@@ -61,12 +61,8 @@ import {
 import { listingAutoFillStrategy } from '../../utils/pricing-side-select.js';
 import { captureOwner, stillOurs, noteTeardown } from '../../utils/init-ownership.js';
 import marketAPI from '../../api/marketplace.js';
-import {
-    loadConfig as loadTabConfig,
-    findTab,
-    collectTabItems,
-    collectItemsAboveTab,
-} from '../inventory/custom-tabs/custom-tabs-data.js';
+import { loadConfig as loadTabConfig, findTab } from '../inventory/custom-tabs/custom-tabs-data.js';
+import { hasRuleTab, liveRules, tabSellSets } from '../inventory/custom-tabs/custom-tabs-rules.js';
 import marketplaceShortcuts from './marketplace-shortcuts.js';
 import { navigateToMarketplace, insertTabInOrder } from '../../utils/marketplace-tabs.js';
 import { createMutationWatcher } from '../../utils/dom-observer-helpers.js';
@@ -1007,17 +1003,38 @@ class BulkSellAssistant {
     }
 
     /**
-     * What a run on a tab sells from: the tab's items (child tabs included), less those of any tab above it.
+     * What a run on a tab sells from: the tab's items (child tabs included), less those of any tab above it. A tab
+     * that fills by mark holds what its rule names, both as the tabs are drawn and by the live rules.
      * @returns {{tab: Object, tabItems: Set<string>, aboveItems: Set<string>}|null} Null when there is no such tab
      */
     _tabFilter(tabConfig, tabId) {
-        const found = findTab(tabConfig, tabId);
-        if (!found) return null;
-        return {
-            tab: found.tab,
-            tabItems: collectTabItems(found.tab),
-            aboveItems: collectItemsAboveTab(tabConfig, tabId),
-        };
+        const source = this._tabSource?.();
+        return tabSellSets(tabConfig, tabId, {
+            drawn: source?.characterId === dataManager.getCurrentCharacterId() ? source.drawnRules : undefined,
+            live: liveRules(),
+            topTabPriority: config.getSetting('inventoryTabs_topTabPriority'),
+        });
+    }
+
+    /**
+     * Whether the current step's item has left the tab this run sells from, as it stands now: a mark gone or moved,
+     * or the tab changed. Only with a tab that fills by mark; without one a run keeps the queue Start built.
+     * @returns {boolean}
+     */
+    _hasLeftTab() {
+        const run = this._runTab;
+        if (!run || !this.current) return false;
+        const tabConfig = this._liveTabConfig() ?? run.config;
+        if (!run.ruled && !hasRuleTab(tabConfig.tabs)) return false;
+        const filter = this._tabFilter(tabConfig, run.tabId);
+        if (!filter || (filter.tab.rule || null) !== run.rule) return true;
+        const key = holdKey(this.current.itemHrid, this.current.enhancementLevel);
+        return !filter.tabItems.has(key) || filter.aboveItems.has(key);
+    }
+
+    /** Skip the current entry because it is no longer in the run's tab. */
+    _skipLeftCurrent() {
+        this._skip('no longer in the tab');
     }
 
     /** Whether an inventory row is a stack a run could offer at all */
@@ -3412,6 +3429,10 @@ class BulkSellAssistant {
             this._skipFavoriteCurrent();
             return;
         }
+        if (this._hasLeftTab()) {
+            this._skipLeftCurrent();
+            return;
+        }
         if (this._isCurrentHeld()) {
             this._skipHeldCurrent();
             return;
@@ -3478,6 +3499,10 @@ class BulkSellAssistant {
             // wait would otherwise still sell, so it is checked again right before the press
             if (this._isCurrentFavorite()) {
                 this._skipFavoriteCurrent();
+                return;
+            }
+            if (this._hasLeftTab()) {
+                this._skipLeftCurrent();
                 return;
             }
             if (this._isCurrentHeld()) {
@@ -3638,6 +3663,14 @@ class BulkSellAssistant {
                 retract?.();
                 return;
             }
+            // The marks can move between the press and this task
+            if (this._hasLeftTab()) {
+                retract?.();
+                this._stopWatchingRefusal();
+                this._confirmedStep = null;
+                this._skipLeftCurrent();
+                return;
+            }
             const target = this._confirmTarget();
             let why = target.why || '';
             if (!why && Date.now() - clickedAt > PRESS_MAX_LAG_MS) {
@@ -3764,6 +3797,10 @@ class BulkSellAssistant {
             // wait would otherwise still sell, so it is checked again right before the press
             if (this._isCurrentFavorite()) {
                 this._skipFavoriteCurrent();
+                return;
+            }
+            if (this._hasLeftTab()) {
+                this._skipLeftCurrent();
                 return;
             }
             if (this._isCurrentHeld()) {
@@ -3918,7 +3955,9 @@ class BulkSellAssistant {
         let aboveItems = null;
         let watchedHrids = null;
         let tabName = '';
+        let waitingForMarks = false;
         const sourceId = this.selectedTabId;
+        this._runTab = null;
         if (sourceId === WATCHLIST_SOURCE) {
             watchedHrids = this._watchlistItems();
             tabName = 'Watchlist';
@@ -3954,6 +3993,14 @@ class BulkSellAssistant {
                 // assigned to any of them is never sold
                 ({ tabItems, aboveItems } = filter);
                 tabName = filter.tab.name;
+                const rule = filter.tab.rule || null;
+                waitingForMarks = rule !== null && !liveRules()?.has(rule);
+                this._runTab = {
+                    tabId: sourceId,
+                    rule,
+                    ruled: hasRuleTab(tabConfig.tabs),
+                    config: tabConfig,
+                };
             } catch (error) {
                 console.error('[BulkSellAssistant] Failed to load inventory tab config:', error);
                 this.statusNote = 'Could not load tab config';
@@ -4133,6 +4180,7 @@ class BulkSellAssistant {
 
         if (!this.queue.length) {
             this.statusNote = tabName ? `No tradable items in "${tabName}"` : 'No tradable items in inventory';
+            if (waitingForMarks) this.statusNote = `"${tabName}" is waiting for marks`;
             this.statusDetail = this._skipNote({ bare: true });
             this.state = 'idle';
             this._render();
@@ -4467,6 +4515,10 @@ class BulkSellAssistant {
         }
         if (this._isCurrentFavorite()) {
             this._skipFavoriteCurrent();
+            return true;
+        }
+        if (this._hasLeftTab()) {
+            this._skipLeftCurrent();
             return true;
         }
         if (this._isCurrentHeld()) {

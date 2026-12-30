@@ -76,6 +76,7 @@ import {
     findTab,
     getAssignedItemSet,
     shownTabEntries,
+    setTabRule,
     tabClaimPlan,
     addLoadoutBinding,
     syncLoadoutBinding,
@@ -88,6 +89,16 @@ import {
     stampItems,
     LINEBREAK_HRID,
 } from './custom-tabs-data.js';
+import {
+    actableEntries,
+    hasRuleTab,
+    isRuleTab,
+    liveRules,
+    markedKeys,
+    onRulesChange,
+    resolveRuleTabs,
+    rulesVersionNow,
+} from './custom-tabs-rules.js';
 import { markToolashaSurface } from '../../../utils/surface-marker.js';
 import { otherBeltHrid, resolveStoredHrid, withBeltAliases } from '../../../utils/talisman-belt-aliases.js';
 
@@ -129,6 +140,23 @@ function levelKeys(tileMap) {
     }
     levelKeyCache.set(tileMap, levels);
     return levels;
+}
+
+/** How long after a finger leaves the bag the drawn marks still hold */
+const TOUCH_HOLD_MS = 1500;
+
+/**
+ * The tiles of one exact level a rule key names: a bare hrid is level 0 alone, where a hand tab's takes every level.
+ * @param {string} key
+ * @param {Map<string, HTMLElement[]>} tileMap - Only read
+ * @returns {HTMLElement[]}
+ */
+function exactTiles(key, tileMap) {
+    const hrid = resolveStoredHrid(key, (other) => tileMap.has(other));
+    const entries = tileMap.get(hrid) || [];
+    if (/\+\d+$/.test(hrid)) return entries;
+    const levelled = new Set((levelKeys(tileMap).get(hrid) ?? []).flatMap((level) => tileMap.get(level) || []));
+    return entries.filter((tile) => !levelled.has(tile));
 }
 
 /**
@@ -921,7 +949,10 @@ export function rollupTiles(tab, tileMap) {
     const collect = (node) => {
         for (const hrid of node.items) {
             if (hrid === LINEBREAK_HRID) continue;
-            for (const tile of tileMap.get(resolveStoredHrid(hrid, (key) => tileMap.has(key))) || []) counted.add(tile);
+            const tiles = isRuleTab(node)
+                ? exactTiles(hrid, tileMap)
+                : tileMap.get(resolveStoredHrid(hrid, (key) => tileMap.has(key))) || [];
+            for (const tile of tiles) counted.add(tile);
         }
         for (const child of node.children) collect(child);
     };
@@ -959,8 +990,7 @@ const PULL_READ_BACKOFF_MS = 400;
  * nothing in the tab suits it.
  */
 function walkHeaderButton(ui, tab, { field, walk: getWalk, has, className, label, title }) {
-    const entries = () =>
-        shownTabEntries(ui._config, tab, { topTabPriority: config.getSetting('inventoryTabs_topTabPriority') });
+    const entries = () => ui._walkEntries(tab);
     try {
         if (tab[field] !== true) return null;
         const walk = getWalk();
@@ -982,7 +1012,12 @@ function walkHeaderButton(ui, tab, { field, walk: getWalk, has, className, label
     button.addEventListener('click', (event) => {
         // The header's own click opens and closes the tab; the game's popups close on a press outside them
         event.stopPropagation();
-        const result = getWalk()?.start({ tabId: tab.id, anchor: button, ...ui._asShown(tab, entries()) });
+        const result = getWalk()?.start({
+            tabId: tab.id,
+            anchor: button,
+            ...ui._asShown(tab, entries()),
+            ...ui._walkGuard(tab),
+        });
         if (result && !result.started && result.message) {
             button.textContent = result.message;
             setTimeout(() => {
@@ -993,6 +1028,9 @@ function walkHeaderButton(ui, tab, { field, walk: getWalk, has, className, label
     return button;
 }
 
+/** @returns {boolean} Whether the tab with this id fills by mark */
+const isRuleAt = (config, tabId) => Boolean(tabId && config) && isRuleTab(findTab(config, tabId)?.tab);
+
 /**
  * Whether a tab's tiles stand in alchemy order: it asks to, and has no line breaks (such a section keeps the
  * player's arrangement, as under the value sort).
@@ -1002,7 +1040,8 @@ function walkHeaderButton(ui, tab, { field, walk: getWalk, has, className, label
  */
 function ordersByAlchemy(config, tabId) {
     const tab = tabId && config ? findTab(config, tabId)?.tab : null;
-    return isAlchemySorted(tab) && !tab.items.includes(LINEBREAK_HRID);
+    // A rule tab's stored line breaks are not drawn
+    return isAlchemySorted(tab) && (isRuleTab(tab) || !tab.items.includes(LINEBREAK_HRID));
 }
 
 export default class CustomTabsUI {
@@ -1024,6 +1063,10 @@ export default class CustomTabsUI {
         this._openEpoch = Math.random().toString(36).slice(2);
         this._openToggles = new Map();
         this._openAllToggles = 0;
+        // The supplied rules as the tabs are drawn from them, held while the player is on the bag
+        this._drawn = undefined;
+        this._lastTouchEnd = 0;
+        this._touching = false;
         // Bumped by every `_reloadForCurrentCharacter`; only the newest reload
         // is allowed to set `_configCharId`, and it always does
         this._reloadGeneration = 0;
@@ -1118,12 +1161,17 @@ export default class CustomTabsUI {
         this._configCharId = charId;
         this._storedNativeTabPending = true;
         this._unlistenPulls = onSyncPullApplied((written) => this._adoptPulledConfig(written));
+        this._unregisterHandlers.push(
+            onRulesChange(() => this._onRulesChange()),
+            () => this._unbindRulesHold?.()
+        );
         const assistant = bulkSellAssistant();
         if (assistant) {
             this._unregisterHandlers.push(
                 assistant.setTabConfigSource(() => ({
                     characterId: this._configCharId,
                     config: this._config,
+                    drawnRules: this._drawnRules(),
                     why: this._sellRefusal(),
                 })),
                 assistant.onReadyChange((ready) => this._onBulkSellReady(ready))
@@ -1345,6 +1393,7 @@ export default class CustomTabsUI {
         this._isActive = false;
         this._configCharId = null;
         this._configRead = false;
+        this._drawn = undefined;
     }
 
     /**
@@ -1503,8 +1552,138 @@ export default class CustomTabsUI {
         return true;
     }
 
+    // -----------------------------------------------------------------------
+    // Tabs that fill by mark
+    // -----------------------------------------------------------------------
+
+    /** Whether the player is on the bag (mouse over it, a drag, a touch just made), so nothing may move */
+    _bagHeld() {
+        return (
+            (!hasCoarsePointer() && Boolean(this._invContainer?.matches(':hover'))) ||
+            this._touching ||
+            Date.now() - this._lastTouchEnd < TOUCH_HOLD_MS ||
+            Boolean(this._isDragging())
+        );
+    }
+
+    /**
+     * Take the supplied rules in for drawing, unless the player is on the bag.
+     * @param {boolean} [force] - Nothing is on screen to hold still
+     * @returns {boolean} Whether what is drawn from changed
+     */
+    _adoptRules(force = false) {
+        const characterId = dataManager.getCurrentCharacterId();
+        const version = rulesVersionNow();
+        const drawn = this._drawn;
+        if (drawn?.characterId === characterId) {
+            if (drawn.version === version || (!force && this._bagHeld())) return false;
+        }
+        this._drawn = { characterId, version, rules: liveRules() };
+        return true;
+    }
+
+    /** @returns {?Map|undefined} The rules the tabs are drawn from; undefined when none have been drawn */
+    _drawnRules() {
+        return this._drawn && this._drawn.characterId === dataManager.getCurrentCharacterId()
+            ? this._drawn.rules
+            : undefined;
+    }
+
+    /** The layout as drawn: rule tabs holding their rule's keys. The stored config, which edits go to, otherwise */
+    _view() {
+        if (!hasRuleTab(this._config?.tabs)) return this._config;
+        const drawn = this._drawnRules();
+        return resolveRuleTabs(
+            this._config,
+            drawn === undefined ? liveRules() : drawn,
+            config.getSetting('inventoryTabs_topTabPriority')
+        );
+    }
+
+    _onRulesChange() {
+        if (!this._isActive) {
+            this._adoptRules(true);
+            return;
+        }
+        if (!this._adoptRules() || !hasRuleTab(this._config?.tabs) || this._deferWhileHidden()) return;
+        this._applyLayout().catch((error) => console.error('[CustomTabs] Redrawing for new marks failed:', error));
+    }
+
+    /** The player has let go of the bag: draw what arrived meanwhile */
+    _releaseRules() {
+        if (this._drawn && this._drawn.version !== rulesVersionNow()) this._onRulesChange();
+    }
+
+    /** @param {HTMLElement} invContainer */
+    _watchRulesHold(invContainer) {
+        if (this._rulesHoldBound === invContainer) return;
+        this._unbindRulesHold?.();
+        let timer = null;
+        const down = () => {
+            clearTimeout(timer);
+            this._touching = true;
+        };
+        const up = () => {
+            this._touching = false;
+            this._lastTouchEnd = Date.now();
+            clearTimeout(timer);
+            timer = setTimeout(() => this._releaseRules(), TOUCH_HOLD_MS);
+        };
+        const left = () => this._releaseRules();
+        const passive = { passive: true };
+        invContainer.addEventListener('touchstart', down, passive);
+        invContainer.addEventListener('touchend', up, passive);
+        invContainer.addEventListener('touchcancel', up, passive);
+        invContainer.addEventListener('mouseleave', left);
+        this._rulesHoldBound = invContainer;
+        this._unbindRulesHold = () => {
+            clearTimeout(timer);
+            this._touching = false;
+            invContainer.removeEventListener('touchstart', down);
+            invContainer.removeEventListener('touchend', up);
+            invContainer.removeEventListener('touchcancel', up);
+            invContainer.removeEventListener('mouseleave', left);
+            this._rulesHoldBound = null;
+            this._unbindRulesHold = null;
+        };
+    }
+
+    /** The entries a button may act on: held by the tab both as drawn and by the live rules */
+    _walkEntries(tab) {
+        const topTabPriority = config.getSetting('inventoryTabs_topTabPriority');
+        if (!hasRuleTab(this._config?.tabs)) return shownTabEntries(this._config, tab, { topTabPriority });
+        return actableEntries(this._config, tab.id, {
+            drawn: this._drawnRules(),
+            live: liveRules(),
+            topTabPriority,
+        });
+    }
+
+    /**
+     * What a walk is started with so it never acts on an item that has left its tab: asked again before every act.
+     * With no rule tab, at the start or since, a walk keeps the list it started with.
+     * @param {Object} tab
+     * @returns {{allows: function(string): boolean}}
+     */
+    _walkGuard(tab) {
+        const characterId = this._configCharId;
+        const ruled = hasRuleTab(this._config?.tabs);
+        return {
+            allows: (hrid) => {
+                if (!ruled && !hasRuleTab(this._config?.tabs)) return true;
+                if (this._configCharId !== characterId || !this._isConfigForCurrentCharacter()) return false;
+                // As the tab stands now: switched to or from a rule, or deleted, since the start
+                const now = findTab(this._config, tab.id)?.tab;
+                if (!now) return false;
+                const held = new Set(this._walkEntries(now));
+                return held.has(resolveStoredHrid(hrid, (key) => held.has(key)));
+            },
+        };
+    }
+
     /** Redraw a pulled config that arrived mid-drag, now the drag has ended. */
     _flushPullRelayout() {
+        this._releaseRules();
         if (!this._relayoutAfterDrag || this._isDragging()) return;
         this._relayoutAfterDrag = false;
         if (!this._isActive) return;
@@ -1589,6 +1768,7 @@ export default class CustomTabsUI {
         // all left a zero-size cache that short-circuits the check outright),
         // while the levels it does carry are the departed character's.
         this._boundBaseHrids = null;
+        this._drawn = undefined;
 
         // The headers encode the departed character's tabs and their order
         // values, so they are torn down rather than updated — the same path the
@@ -2479,7 +2659,7 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
      */
     _headerPlan() {
         return JSON.stringify([
-            this._config?.tabs || [],
+            this._view()?.tabs || [],
             config.getSetting('inventoryTabs_showUnorganized'),
             config.getSetting('inventoryTabs_topTabPriority'),
         ]);
@@ -2508,10 +2688,15 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
 
         this._invContainer = invContainer;
 
-        // Every hrid any tab asks for, this pass. `_claimTilesForHrid` needs it to
+        this._adoptRules();
+        const view = this._view();
+        if (hasRuleTab(this._config?.tabs)) this._watchRulesHold(invContainer);
+
+        // Every hrid any hand tab asks for, this pass. `_claimTilesForHrid` needs it to
         // tell an enhancement level a tab actually named from one that merely
-        // exists in the inventory.
-        this._assignedHrids = getAssignedItemSet(this._config);
+        // exists in the inventory. A rule tab's claims are exact and reserve nothing
+        this._assignedHrids = getAssignedItemSet(resolveRuleTabs(this._config, null, true));
+        this._markedKeys = markedKeys(view);
 
         // Add the active class — this makes Inventory_items a flex container,
         // applies display:contents to category wrappers, hides category labels,
@@ -2604,7 +2789,7 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
                 this._injectedEls.push(empty);
             } else {
                 this._allClaimedHrids = new Set();
-                orderCounter = this._injectAccordionHeaders(invContainer, this._config.tabs, 0, tileMap, orderCounter);
+                orderCounter = this._injectAccordionHeaders(invContainer, view.tabs, 0, tileMap, orderCounter);
             }
 
             // getSetting (not getSettingValue) so a character switch, which clears
@@ -2707,6 +2892,7 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
             if (this._tilePlacement(tile) !== drawn.placements[i]) return false;
         }
         this._refreshAlchemyPicks(invContainer);
+        this._adoptRules();
         return this._layoutInputs() === drawn.inputs && this._sortOrderHolds();
     }
 
@@ -3045,7 +3231,7 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
         }
 
         // Show tiles for open tabs, assigning order values after their header
-        this._applyTileOrderForTabs(this._config.tabs, tileMap, headerOrderMap);
+        this._applyTileOrderForTabs(this._view().tabs, tileMap, headerOrderMap);
 
         // Handle unorganized bucket
         const unorgHeader = invContainer.querySelector('.toolasha-ct-unorg-header');
@@ -3084,7 +3270,7 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
                             currentOrder++;
                             lbIndex++;
                         } else {
-                            for (const tile of this._claimTilesForHrid(hrid, tileMap)) {
+                            for (const tile of this._claimForTab(tab, hrid, tileMap)) {
                                 this._placeTile(tile, currentOrder++, tab.id);
                             }
                         }
@@ -3092,7 +3278,7 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
                 } else {
                     const sectionTiles = [];
                     for (const hrid of tab.items) {
-                        for (const tile of this._claimTilesForHrid(hrid, tileMap)) sectionTiles.push(tile);
+                        for (const tile of this._claimForTab(tab, hrid, tileMap)) sectionTiles.push(tile);
                     }
                     this._assignTileOrders(sectionTiles, headerOrder + 1, tab.id);
                 }
@@ -3105,7 +3291,7 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
                 const plan = tabClaimPlan(tab, config.getSetting('inventoryTabs_topTabPriority'));
                 if (plan.own) {
                     for (const hrid of tab.items) {
-                        if (hrid !== LINEBREAK_HRID) this._claimTilesForHrid(hrid, tileMap);
+                        if (hrid !== LINEBREAK_HRID) this._claimForTab(tab, hrid, tileMap);
                     }
                 }
                 // Remove children's items only.
@@ -3529,6 +3715,7 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
                 showUnorganized ||
                 assignedHrids.has(hrid) ||
                 assignedHrids.has(item.itemHrid) ||
+                this._markedKeys?.has(hrid) ||
                 (alias !== null &&
                     (assignedHrids.has(level > 0 ? `${alias}+${level}` : alias) || assignedHrids.has(alias)));
             if (isLayoutRelevant && !tileMap.has(hrid)) {
@@ -3658,6 +3845,25 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
     }
 
     /**
+     * The tiles a tab takes for one of its entries: a rule tab the exact level alone.
+     * @param {Object} tab
+     * @param {string} key
+     * @param {Map<string, HTMLElement[]>} tileMap
+     * @returns {HTMLElement[]}
+     */
+    _claimForTab(tab, key, tileMap) {
+        if (!isRuleTab(tab) || /\+\d+$/.test(key)) return this._claimTilesForHrid(key, tileMap);
+        const hrid = resolveStoredHrid(key, (other) => tileMap.has(other));
+        const claimed = exactTiles(hrid, tileMap);
+        if (claimed.length === 0) return claimed;
+        const taken = new Set(claimed);
+        const remaining = tileMap.get(hrid).filter((tile) => !taken.has(tile));
+        if (remaining.length > 0) tileMap.set(hrid, remaining);
+        else tileMap.delete(hrid);
+        return claimed;
+    }
+
+    /**
      * Lazy-build a name→hrid lookup map
      * @param {string} name
      * @returns {string|null}
@@ -3777,15 +3983,7 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
     _transmuteButton(tab) {
         try {
             if (tab.transmuteButton !== true) return null;
-            if (
-                !transmuteQueueWalk() ||
-                !hasTransmutableEntry(
-                    shownTabEntries(this._config, tab, {
-                        topTabPriority: config.getSetting('inventoryTabs_topTabPriority'),
-                    })
-                )
-            )
-                return null;
+            if (!transmuteQueueWalk() || !hasTransmutableEntry(this._walkEntries(tab))) return null;
         } catch (error) {
             console.error('[CustomTabs] Transmute check failed:', error);
             return null;
@@ -3800,10 +3998,12 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
             // The header's own click opens and closes the tab
             event.stopPropagation();
             const walk = transmuteQueueWalk();
-            const entries = shownTabEntries(this._config, tab, {
-                topTabPriority: config.getSetting('inventoryTabs_topTabPriority'),
+            const entries = this._walkEntries(tab);
+            const result = walk?.start({
+                tabName: tab.name,
+                entries: this._asShown(tab, entries).entries,
+                ...this._walkGuard(tab),
             });
-            const result = walk?.start({ tabName: tab.name, entries: this._asShown(tab, entries).entries });
             if (result && !result.started && !result.shown && result.message) {
                 button.textContent = result.message;
                 setTimeout(() => {
@@ -3953,6 +4153,8 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
             }, 0);
         });
         header.addEventListener('dragover', (e) => {
+            // A tab that fills by mark takes no tile
+            if (this._tileDragData && isRuleTab(tab)) return;
             e.preventDefault();
             e.dataTransfer.dropEffect = 'move';
             // Show different visual for tile drop vs tab reorder
@@ -4019,6 +4221,13 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
             countBadge.textContent = `(${configuredItemCount})`;
             countBadge.title = tabItemCountTooltip(configuredItemCount);
             rightGroup.appendChild(countBadge);
+        }
+        if (tab.waiting) {
+            const waiting = document.createElement('span');
+            waiting.className = 'toolasha-ct-section-count toolasha-ct-section-waiting';
+            waiting.textContent = 'Waiting for marks';
+            waiting.title = 'This tab fills by mark. Its items stay in their other tabs until the marks arrive';
+            rightGroup.appendChild(waiting);
         }
 
         header.appendChild(rightGroup);
@@ -4090,7 +4299,7 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
                         this._injectedEls.push(lb);
                     } else {
                         this._allClaimedHrids?.add(hrid);
-                        for (const tile of this._claimTilesForHrid(hrid, tileMap)) {
+                        for (const tile of this._claimForTab(tab, hrid, tileMap)) {
                             this._placeTile(tile, orderCounter++, tab.id);
                             sectionTiles.push(tile);
                         }
@@ -4100,7 +4309,7 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
                 // Collect all tiles, then sort by price and assign orders
                 for (const hrid of tab.items) {
                     this._allClaimedHrids?.add(hrid);
-                    for (const tile of this._claimTilesForHrid(hrid, tileMap)) sectionTiles.push(tile);
+                    for (const tile of this._claimForTab(tab, hrid, tileMap)) sectionTiles.push(tile);
                 }
             }
 
@@ -4121,8 +4330,8 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
                     // Skip items already claimed by a higher tab — not a DOM issue
                     if (this._allClaimedHrids?.has(hrid)) return false;
                     if (ownedHrids.has(hrid)) return true;
-                    // Base hrid matches any owned enhanced variant
-                    if (!/\+\d+$/.test(hrid)) {
+                    // Base hrid matches any owned enhanced variant, except in a rule tab, whose key is one level
+                    if (!isRuleTab(tab) && !/\+\d+$/.test(hrid)) {
                         for (const owned of ownedHrids) {
                             if (owned.startsWith(hrid + '+')) return true;
                         }
@@ -4175,7 +4384,7 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
             if (plan.own) {
                 for (const hrid of tab.items) {
                     if (hrid !== LINEBREAK_HRID) {
-                        this._claimTilesForHrid(hrid, tileMap);
+                        this._claimForTab(tab, hrid, tileMap);
                         this._allClaimedHrids?.add(hrid);
                     }
                 }
@@ -4194,7 +4403,7 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
      */
     _removeTilesFromMapForChildren(tabs, tileMap) {
         for (const tab of tabs) {
-            for (const hrid of tab.items) this._claimTilesForHrid(hrid, tileMap);
+            for (const hrid of tab.items) this._claimForTab(tab, hrid, tileMap);
             if (tab.children.length > 0) this._removeTilesFromMapForChildren(tab.children, tileMap);
         }
     }
@@ -4295,6 +4504,11 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
             const hrid = this._getHridFromTile(tile);
             if (!hrid) return;
             const sourceTabId = tile.dataset.toolashaTabId || '';
+            // A rule tab's tiles are not dragged: its rule says what it holds
+            if (isRuleAt(this._config, sourceTabId)) {
+                e.preventDefault();
+                return;
+            }
             const payload = JSON.stringify({ hrid, sourceTabId });
             e.dataTransfer.setData('application/x-toolasha-tile', payload);
             e.dataTransfer.effectAllowed = 'move';
@@ -4395,14 +4609,16 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
      * @returns {Array<{hrid: string, tiles: HTMLElement[]}>} deduped unorganized entries
      */
     _collectUnassignedTileEntries(tileMap) {
-        const assignedSet = getAssignedItemSet(this._config);
+        const assignedSet = getAssignedItemSet(resolveRuleTabs(this._config, null, true));
+        // Set by the layout pass
+        const marked = this._markedKeys ?? new Set();
         const remainingEntries = [];
         const seenTiles = new Set();
         for (const [hrid, tiles] of tileMap) {
             if (/\+\d+$/.test(hrid)) {
                 // Enhanced key still present means no tab claimed it; skip only if
                 // the exact enhanced hrid is assigned to a tab.
-                if (assignedSet.has(hrid)) continue;
+                if (assignedSet.has(hrid) || marked.has(hrid)) continue;
                 const fresh = tiles.filter((tile) => !seenTiles.has(tile));
                 if (fresh.length > 0) {
                     for (const tile of fresh) seenTiles.add(tile);
@@ -4417,7 +4633,7 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
                     const enhEl = tile.querySelector('[class*="Item_enhancementLevel"]');
                     const level = enhEl ? parseInt(enhEl.textContent.trim().replace('+', ''), 10) : 0;
                     const tileHrid = level > 0 ? `${hrid}+${level}` : hrid;
-                    return !assignedSet.has(tileHrid);
+                    return !assignedSet.has(tileHrid) && !marked.has(tileHrid);
                 });
                 if (unassignedTiles.length > 0) {
                     for (const tile of unassignedTiles) seenTiles.add(tile);
@@ -4519,7 +4735,8 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
      */
     async _onTileDropOnTab(hrid, sourceTabId, targetTabId) {
         this._refusedReorder = false; // Dropped somewhere that takes it: nothing to explain
-        if (sourceTabId === targetTabId) return;
+        if (sourceTabId === targetTabId || isRuleAt(this._config, sourceTabId) || isRuleAt(this._config, targetTabId))
+            return;
         let newConfig;
         if (!sourceTabId) {
             // From unorganized → add to target tab
@@ -4543,7 +4760,7 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
      */
     async _onTileDropOnUnorganized(hrid, sourceTabId) {
         this._refusedReorder = false;
-        if (!sourceTabId) return;
+        if (!sourceTabId || isRuleAt(this._config, sourceTabId)) return;
         const newConfig = removeItem(this._config, sourceTabId, hrid);
         this._config = newConfig;
         this._removeInjectedEls();
@@ -4561,7 +4778,7 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
      * @param {boolean} insertAfter - true to insert after target, false for before
      */
     async _onTileReorder(tabId, draggedHrid, targetHrid, insertAfter) {
-        if (draggedHrid === targetHrid || ordersByAlchemy(this._config, tabId)) return;
+        if (draggedHrid === targetHrid || isRuleAt(this._config, tabId) || ordersByAlchemy(this._config, tabId)) return;
         const result = findTab(this._config, tabId);
         if (!result) return;
         const items = result.tab.items;
@@ -4626,12 +4843,15 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
                 <label>Color</label>
                 <div class="toolasha-ct-swatches"></div>
 
+                <div class="toolasha-ct-fill-row"></div>
+
                 <label class="toolasha-ct-transmute-opt"><input type="checkbox" class="toolasha-ct-transmute-cb"${tab.transmuteButton === true ? ' checked' : ''}> Show a Queue alchemy button (best action per item)</label>
                 <label class="toolasha-ct-transmute-opt toolasha-ct-alchsort-opt" style="margin-left:22px${tab.transmuteButton === true ? '' : ';display:none'}"><input type="checkbox" class="toolasha-ct-alchsort-cb"${tab.alchemySort === true ? ' checked' : ''}> Sort this tab by that profit, best first, real buyers ahead</label>
                 <label class="toolasha-ct-transmute-opt"><input type="checkbox" class="toolasha-ct-loot-cb"${tab.openLootButton === true ? ' checked' : ''}> Show an Open loot button</label>
                 <label class="toolasha-ct-transmute-opt"><input type="checkbox" class="toolasha-ct-books-cb"${tab.readBooksButton === true ? ' checked' : ''}> Show a Read books button</label>
                 <label class="toolasha-ct-transmute-opt"><input type="checkbox" class="toolasha-ct-sell-cb"${tab.sellButton === true ? ' checked' : ''}> Show a Bulk sell button</label>
 
+                <div class="toolasha-ct-editor-picks">
                 <label>Add Category <span class="toolasha-ct-addall-label"><input type="checkbox" class="toolasha-ct-addall-cb"${config.getSetting('inventoryTabs_categoryAddAll') ? ' checked' : ''}> All items</span></label>
                 <div class="toolasha-ct-categories"></div>
 
@@ -4649,6 +4869,7 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
                 <div class="toolasha-ct-assigned-list"></div>
                 <div style="margin-top:6px;">
                     <button class="toolasha-ct-add-linebreak-btn">+ Line Break</button>
+                </div>
                 </div>
             </div>
 
@@ -4804,6 +5025,7 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
         catFilter.addEventListener('change', doSearch);
 
         this._renderAssignedItems(modal.querySelector('.toolasha-ct-assigned-list'), tabId);
+        this._renderFill(modal, tabId);
 
         modal.querySelector('.toolasha-ct-add-linebreak-btn').addEventListener('click', () => {
             this._config = addLineBreak(this._config, tabId);
@@ -4861,6 +5083,67 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
             this._removeInjectedEls();
             this._applyLayout();
         });
+    }
+
+    /**
+     * The editor's "Fill" choice, offered while rules are supplied or the tab has one. A rule tab has no list to
+     * edit, so the item controls go away; the picked items stay stored.
+     * @param {HTMLElement} modal
+     * @param {string} tabId
+     */
+    _renderFill(modal, tabId) {
+        const tabNow = () => findTab(this._config, tabId)?.tab;
+        const showPicks = () => {
+            const display = isRuleTab(tabNow()) ? 'none' : '';
+            modal.querySelector('.toolasha-ct-editor-picks').style.display = display;
+            modal.querySelector('.toolasha-ct-clear-btn').style.display = display;
+        };
+        showPicks();
+        const tab = tabNow();
+        const supplied = [...(liveRules()?.values() ?? [])];
+        if (!tab || (!supplied.length && !isRuleTab(tab))) return;
+
+        const bound = () => Object.keys(tabNow()?.loadoutBindings ?? {}).length > 0;
+        const label = document.createElement('label');
+        label.textContent = 'Fill';
+        const select = document.createElement('select');
+        select.className = 'toolasha-ct-fill toolasha-select';
+        const option = (value, text) => {
+            const el = document.createElement('option');
+            el.value = value;
+            // The label and glyph come from another script: text only
+            el.textContent = text;
+            el.disabled = value !== '' && value !== tab.rule && bound();
+            select.appendChild(el);
+        };
+        option('', 'Items I pick');
+        for (const rule of supplied) {
+            option(rule.id, `By mark: ${rule.glyph ? `${rule.glyph} ` : ''}${rule.label}`);
+        }
+        if (isRuleTab(tab) && !supplied.some((rule) => rule.id === tab.rule)) {
+            option(tab.rule, `By mark: ${tab.rule} (no marks yet)`);
+        }
+        select.value = tab.rule || '';
+
+        const note = document.createElement('div');
+        note.className = 'toolasha-ct-fill-note';
+        note.style.cssText = 'font-size:11px;color:#888;';
+        const refused = 'A tab with loadouts cannot fill by mark.';
+        note.textContent = bound() ? refused : '';
+
+        select.addEventListener('change', () => {
+            this._config = setTabRule(this._config, tabId, select.value || null);
+            const now = tabNow()?.rule || '';
+            if (now !== select.value) {
+                select.value = now;
+                note.textContent = refused;
+                return;
+            }
+            this._save();
+            showPicks();
+            this._applyLayout();
+        });
+        modal.querySelector('.toolasha-ct-fill-row').append(label, select, note);
     }
 
     _renderSearchResults(container, query, tabId, categoryFilter) {
@@ -5858,6 +6141,7 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
         const renderRows = () => {
             panel.innerHTML = '';
             for (const { tab, depth } of this._flattenTabs(this._config.tabs)) {
+                if (isRuleTab(tab)) continue;
                 // Held under either belt name; removeItem takes off whichever the tab stores
                 const alreadyAdded = tab.items.includes(resolveStoredHrid(itemHrid, (key) => tab.items.includes(key)));
                 const btn = document.createElement('button');

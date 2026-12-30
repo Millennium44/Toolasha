@@ -49,6 +49,7 @@ vi.mock('../../../utils/bundle-bridge.js', async (importOriginal) => ({
 
 const { default: CustomTabsUI, PANEL_CSS } = await import('./custom-tabs-ui.js');
 const data = await import('./custom-tabs-data.js');
+const { setRules } = await import('./custom-tabs-rules.js');
 const { mergeForKey } = await import('../../../utils/sync-merge-registry.js');
 
 const CHEST = '/items/small_treasure_chest';
@@ -86,8 +87,8 @@ describe('the header button', () => {
             el.click();
         }
         expect(state.walk.start.mock.calls.map(([arg]) => arg)).toEqual([
-            { tabId: 'a', anchor: expect.anything(), entries: [CHEST], sorted: false },
-            { tabId: 'b', anchor: expect.anything(), entries: [CHEST], sorted: false },
+            { tabId: 'a', anchor: expect.anything(), entries: [CHEST], sorted: false, allows: expect.any(Function) },
+            { tabId: 'b', anchor: expect.anything(), entries: [CHEST], sorted: false, allows: expect.any(Function) },
         ]);
         expect(headerClick).not.toHaveBeenCalled();
     });
@@ -178,5 +179,28 @@ describe('the stored field', () => {
             expect(data.findTab(merged, id).tab.items).toEqual([CHEST]);
         }
         expect(data.sanitizeImportedConfig(turnedOn).tabs[0].openLootButton).toBe(true);
+    });
+});
+
+describe('on a tab that fills by mark', () => {
+    test('the walk gets only marked items, and is refused one whose mark has gone', () => {
+        const marks = (...items) => setRules('c1', [{ id: 'craft', label: 'Craft', glyph: 'c', items }]);
+        marks(CHEST);
+        const tab = { id: 't', open: false, children: [], ...on, items: [], rule: 'craft' };
+        const ui = Object.assign(Object.create(CustomTabsUI.prototype), {
+            _config: { version: 1, tabs: [tab] },
+            _configCharId: 'c1',
+            _injectedEls: [],
+            _headerTotals: [],
+            _isConfigForCurrentCharacter: () => true,
+        });
+        ui._openLootButton({ ...tab, items: [CHEST] }).click();
+        const { entries, allows } = state.walk.start.mock.calls[0][0];
+        expect(entries).toEqual([CHEST]);
+        expect(allows(CHEST)).toBe(true);
+        marks();
+        expect(allows(CHEST)).toBe(false);
+        setRules('c1', null);
+        expect(allows(CHEST)).toBe(false);
     });
 });

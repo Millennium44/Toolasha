@@ -13,6 +13,7 @@
  *   awaited between the checks and the edit.
  * - A tab never changes parent (the sync merge pairs tabs by place, so a moved one would come back at its old one),
  *   and only an empty tab can be removed.
+ * - A tab that fills by mark (`rule` in `read`) takes no item edits and is never removed.
  * - A loadout binding keeps its items: in the tab that holds the binding, an item the binding lists (at any level)
  *   cannot be added, removed or moved out. Reordering inside the tab is allowed.
  * - Only so many item removals are remembered for sync (`removalRoom` in `read`); a call that would push an older
@@ -61,7 +62,7 @@ import {
     setTabTransmuteButton,
     tabClaimPlan,
 } from './custom-tabs-data.js';
-import { setRules } from './custom-tabs-rules.js';
+import { isRuleTab, liveRules, resolveRuleTabs, setRules } from './custom-tabs-rules.js';
 import { customTabsPanel } from './custom-tabs-feature.js';
 
 const NOT_LOADED = 'not loaded';
@@ -127,6 +128,7 @@ function arrangement(tabs) {
         // Only when on: a mark taken before the field existed still matches a tab that never turned it on
         ...(tab.openLootButton === true ? { openLootButton: true } : {}),
         ...(tab.readBooksButton === true ? { readBooksButton: true } : {}),
+        ...(isRuleTab(tab) ? { rule: tab.rule } : {}),
         items: tab.items,
         bindings: tab.loadoutBindings ?? {},
         children: arrangement(tab.children),
@@ -178,6 +180,7 @@ function view(tab) {
         sellButton: tab.sellButton === true,
         openLootButton: tab.openLootButton === true,
         readBooksButton: tab.readBooksButton === true,
+        ...(isRuleTab(tab) ? { rule: tab.rule } : {}),
         open: tab.open === true,
         entries: tab.items.map((stored) => {
             if (stored === LINEBREAK_HRID) return { lineBreak: true };
@@ -212,8 +215,9 @@ function claimant(held, listing, keys, topTabPriority) {
     return null;
 }
 
-/** Held items in no tab, and items several tabs list */
-function placement(held, topTabPriority) {
+/** Held items in no tab, and items several tabs list. A rule tab lists what its rule names, each at that level */
+function placement(stored, topTabPriority) {
+    const held = resolveRuleTabs(stored, liveRules(), topTabPriority);
     const all = flatten(held.tabs).map(({ tab }) => tab);
     const listing = (keys) => all.filter((tab) => tab.items.some((stored) => keys.includes(stored)));
 
@@ -246,7 +250,7 @@ function placement(held, topTabPriority) {
         for (const name of exactKeys) seen.add(name);
         // A tab naming this very level comes before any tab naming the item without one
         const exact = listing(exactKeys);
-        const any = level > 0 ? listing(namesOf(itemHrid)) : [];
+        const any = level > 0 ? listing(namesOf(itemHrid)).filter((tab) => !isRuleTab(tab)) : [];
         const tabs = all.filter((tab) => exact.includes(tab) || any.includes(tab));
         if (tabs.length === 0) {
             if (counts.has(key)) unassigned.push({ itemHrid, level, count: counts.get(key) });
@@ -310,6 +314,11 @@ const colorOf = (color) => (color === null || isColor(color) ? color : refuse('n
 
 function indexOf(index, max) {
     return Number.isInteger(index) && index >= 0 && index <= max ? index : refuse('no such position');
+}
+
+/** A rule tab has no list to edit: what it holds comes from its rule */
+function listed(tab) {
+    if (isRuleTab(tab)) refuse(`"${tab.name}" fills by mark`);
 }
 
 /** The one stored name a tab holds an item under, or null */
@@ -408,6 +417,7 @@ const OPERATIONS = {
 
     addItem(scratch, op, find) {
         const { tab } = find(op.tabId);
+        listed(tab);
         const { itemHrid, level } = itemOf(op);
         unbound(tab, itemHrid);
         if (heldAs(tab, { itemHrid, level })) refuse('already in that tab');
@@ -421,6 +431,7 @@ const OPERATIONS = {
 
     removeItem(scratch, op, find) {
         const { tab } = find(op.tabId);
+        listed(tab);
         const item = itemOf(op);
         unbound(tab, item.itemHrid);
         const stored = heldAs(tab, item) ?? refuse('not in that tab');
@@ -433,6 +444,8 @@ const OPERATIONS = {
     moveItem(scratch, op, find) {
         const source = find(op.fromTabId).tab;
         const target = find(op.toTabId).tab;
+        listed(source);
+        listed(target);
         const item = itemOf(op);
         const stored = heldAs(source, item) ?? refuse('not in that tab');
         const from = source.items.indexOf(stored);
@@ -451,7 +464,12 @@ const OPERATIONS = {
 
     removeTab(scratch, op, find, openStamp) {
         const { tab, parent } = find(op.tabId);
-        if (tab.items.length || tab.children.length || Object.keys(tab.loadoutBindings ?? {}).length) {
+        if (
+            isRuleTab(tab) ||
+            tab.items.length ||
+            tab.children.length ||
+            Object.keys(tab.loadoutBindings ?? {}).length
+        ) {
             refuse('the tab is not empty');
         }
         if (nameOf(tab.name) !== tab.name || (tab.color && !isColor(tab.color))) {

@@ -99,6 +99,7 @@ vi.mock('../../../utils/adoption-consent.js', () => ({
 }));
 
 const { default: CustomTabsUI } = await import('./custom-tabs-ui.js');
+const { setRules } = await import('./custom-tabs-rules.js');
 
 const SWORD = '/items/sword';
 const SHIELD = '/items/shield';
@@ -242,5 +243,49 @@ describe('an open tab editor whose tab changed under it', () => {
         breaks[0].querySelector('button[title="Remove"]').click();
 
         expect(ui._config.tabs[0].items).toEqual([SHIELD, LB, HAT]);
+    });
+});
+
+describe('the Fill control of the editor', () => {
+    const fill = () => document.querySelector('.toolasha-ct-fill');
+    const picks = () => document.querySelector('.toolasha-ct-editor-picks').style.display;
+    const choose = (value) => {
+        fill().value = value;
+        fill().dispatchEvent(new Event('change'));
+    };
+
+    afterEach(() => {
+        setRules('char1', null);
+        document.body.innerHTML = '';
+    });
+
+    test('switches a tab to a rule and back, its picked items kept; a tab with loadouts is refused', async () => {
+        setRules('char1', [{ id: 'craft', label: '<b>Craft</b>', glyph: 'c', items: [] }]);
+        await start();
+        ui._openEditor('gear');
+        expect([...fill().options].map((o) => [o.textContent, o.disabled])).toEqual([
+            ['Items I pick', false],
+            ['By mark: c <b>Craft</b>', true],
+        ]);
+        ui._closeEditor?.();
+        document.querySelectorAll('.toolasha-ct-modal-overlay').forEach((el) => el.remove());
+
+        ui._config = { ...ui._config, tabs: [{ ...ui._config.tabs[0], loadoutBindings: {} }] };
+        ui._openEditor('gear');
+        choose('craft');
+        expect(ui._config.tabs[0].rule).toBe('craft');
+        expect(picks()).toBe('none');
+        choose('');
+        expect(ui._config.tabs[0].rule).toBeUndefined();
+        expect(ui._config.tabs[0].items).toEqual([`${SWORD}+5`, SHIELD, HAT]);
+        expect(picks()).toBe('');
+    });
+
+    test('keeps a rule that is not supplied now selected', async () => {
+        await start();
+        ui._config = { ...ui._config, tabs: [{ ...ui._config.tabs[0], loadoutBindings: {}, rule: 'flips' }] };
+        ui._openEditor('gear');
+        expect(fill().value).toBe('flips');
+        expect(picks()).toBe('none');
     });
 });

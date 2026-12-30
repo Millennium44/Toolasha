@@ -124,6 +124,7 @@ vi.mock('../../../utils/material-calculator.js', async (importOriginal) => ({
 const { default: CustomTabsUI, PANEL_CSS } = await import('./custom-tabs-ui.js');
 const { default: bulkSell } = await import('../../market/bulk-sell-assistant.js');
 const data = await import('./custom-tabs-data.js');
+const { setRules } = await import('./custom-tabs-rules.js');
 
 const KEY = 'char1_inventoryTabs_config';
 const INV = '/item_locations/inventory';
@@ -579,4 +580,73 @@ test('a merge, an import and a normalize carry the field with the tab', async ()
     expect(data.sanitizeImportedConfig(on).tabs[0].sellButton).toBe(true);
     world.disk.set(KEY, on);
     expect((await data.loadConfig('char1')).tabs[0].sellButton).toBe(true);
+});
+
+describe('a tab that fills by mark', () => {
+    const [CHEESE, MILK] = ['/items/cheese', '/items/milk'];
+    const marks = (...items) => setRules('char1', [{ id: 'craft', label: 'Craft', glyph: 'c', items }]);
+    const marked = () => tab('r', 'Marked', [CHEESE, MILK], { rule: 'craft', sellButton: true });
+    const main = () => document.querySelector('#mwi-bulk-sell-chip-main, #mwi-bulk-sell-chip .mwi-bulk-sell-chip-main');
+    const queued = () => bulkSell.queue.map((entry) => entry.itemHrid);
+
+    /** Open the panel on the tab and press Start */
+    async function run() {
+        bulkSell._togglePanel();
+        await tick();
+        picker().value = 'r';
+        picker().dispatchEvent(new Event('change'));
+        await tick();
+        main().click();
+        await tick();
+        await tick();
+    }
+
+    beforeEach(() => {
+        setRules('char1', null);
+        mountMarketplace();
+    });
+
+    test('with no marks supplied it sells none of its stored items, its subtabs included', async () => {
+        const sub = tab('s', 'Sub', [MILK]);
+        await start([{ ...marked(), children: [sub] }]);
+        const prepare = vi.spyOn(bulkSell, '_prepareCurrent').mockImplementation(() => {});
+        await run();
+        expect(prepare).not.toHaveBeenCalled();
+        expect(queued()).toEqual([]);
+        expect(document.querySelector('#mwi-bulk-sell-chip').textContent).toContain('waiting for marks');
+    });
+
+    test.each([
+        ['drawn but no longer marked', [CHEESE, MILK], [CHEESE]],
+        ['marked but not drawn yet', [CHEESE], [CHEESE, MILK]],
+    ])('an item %s is not sold', async (_name, drawn, live) => {
+        await start([marked()]);
+        marks(...drawn);
+        // The tabs are showing with a finger on the bag: what is drawn holds while the marks move on
+        ui._isActive = true;
+        ui._touching = true;
+        marks(...live);
+        vi.spyOn(bulkSell, '_prepareCurrent').mockImplementation(() => {});
+        await run();
+        expect(queued()).toEqual([CHEESE]);
+    });
+
+    test('an item whose mark goes mid-run is skipped at the press, not sold', async () => {
+        await start([marked()]);
+        marks(CHEESE, MILK);
+        vi.spyOn(bulkSell, '_prepareCurrent').mockImplementation(() => {});
+        await run();
+        expect(queued().sort()).toEqual([CHEESE, MILK]);
+        bulkSell.current = bulkSell.queue[0];
+        bulkSell.state = 'awaiting_confirm';
+        bulkSell._render();
+        bulkSell._mainHeldUntil = 0;
+        bulkSell._render();
+        const skip = vi.spyOn(bulkSell, '_skip').mockImplementation(() => {});
+        const target = vi.spyOn(bulkSell, '_confirmTarget');
+        marks(bulkSell.queue[1].itemHrid);
+        main().click();
+        expect(skip).toHaveBeenCalledWith('no longer in the tab');
+        expect(target).not.toHaveBeenCalled();
+    });
 });
