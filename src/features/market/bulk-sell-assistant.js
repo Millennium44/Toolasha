@@ -6278,8 +6278,7 @@ class BulkSellAssistant {
      * @param {number} peak - The stack's highest count seen while the form was open
      */
     _offerUnsold(peak) {
-        // The game never showed this sale, so what was told of it is taken back
-        this._retractPost?.();
+        // What was told of it stands: the sale may only be late, and unannounced it would pass for one of the copies held
         const live = this._liveCount();
         if (live <= 0) return;
         this.current.count = live;

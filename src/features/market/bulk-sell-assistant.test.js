@@ -2200,11 +2200,13 @@ describe('confirming from the strip', () => {
 
             test.each([
                 [
-                    'refused by the game after its form closed',
+                    'refused by the game after its form closed is taken back',
                     () => notices.handler({ level: 'error', key: 'errorNotification.itemIsLocked', variables: {} }),
+                    1,
                 ],
-                ['never shown by the game', () => vi.advanceTimersByTime(60_000)],
-            ])('a post %s is taken back', (_name, answer) => {
+                // It may still land, and would then pass for a sale of the copies held
+                ['the game has not shown yet stays announced', () => vi.advanceTimersByTime(60_000), 0],
+            ])('a post %s', (_name, answer, takenBack) => {
                 const modal = form();
                 runAtStep0();
                 waitOutHold();
@@ -2215,7 +2217,7 @@ describe('confirming from the strip', () => {
                 vi.advanceTimersByTime(400);
                 expect(undone).toBe(0);
                 answer();
-                expect(undone).toBe(1);
+                expect(undone).toBe(takenBack);
             });
 
             test('a hold turning whole after the post leaves nothing to sell again', () => {
