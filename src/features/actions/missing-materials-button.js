@@ -23,7 +23,7 @@ import {
     unclaimedBoughtCount,
 } from '../../utils/material-calculator.js';
 import { pickedLoadoutId, watchPanelLoadout } from './panel-loadout-context.js';
-import { upgradeLevelForPanel } from '../../utils/upgrade-slot.js';
+import { upgradeLevelForPanel, watchUpgradeSlot } from '../../utils/upgrade-slot.js';
 import { artisanTeaShortfall } from '../../utils/drink-calculator.js';
 import { formatWithSeparator, formatKMB } from '../../utils/formatters.js';
 import { getItemPriceInfo, getItemPrices } from '../../utils/market-data.js';
@@ -162,7 +162,7 @@ const NO_CREDIT = Object.freeze({ openFilled: 0, addBack: 0 });
 let storedUpgradeBaseAcquisition = null;
 let storedUpgradeItemLevel = 0; // null: the panel's upgrade slot was empty
 let storedLoadoutId = null; // the panel's Loadout pick the open craft bill was counted with
-const panelPickWatches = new Map(); // panel -> stops watching its Loadout pick
+const panelPickWatches = new Map(); // panel -> stops watching its Loadout pick and upgrade slot
 /**
  * The Alchemy panel's bill, kept for live updates and the Return tab:
  * `{itemHrid, actionType, numActions}`.
@@ -501,13 +501,16 @@ function processActionPanel(panel) {
         release();
         panelPickWatches.delete(known);
     }
-    panelPickWatches.set(
-        panel,
-        watchPanelLoadout(panel, () => {
-            const input = findActionInput(panel);
-            if (input) updateButtonForPanel(panel, input.value);
-        })
-    );
+    const redraw = () => {
+        const input = findActionInput(panel);
+        if (input) updateButtonForPanel(panel, input.value);
+    };
+    const releasePick = watchPanelLoadout(panel, redraw);
+    const releaseSlot = watchUpgradeSlot(panel, redraw);
+    panelPickWatches.set(panel, () => {
+        releasePick();
+        releaseSlot();
+    });
 
     // Initial update if there's already a value
     performInitialUpdate(inputField, (value) => {

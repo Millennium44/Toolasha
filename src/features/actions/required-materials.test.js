@@ -18,6 +18,7 @@ vi.mock('../../utils/action-panel-helper.js', () => ({
 }));
 
 const { default: requiredMaterials } = await import('./required-materials.js');
+const { findActionInput } = await import('../../utils/action-panel-helper.js');
 
 function buildPanel() {
     document.body.innerHTML = `
@@ -54,5 +55,26 @@ describe('required materials line', () => {
             expect(line.textContent).toContain('Missing:');
         }
         expect(panel.querySelector('.Item_item__x').style.minWidth).toBe('0');
+    });
+});
+
+describe('a pick in the upgrade slot', () => {
+    test('redraws the required lines', async () => {
+        vi.useFakeTimers();
+        calc.materials = [{ isUpgradeItem: true, required: 1, queued: 0, missing: 1 }];
+        const panel = buildPanel();
+        findActionInput.mockReturnValue({ value: '1' });
+        requiredMaterials.initialized = true;
+        requiredMaterials.processPanel(panel);
+        calc.materials = [{ isUpgradeItem: true, required: 1, queued: 0, missing: 0 }];
+
+        panel.querySelector('[class*="upgradeItemSelectorInput"]').innerHTML =
+            '<svg><use href="/static/media/items_sprite.abc.svg#cheese_helmet"></use></svg>';
+
+        await vi.advanceTimersByTimeAsync(0);
+
+        expect(panel.querySelector('.mwi-required-materials').textContent).not.toContain('Missing');
+        requiredMaterials.cleanup();
+        vi.useRealTimers();
     });
 });
