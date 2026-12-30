@@ -169,6 +169,18 @@ describe('the fingerprint', () => {
         ]);
     });
 
+    test.each([
+        ['the gold rate', 'actionPanel_craftingPlanGoldPerHour', 1000000],
+        ['the Artisan rounding', 'actions_artisanMaterialMode', 'worst-case'],
+        ['whether queued materials count as free', 'actions_missingMaterialsButton_ignoreQueue', true],
+    ])('%s, which can turn a craft into a purchase, stops a resume', (_what, id, value) => {
+        const saved = fingerprintOf(params(), { settings: null });
+        db.settings[id] = value;
+        expect(describeCheckpointMismatch(saved, fingerprintOf(params(), { settings: null }))).toEqual([
+            expect.stringContaining('setting'),
+        ]);
+    });
+
     test('key order does not matter, and a missing fingerprint matches nothing', () => {
         const a = fingerprintOf(params({ communityBuffs: { x: 1, y: 2 } }));
         const b = fingerprintOf(params({ communityBuffs: { y: 2, x: 1 } }));

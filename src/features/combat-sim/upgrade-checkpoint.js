@@ -51,6 +51,8 @@ export const CHECKPOINT_RUN_SETTINGS = [
     // Decide which materials a craft route crafts instead of buying, and how many whole units it needs
     'actionPanel_craftingPlanGoldPerHour',
     'actions_artisanMaterialMode',
+    // Whether materials other queued actions hold count as free, which can turn a craft into a purchase
+    'actions_missingMaterialsButton_ignoreQueue',
 ];
 
 /** What each fingerprint part means to a player, for the "can't resume" line */
