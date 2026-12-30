@@ -364,7 +364,9 @@ describe('a labyrinth run across a reload', () => {
         await begin();
         disk.failWrites = true;
         await walk();
-        expect(disk.map.has(OPEN)).toBe(false);
+        // As it was written when the run began
+        expect(disk.map.get(OPEN)).toMatchObject({ left: { torch: 85 }, walking: { partial: false } });
+        expect(disk.map.get(OPEN)).not.toHaveProperty('floors');
         disk.failWrites = false;
         send();
         await settle();
@@ -635,7 +637,8 @@ describe('a labyrinth run across a reload', () => {
         await settle();
         expect(tries).toHaveBeenCalledTimes(2);
         expect(ring()).toHaveLength(1);
-        expect(disk.map.get(OPEN)).toBeNull();
+        expect(disk.map.get(OPEN)).toMatchObject({ key: NEXT_RUN, start: { torch: 85 } });
+        expect(disk.map.get(OPEN)).not.toHaveProperty('pending');
     });
 
     test('a damaged record costs neither of two runs, a reload in the second included', async () => {
@@ -714,9 +717,10 @@ describe('a labyrinth run across a reload', () => {
     });
 
     test.each([
-        ['the ending', 1],
-        ['the ending and the next message', 2],
-    ])('a record unread at %s is folded in before the next run replaces it', async (_when, times) => {
+        ['the ending', 1, [1]],
+        // The next run's first write finds it
+        ['the ending and the next message', 2, [1, 7]],
+    ])('a record unread at %s is folded in before the next run replaces it', async (_when, times, before) => {
         await begin();
         await walk();
         // What another tab added; this one never saw floor 7
@@ -741,7 +745,7 @@ describe('a labyrinth run across a reload', () => {
         open();
         await settle();
         expect(byKey(RUN)[0]).toMatchObject({ startTrusted: true });
-        expect(wholes(byKey(RUN)[0])).toEqual([1]);
+        expect(wholes(byKey(RUN)[0])).toEqual(before);
         await walk();
         expect(byKey(RUN)).toHaveLength(1);
         expect(wholes(byKey(RUN)[0])).toEqual([1, 7]);
@@ -956,5 +960,288 @@ describe('a labyrinth run across a reload', () => {
         open();
         await settle();
         expect(ring()).toHaveLength(1);
+    });
+
+    /** Torches used on the floor in hand, a room cleared with the last of them */
+    const use = async (torches) => {
+        for (let i = 0; i < torches; i++) send({ torch: world.torch - 1, rows: LIT });
+        await settle();
+    };
+
+    test('a reload on the first floor keeps what the run began with and what was spent', async () => {
+        world = { ...fresh(RUN), torch: 30 };
+        await load();
+        await use(8);
+        await load();
+        await end();
+        expect(ring()).toHaveLength(1);
+        expect(ring()[0]).toMatchObject({
+            startTrusted: true,
+            start: { torch: 30, shroud: 6, beacon: 9 },
+            spent: { torch: 8, shroud: 0, beacon: 0 },
+            left: { torch: 22, shroud: 6, beacon: 9 },
+            floors: { 1: { partial: true } },
+        });
+        expect(disk.map.get(OPEN)).toBeNull();
+    });
+
+    const whole = (torch) => ({
+        startTrusted: true,
+        start: { torch: 85 },
+        spent: { torch },
+        left: { torch: 85 - torch },
+    });
+    test.each([
+        [
+            'reloaded twice, and then on floor 2',
+            async () => {
+                await begin();
+                await use(3);
+                await load();
+                await use(2);
+                await load();
+                await use(1);
+                send({ rows: DONE });
+                send({ floor: 2, rows: FRESH });
+                await use(1);
+                await load();
+                await end();
+            },
+            [whole(7)],
+        ],
+        [
+            'reloaded before anything was spent',
+            async () => {
+                await begin();
+                await load();
+                await walk();
+                await end();
+            },
+            [{ ...whole(7), floors: { 1: FLOOR } }],
+        ],
+        [
+            'given more with no page open: a lower bound, a later reload included',
+            async () => {
+                await begin();
+                await use(8);
+                world.torch += 20;
+                await load();
+                await use(15);
+                await load();
+                await end();
+            },
+            [{ startTrusted: false, start: { torch: 85 }, spent: { torch: 15 }, left: { torch: 82 } }],
+        ],
+        [
+            'given more while watched, by fewer than were spent, in a write that failed at first',
+            async () => {
+                await begin();
+                await use(8);
+                disk.failWrites = true;
+                send({ torch: world.torch + 5 });
+                await settle();
+                disk.failWrites = false;
+                await use(1);
+                await load();
+                await end();
+            },
+            [{ startTrusted: true, start: { torch: 85 }, spent: { torch: 9 }, left: { torch: 81 } }],
+        ],
+        [
+            'first seen after a room was entered',
+            async () => {
+                world = { ...fresh(RUN), torch: 80, rows: LOST };
+                await load();
+                await use(2);
+                expect(disk.map.has(OPEN)).toBe(false);
+                await load();
+                await use(1);
+                await end();
+            },
+            [{ startTrusted: false, start: { torch: 78 }, spent: { torch: 1 } }],
+        ],
+        [
+            'over before the record was read',
+            async () => {
+                await begin();
+                await use(4);
+                let open;
+                disk.gate = new Promise((resolve) => (open = resolve));
+                await load();
+                game.ws.labyrinth_updated(over());
+                disk.gate = null;
+                open();
+                await settle();
+            },
+            [whole(4)],
+        ],
+        [
+            'begun while nothing could be written',
+            async () => {
+                disk.failWrites = true;
+                await begin();
+                await use(2);
+                disk.failWrites = false;
+                await use(1);
+                await load();
+                await end();
+            },
+            [whole(3)],
+        ],
+        [
+            'on floor 2 when the page came back, at its door',
+            async () => {
+                await begin();
+                await use(5);
+                Object.assign(world, { floor: 2, rows: FRESH });
+                await load();
+                await walk();
+                await end();
+            },
+            // Floors went by unseen: what was spent is known only as a fall. Floor 2 was watched whole
+            [{ startTrusted: false, start: { torch: 85 }, spent: { torch: 12 }, floors: { 2: FLOOR } }],
+        ],
+        [
+            'left there and over with no page open, which today files nothing either',
+            async () => {
+                await begin();
+                await use(8);
+                await load(over().labyrinth);
+                expect(ring()).toEqual([]);
+                await play(NEXT_RUN);
+            },
+            [{ key: NEXT_RUN, ...whole(7) }],
+        ],
+        [
+            'left there, and the next run on when the page came back',
+            async () => {
+                await begin();
+                await use(8);
+                world = fresh(NEXT_RUN);
+                await load();
+                await use(2);
+                await load();
+                await end();
+            },
+            [{ key: NEXT_RUN, ...whole(2) }],
+        ],
+        [
+            'begun while the run before it waits for the ledger',
+            async () => {
+                await begin();
+                await walk();
+                disk.failKey = RING;
+                await end();
+                world = fresh(NEXT_RUN);
+                send();
+                await use(6);
+                await load();
+                expect(pending()).toEqual([RUN]);
+                disk.failKey = null;
+                await end();
+            },
+            [
+                { key: NEXT_RUN, ...whole(6) },
+                { key: RUN, ...whole(7), floors: { 1: FLOOR } },
+            ],
+        ],
+        ...[30, 12].map((pile) => [
+            `over with no page open, then re-sent on a pile of ${pile}: only what the re-send says, untrusted`,
+            async () => {
+                world = { ...fresh(RUN), torch: 30 };
+                await load();
+                await use(4);
+                send({ beacon: 8 });
+                await settle();
+                await load(over().labyrinth);
+                world.torch = pile;
+                game.ws.labyrinth_updated({ labyrinth: { ...lab(), isActive: undefined } });
+                await settle();
+                await end();
+            },
+            [{ startTrusted: false, start: { torch: pile }, spent: { torch: 0 }, left: { torch: pile } }],
+        ]),
+        ...[false, true].map((late) => [
+            `still going, though the first message after the reload does not say so${late ? ', before the read' : ''}`,
+            async () => {
+                await begin();
+                await use(4);
+                let open;
+                if (late) disk.gate = new Promise((resolve) => (open = resolve));
+                await load({ ...lab(), isActive: undefined });
+                game.ws.labyrinth_updated({ labyrinth: { ...lab(), isActive: undefined, torchCount: --world.torch } });
+                if (!late) await settle();
+                send({ torch: world.torch - 1 });
+                disk.gate = null;
+                open?.();
+                if (!late) await settle();
+                await end();
+            },
+            [whole(6)],
+        ]),
+        [
+            'still going at the reload, and the next run on before the record was read',
+            async () => {
+                await begin();
+                await use(4);
+                let open;
+                disk.gate = new Promise((resolve) => (open = resolve));
+                await load();
+                world = fresh(NEXT_RUN);
+                send();
+                disk.gate = null;
+                open();
+                await settle();
+                await end();
+            },
+            [
+                { key: NEXT_RUN, ...whole(0) },
+                { key: RUN, ...whole(4), endedByInference: true },
+            ],
+        ],
+        [
+            'seen from the door by two pages that could not read at first: counted once',
+            async () => {
+                disk.failReads = true;
+                await begin();
+                const first = { page, ws: game.ws };
+                await load();
+                const second = game.ws;
+                for (let i = 0; i < 3; i++) {
+                    send({ torch: world.torch - 1, rows: LIT });
+                    first.ws.labyrinth_updated({ labyrinth: lab() });
+                }
+                await settle();
+                disk.failReads = false;
+                first.ws.labyrinth_updated({ labyrinth: lab() });
+                await settle();
+                second.labyrinth_updated({ labyrinth: lab() });
+                await settle();
+                await end();
+                first.page.cleanup();
+            },
+            [whole(3)],
+        ],
+        [
+            're-sent after its end without saying it is over, on the restocked pile',
+            async () => {
+                await begin();
+                await use(8);
+                await end();
+                Object.assign(world, { torch: 400, rows: FRESH });
+                await load({ ...lab(), isActive: undefined });
+                expect(disk.map.get(OPEN)).toBeNull();
+                await end();
+            },
+            [whole(8)],
+        ],
+    ])('a run on its first floor, %s', async (_what, live, runs) => {
+        await live();
+        expect(ring()).toHaveLength(runs.length);
+        runs.forEach((run, i) => expect(ring()[i]).toMatchObject(run));
+        expect(disk.map.get(OPEN) ?? null).toBeNull();
+        // Nothing is left that another page would file
+        await load(over().labyrinth);
+        expect(ring()).toHaveLength(runs.length);
     });
 });

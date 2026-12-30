@@ -1297,6 +1297,7 @@ class BulkSellAssistant {
     _removePanel() {
         this._stopFitStatus?.();
         this._stopFitStatus = null;
+        this._fitStatus = null;
         this._stopRuleWatch();
         this.panelWidget?.remove();
         if (this.chip) {
@@ -1319,6 +1320,7 @@ class BulkSellAssistant {
         // leave the old strip's resize listeners behind
         this._stopFitStatus?.();
         this._stopFitStatus = null;
+        this._fitStatus = null;
         this.panelWidget?.remove();
         const widget = createFloatingWidget({
             id: CHIP_ID,
@@ -1461,10 +1463,9 @@ class BulkSellAssistant {
             this._renderRules();
         });
 
-        // The status line is one line by choice — the strip sits over the game
-        // — but the line it truncates is the one saying what is about to be
-        // sold and for how much. This folds the whole of it out underneath,
-        // where it can grow downwards without moving anything in the row.
+        // The status line is one line by choice, since the strip sits over the game, and it wraps only while it
+        // warns. But the line it truncates is the one saying what is about to be sold and for how much. This
+        // folds the whole of it out underneath, where it can grow downwards without moving anything in the row.
         const moreBtn = document.createElement('button');
         moreBtn.type = 'button';
         moreBtn.className = `${CHIP_ID}-more`;
@@ -1546,18 +1547,26 @@ class BulkSellAssistant {
         const lineCss = 'display:flex; flex-wrap:wrap; align-items:center; gap:4px 6px; min-width:0; ';
         widget.status.style.cssText = statusDesktopCss;
         line.style.cssText = `${lineCss}flex:1 1 0; width:${LINE_WIDTH}; max-width:${LINE_WIDTH};`;
+        // At desktop width a refusal or warning wraps too: the ellipsis cut the held count off its end. Both
+        // a resize and a redraw come through here, so neither undoes the other
         const fitStatus = () => {
             const narrow = window.innerWidth <= NARROW_SCREEN_PX;
-            if (narrow === (widget.status.dataset.narrow === 'true')) return;
-            widget.status.dataset.narrow = String(narrow);
+            const urgent = widget.status.dataset.urgent === 'true';
+            const fit = `${narrow}:${urgent}`;
+            if (fit === widget.status.dataset.fit) return;
+            widget.status.dataset.fit = fit;
             Object.assign(widget.main.style, { order: narrow ? '-1' : '', flex: narrow ? '1 0 100%' : '' });
+            const wideCss = urgent
+                ? 'flex:1 1 220px; min-width:0; white-space:normal; overflow-wrap:anywhere;'
+                : statusDesktopCss;
             widget.status.style.cssText = narrow
                 ? 'flex:1 1 100%; min-width:0; white-space:normal; overflow-wrap:anywhere;'
-                : statusDesktopCss;
+                : wideCss;
             line.style.cssText = narrow
                 ? `${lineCss}flex:1 1 100%;`
                 : `${lineCss}flex:1 1 0; width:${LINE_WIDTH}; max-width:${LINE_WIDTH};`;
         };
+        this._fitStatus = fitStatus;
         fitStatus();
         window.addEventListener('resize', fitStatus);
         this._stopFitStatus = () => window.removeEventListener('resize', fitStatus);
@@ -2025,6 +2034,8 @@ class BulkSellAssistant {
             Boolean((detail || clearable) && this.statusExpanded);
         status.textContent = headline;
         status.title = detail ? `${headline}\n${detail}` : headline;
+        status.dataset.urgent = String(urgent);
+        this._fitStatus?.();
         if (detailBox) {
             detailBox.textContent = detail;
             detailBox.style.display = open ? '' : 'none';
