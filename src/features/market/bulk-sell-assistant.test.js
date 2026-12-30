@@ -529,6 +529,81 @@ describe('stock that queued actions or reservations need is not offered', () => 
     });
 });
 
+describe('a caller holding a number of copies', () => {
+    beforeEach(() => {
+        plans.queued = {};
+        plans.reserved = [];
+        game.items.length = 0;
+        bulkSell.selectedTabId = 'all';
+    });
+    afterEach(() => {
+        plans.queued = {};
+        navigations.length = 0;
+        bulkSell._stop('');
+    });
+    const hold = (name, ...entries) => bulkSell.holdProviders.set(name, () => entries);
+    const milk = (units) => ({ key: '/items/milk', units });
+
+    test('the rest of the stack is offered', async () => {
+        game.items.push(inventory('/items/milk', 611_000));
+        hold('caller', milk(1));
+        await bulkSell._start();
+        expect(bulkSell.queue[0].count).toBe(610_999);
+        expect(bulkSell.heldCount).toBe(1);
+        expect(bulkSell.heldKeys()).toEqual(['/items/milk']);
+        expect(bulkSell.holdsUnits).toBe(true);
+    });
+
+    test.each([
+        ['two stacks of one key', [3, 4], { a: [milk(5)] }, {}, [2], 5],
+        ['two providers add up', [10], { a: [milk(2)], b: [milk(3), milk(1)] }, {}, [4], 6],
+        ['plans and a hold do not share a unit', [10], { a: [milk(3)] }, { '/items/milk': 4 }, [3], 7],
+        ['a whole-item claim wins over a number', [10], { a: [milk(1)], b: ['/items/milk'] }, {}, [], 10],
+        ['a missing number is the whole item', [10], { a: [{ key: '/items/milk' }] }, {}, [], 10],
+        ['a negative number is the whole item', [10], { a: [milk(-1)] }, {}, [], 10],
+        ['a text number is the whole item', [10], { a: [milk('2')] }, {}, [], 10],
+        ['an endless number is the whole item', [10], { a: [milk(Infinity)] }, {}, [], 10],
+        ['zero holds nothing', [10], { a: [milk(0)] }, {}, [10], 0],
+        ['part of a unit keeps a whole one', [10], { a: [milk(0.5)] }, {}, [9], 1],
+        ['more held than there is', [10], { a: [milk(50)] }, {}, [], 10],
+        ['more held than there is, plans unlimited', [10], { a: [milk(Number.MAX_VALUE)] }, {}, [], 10],
+    ])('%s', async (_name, stacks, providers, queuedPlans, offered, held) => {
+        plans.queued = queuedPlans;
+        game.items.push(...stacks.map((count) => inventory('/items/milk', count)));
+        for (const [name, entries] of Object.entries(providers)) hold(name, ...entries);
+        await bulkSell._start();
+        expect(bulkSell.queue.map((entry) => entry.count)).toEqual(offered);
+        expect(bulkSell.heldCount).toBe(held);
+    });
+
+    test('an enhanced level is held at its own level only', async () => {
+        game.items.push(inventory('/items/sword', 3), inventory('/items/sword', 3, 7));
+        hold('caller', { key: '/items/sword+7', units: 2 });
+        await bulkSell._start();
+        const counts = Object.fromEntries(bulkSell.queue.map((entry) => [entry.enhancementLevel, entry.count]));
+        expect(counts).toEqual({ 0: 3, 7: 1 });
+    });
+
+    test('a hold that grows during a run shrinks the next step, then skips it', async () => {
+        game.items.push(inventory('/items/cheese', 500), inventory('/items/milk', 8));
+        let units = 1;
+        bulkSell.holdProviders.set('caller', () => [{ key: '/items/milk', units }]);
+        await bulkSell._start();
+        const at = bulkSell.queue.findIndex((entry) => entry.itemHrid === '/items/milk');
+        expect(bulkSell.queue[at].count).toBe(7);
+
+        units = 5;
+        bulkSell.index = at;
+        bulkSell._prepareCurrent();
+        expect(bulkSell.current.count).toBe(3);
+
+        units = 8;
+        bulkSell._prepareCurrent();
+        expect(bulkSell.statusNote).toBe('held for another claim');
+        expect(bulkSell.heldCount).toBe(8);
+    });
+});
+
 /**
  * A lock landing after the queue was already built.
  *
@@ -1906,6 +1981,265 @@ describe('confirming from the strip', () => {
             expect(gameClicks).toBe(1);
             expect(modal.querySelector('input').value).toBe('25');
             expect(bulkSell.current.count).toBe(25);
+        });
+
+        test('copies a caller holds stay out of the count as the bag changes, and as the hold grows', () => {
+            let units = 5;
+            bulkSell.holdProviders.set('caller', () => [{ key: '/items/cheese', units }]);
+            const modal = openModal({ qty: 18 });
+            setCheese(23);
+            runAtStep0();
+            setCheese(30);
+            pressMain();
+            expect(modal.querySelector('input').value).toBe('25');
+            expect(gameClicks).toBe(0);
+            units = 12;
+            pressMain();
+            expect(modal.querySelector('input').value).toBe('18');
+            expect(gameClicks).toBe(0);
+            pressMain();
+            expect(gameClicks).toBe(1);
+        });
+
+        test.each([
+            ['nothing kept', 18, 0, 0, '', ''],
+            ['copies a caller holds', 23, 5, 0, ' · 5 held', '5 held for another claim.'],
+            ['units queued actions need', 23, 0, 5, ' · 5 reserved', '5 kept for queued actions or reservations.'],
+            [
+                'both',
+                1023,
+                5,
+                1000,
+                ' · 5 held, 1,000 reserved',
+                '5 held for another claim, 1,000 kept for queued actions or reservations.',
+            ],
+            ['a claim that has grown since the count was taken', 23, 12, 0, ' · 5 held', '5 held for another claim.'],
+        ])('the strip says what its count leaves out: %s', (_name, bag, held, queued, short, full) => {
+            const part = (name) => bulkSell.chip.querySelector(`.${CHIP}-${name}`);
+            plans.queued = { '/items/cheese': queued };
+            bulkSell.addHoldProvider('caller', () => [{ key: '/items/cheese', units: held }]);
+            setCheese(bag);
+            try {
+                runAtStep0();
+                expect(part('status').textContent).toBe(`1/2 · Insta-sell 18× Cheese @ ~796.0K${short}`);
+                expect(part('detail').textContent).toBe(
+                    `${full}${full && ' '}Queue ok. Confirm in the modal, or press Confirm here.`
+                );
+                // Told, not warned of: it folds away with the rest
+                expect(part('detail').style.display).toBe('none');
+                bulkSell.state = 'awaiting_next';
+                bulkSell._sellAgain = 18;
+                bulkSell._render();
+                expect(part('status').textContent).toBe(`1/2 · Cheese: 18 left after the sale${short}`);
+            } finally {
+                bulkSell._sellAgain = 0;
+                plans.queued = {};
+                bulkSell.removeHoldProvider('caller');
+            }
+        });
+
+        describe('a caller told of posts of spare copies', () => {
+            let told;
+            let undone;
+            let fail;
+            beforeEach(() => {
+                told = [];
+                undone = 0;
+                fail = false;
+                bulkSell.addHoldProvider('caller', () => [{ key: '/items/cheese', units: 5 }], {
+                    onPost: (post) => {
+                        if (fail) throw new Error('no');
+                        told.push({ ...post, gameClicks });
+                        return () => undone++;
+                    },
+                });
+                setCheese(23);
+            });
+            afterEach(() => bulkSell.removeHoldProvider('caller'));
+            const nativeButton = (modal) => bulkSell._findModalConfirmButton(modal);
+            const form = (more) => openModal({ qty: 18, price: 796000, ...more });
+            /** The player's own typing, which the browser marks as trusted */
+            const type = (modal, qty) => {
+                const input = modal.querySelector('[class*="quantityInputs"] input');
+                input.value = String(qty);
+                const event = new Event('input', { bubbles: true });
+                Object.defineProperty(event, 'isTrusted', { get: () => true });
+                input.dispatchEvent(event);
+            };
+
+            test.each([
+                ['the strip', () => pressMain()],
+                ['the game button', (modal) => nativeButton(modal).click()],
+            ])('by %s: told what the form holds, before the game is pressed', (_route, press) => {
+                const modal = form();
+                runAtStep0();
+                press(modal);
+                expect(gameClicks).toBe(1);
+                expect(told).toEqual([
+                    {
+                        itemHrid: '/items/cheese',
+                        enhancementLevel: 0,
+                        units: 18,
+                        price: 796000,
+                        side: 'sellNow',
+                        replaces: [],
+                        gameClicks: 0,
+                    },
+                ]);
+                expect(undone).toBe(0);
+            });
+
+            test.each([
+                ['the strip', () => pressMain()],
+                ['the game button', (modal) => nativeButton(modal).click()],
+            ])('by %s: a caller that fails stops the post', (_route, press) => {
+                fail = true;
+                const modal = form();
+                runAtStep0();
+                press(modal);
+                expect(gameClicks).toBe(0);
+                expect(bulkSell.confirmNote).toContain('could not be told');
+                expect(bulkSell._confirmSent()).toBe(false);
+            });
+
+            // The game's order form only commits what was typed on Enter (handleCommitPriceInput,
+            // handleCommitQuantityInput); its button alone posts
+            test.each(['price', 'quantity'])('Enter in the %s box posts nothing: the sale stays to be made', (box) => {
+                const modal = form();
+                runAtStep0();
+                const event = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+                modal.querySelector(`[class*="${box}Inputs"] input`).dispatchEvent(event);
+                expect(event.defaultPrevented).toBe(false);
+                expect(told).toEqual([]);
+                expect(bulkSell._confirmSent()).toBe(false);
+                nativeButton(modal).click();
+                expect(gameClicks).toBe(1);
+                expect(told).toEqual([expect.objectContaining({ units: 18, price: 796000 })]);
+            });
+
+            test.each([
+                ['shows it short', { price: '12.5M', pricePrewoken: false }],
+                ['shows none', { price: null }],
+            ])('a form that %s is not posted until the price is exact', (_name, more) => {
+                const modal = form(more);
+                runAtStep0();
+                nativeButton(modal).click();
+                expect(gameClicks).toBe(0);
+                expect(told).toEqual([]);
+                expect(bulkSell.confirmNote).toBe('press the price, then Confirm');
+            });
+
+            test('a quantity the step filled in that now takes held copies is not posted', () => {
+                const modal = form();
+                runAtStep0();
+                // A pull brought more bought copies while the form stood open
+                bulkSell.addHoldProvider('caller', () => [{ key: '/items/cheese', units: 10 }], { onPost: () => {} });
+                nativeButton(modal).click();
+                expect(gameClicks).toBe(0);
+                expect(bulkSell.confirmNote).toContain('takes held copies');
+                expect(bulkSell._confirmSent()).toBe(false);
+            });
+
+            test('a quantity the player typed may take held copies, and is not announced', () => {
+                const modal = form();
+                runAtStep0();
+                type(modal, 23);
+                nativeButton(modal).click();
+                expect(gameClicks).toBe(1);
+                expect(told).toEqual([]);
+            });
+
+            test('a quantity other than the one typed is not let through', () => {
+                const modal = form();
+                runAtStep0();
+                type(modal, 20);
+                modal.querySelector('[class*="quantityInputs"] input').value = '23';
+                nativeButton(modal).click();
+                expect(gameClicks).toBe(0);
+            });
+
+            test('a refusal shows the reason the caller gives', () => {
+                const reason = 'sell more than 5 at once, or press Skip: 5 copies are held';
+                bulkSell.addHoldProvider('caller', () => [{ key: '/items/cheese', units: 5 }], {
+                    onPost: () => {
+                        throw Object.assign(new Error(reason), { holdReason: reason });
+                    },
+                });
+                form();
+                runAtStep0();
+                pressMain();
+                expect(gameClicks).toBe(0);
+                expect(bulkSell.confirmNote).toBe(reason);
+                expect(statusText()).toContain(reason);
+            });
+
+            test('a listing is announced with the price its form holds', () => {
+                const modal = openModal({ qty: 18, price: 796000, header: 'Sell Listing' });
+                runAtStep0();
+                bulkSell.decision = { insta: false, price: 796000, reason: 'queue ok' };
+                nativeButton(modal).click();
+                expect(told).toEqual([expect.objectContaining({ price: 796000, side: 'list', units: 18 })]);
+            });
+
+            test('a form filled with held copies, not by the player, is not posted', () => {
+                const modal = form({ qty: 23 });
+                runAtStep0();
+                nativeButton(modal).click();
+                expect(told).toEqual([]);
+                expect(gameClicks).toBe(0);
+            });
+
+            test('by the game button, with the item held whole since the step opened: nothing is posted', () => {
+                const modal = form();
+                runAtStep0();
+                bulkSell.addHoldProvider('caller', () => ['/items/cheese']);
+                nativeButton(modal).click();
+                expect(gameClicks).toBe(0);
+                expect(bulkSell.confirmNote).toContain('held');
+                expect(bulkSell._confirmSent()).toBe(false);
+            });
+
+            test.each([
+                [
+                    'refused by the game after its form closed is taken back',
+                    () => notices.handler({ level: 'error', key: 'errorNotification.itemIsLocked', variables: {} }),
+                    1,
+                ],
+                // It may still land, and would then pass for a sale of the copies held
+                ['the game has not shown yet stays announced', () => vi.advanceTimersByTime(60_000), 0],
+            ])('a post %s', (_name, answer, takenBack) => {
+                const modal = form();
+                runAtStep0();
+                waitOutHold();
+                confirmBtn().click();
+                vi.advanceTimersByTime(0);
+                expect(gameClicks).toBe(1);
+                modal.remove();
+                vi.advanceTimersByTime(400);
+                expect(undone).toBe(0);
+                answer();
+                expect(undone).toBe(takenBack);
+            });
+
+            test('a hold turning whole after the post leaves nothing to sell again', () => {
+                openModal({ qty: 18 });
+                runAtStep0();
+                pressMain();
+                bulkSell.addHoldProvider('caller', () => ['/items/cheese']);
+                expect(bulkSell._liveCount()).toBe(0);
+            });
+
+            test('a press that did not go through is taken back', () => {
+                const modal = form();
+                runAtStep0();
+                const press = nativeButton(modal);
+                waitOutHold();
+                confirmBtn().click();
+                press.disabled = true;
+                vi.advanceTimersByTime(0);
+                expect(gameClicks).toBe(0);
+                expect(undone).toBe(1);
+            });
         });
 
         test('shrinks after it grew: held again, for no more than there is', () => {
