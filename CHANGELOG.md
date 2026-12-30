@@ -6,6 +6,12 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Small fixes on the craft panel, Bulk Sell and the gold panel
+
+- Picking another copy in a craft's upgrade slot, such as a +2 you hold, now updates Missing Mats, the Required and Missing lines and the cost at once.
+- On a wide screen, a Bulk Sell warning wraps instead of cutting off how many are held back.
+- "Where the gold came from" comes back when you switch characters and back, and closes when you turn it off.
+
 ### Missing Mats shops for the cheapest way to craft
 
 When crafting a recipe's lower-tier item or other materials is cheaper than buying them, Missing Mats lists what those need and says what to craft first. With a gold rate set, crafting must also save more than its time is worth. What you already hold counts as paid, and the card counts the same whole units as the list, so some Equipment Watch costs can go up.
