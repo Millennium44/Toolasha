@@ -15,6 +15,8 @@ const state = vi.hoisted(() => ({
     actions: [],
     settings: { enhancementTracker: true, enhancementTracker_autoResume: true },
     prediction: null,
+    /** What a level of the item trades at, once the market is loaded */
+    market: null,
 }));
 
 vi.mock('../../core/websocket.js', () => ({
@@ -60,9 +62,13 @@ vi.mock('./enhancement-storage.js', () => ({
 vi.mock('../insights/enhancement-calibration.js', () => ({ default: { recordCompletion: async () => {} } }));
 // A protection with no market quote is unpriced (0), so the brush the per-item test swaps in is quoted
 vi.mock('../../api/marketplace.js', () => ({
-    default: { getPrice: (hrid) => (hrid === '/items/holy_brush' ? { ask: 700, bid: 650 } : null) },
+    default: {
+        isLoaded: () => state.market !== null,
+        getPrice: (hrid, level) =>
+            hrid === '/items/holy_brush' ? { ask: 700, bid: 650 } : (state.market?.[level] ?? null),
+    },
 }));
-vi.mock('../../utils/ironcow-valuation.js', () => ({ ironCowBook: () => null }));
+vi.mock('../../utils/ironcow-valuation.js', () => ({ ironCowBook: () => null, getIronCowValue: () => null }));
 vi.mock('./enhancement-xp.js', () => ({
     calculateSuccessXP: () => 10,
     calculateFailureXP: () => 1,
@@ -89,6 +95,7 @@ vi.mock('./enhancement-ui.js', () => ({ default: { switchToSession: () => {}, sc
 
 const { setupEnhancementHandlers, cleanupEnhancementHandlers } = await import('./enhancement-handlers.js');
 const { default: tracker } = await import('./enhancement-tracker.js');
+const { savedSalePrices } = await import('./enhancement-sale-prices.js');
 const { getSessionDuration, getCurrentLegCounters, SessionState } = await import('./enhancement-session.js');
 
 const SPATULA = '/items/holy_spatula';
@@ -140,6 +147,7 @@ beforeEach(async () => {
     state.handlers = {};
     state.actions = [];
     state.prediction = null;
+    state.market = null;
     state.settings = { enhancementTracker: true, enhancementTracker_autoResume: true };
     tracker.isInitialized = false;
     tracker.sessions = {};
@@ -171,6 +179,46 @@ async function firstRunEndingAtThree() {
     const [session] = Object.values(tracker.sessions);
     return session;
 }
+
+describe('the sale prices a run saves', () => {
+    test('one at its start, one with each attempt, and the first one stays when it is picked up again', async () => {
+        state.market = { 0: { ask: 100, bid: 90 }, 3: { ask: 300, bid: null } };
+        const session = await firstRunEndingAtThree();
+        const start = { level: 0, at: Date.UTC(2026, 9, 6, 12, 0, 10), ask: 100, bid: 90 };
+        const end = { level: 3, at: Date.UTC(2026, 9, 6, 12, 0, 50), ask: 300, bid: null };
+        // As of the last attempt, not of the minute later the run was closed
+        expect(session.salePrices).toEqual({ start, end });
+
+        advance(600_000);
+        state.market = { 0: { ask: 1, bid: 1 }, 4: null };
+        const a2 = row('a2', 3, 0);
+        await queueRun(a2);
+        await attempt(a2, 4, 1);
+        // Nobody buys or sells a +4: said as such, never 0
+        expect(session.salePrices).toEqual({ start, end: { level: 4, at: now, ask: null, bid: null } });
+        expect(savedSalePrices(session)).toEqual(session.salePrices);
+
+        // Market gone (a failed load): the price of an earlier attempt is not this one's
+        state.market = null;
+        advance(120_000);
+        await attempt(a2, 4, 2);
+        expect(savedSalePrices(session)).toBeNull();
+    });
+
+    test('an attempt with no known start saves one too, and a run going on from before has no start', async () => {
+        state.market = { 5: { ask: 500, bid: 450 } };
+        const first = await firstRunEndingAtThree();
+        delete first.salePrices;
+        const a2 = row('a2', 3, 0);
+        await queueRun(a2);
+        await attempt(a2, 4, 1);
+        // Two attempts unseen: the next is not scored, but where the item stands is known
+        await attempt(a2, 5, 4);
+        expect(first).toMatchObject({ currentLevel: 5, gapAttempts: 2 });
+        expect(first.salePrices).toMatchObject({ start: null, end: { level: 5, ask: 500, bid: 450 } });
+        expect(savedSalePrices(first)).toBeNull();
+    });
+});
 
 describe('auto-resume', () => {
     test('a new run starting exactly where the last one ended continues it', async () => {

@@ -342,12 +342,14 @@ describe('the stored sessions survive a read that cannot be made', () => {
 
     test('before a load, a save folds in sessions another writer stored; after one, a deletion sticks', async () => {
         settings().set('enhancementTracker_sessions_market123', { s1: { id: 's1' }, s2: { id: 's2' } });
-        await saveSessions({ s3: { id: 's3' } });
+        const salePrices = { start: { level: 0, at: 1, ask: 9, bid: null }, end: null };
+        await saveSessions({ s3: { id: 's3', salePrices } });
         await flushSessionWrites();
         expect(Object.keys(settings().get('enhancementTracker_sessions_market123'))).toEqual(['s1', 's2', 's3']);
 
         resetPendingSessionCache();
         const sessions = await loadSessions();
+        expect(sessions.s3.salePrices).toEqual(salePrices);
         await deleteSession(sessions, 's1');
         await flushSessionWrites();
         expect(Object.keys(settings().get('enhancementTracker_sessions_market123'))).toEqual(['s2', 's3']);

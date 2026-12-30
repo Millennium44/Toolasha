@@ -20,6 +20,7 @@ import {
     chargeOfflineGap,
 } from './enhancement-session.js';
 import { ENHANCEMENT_SOLVER_MAX_LEVEL } from '../../utils/game-maximums.js';
+import { noteEndPrice } from './enhancement-sale-prices.js';
 
 // Id of the queue action the tracker last saw running as the enhance row. Read against
 // dataManager's merged queue in handleActionsUpdated so a second enhance queued behind the
@@ -748,6 +749,7 @@ async function applyAttempt({
         // are: they record levels crossed, and the path to this one was not seen.
         session.currentLevel = newLevel;
         session.lastUpdateTime = Date.now();
+        noteEndPrice(session);
         await enhancementTracker.saveSessions();
         enhancementUI.scheduleUpdate();
         return;

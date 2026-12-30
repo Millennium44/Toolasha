@@ -56,6 +56,12 @@ function attempt(session, times) {
         recordFailure(session, session.currentLevel, session.currentLevel);
         addCoinCost(session, 7);
         addMaterialCost(session, '/items/x', 2, 0.1);
+        // Every third on a build that knows nothing of the field and carries it on
+        const at = Date.now();
+        if (clock % 3000) {
+            const end = { level: session.currentLevel, at, ask: at % 7919, bid: null };
+            session.salePrices = { start: session.salePrices?.start ?? null, end };
+        }
     }
 }
 
@@ -127,6 +133,7 @@ function devicesOf(seed, { deletions, circles = false, old = false }) {
         if (!old) session.id = `s${n}`;
         // Its forecast covers it whole, as the merge of that build leaves it to be read
         session.predictions = { expectedAttempts: 9, expectedProtections: 0 };
+        if (n % 2) session.salePrices = { start: { level: 2, at: clock, ask: 5, bid: 4 }, end: null };
         attempt(session, 1 + random(6));
         if (n < 4 || random(2)) act.finish(base, session);
         else base[RUNNING] = session.id;
@@ -199,6 +206,10 @@ function problemsOf(state, { furthest, deleted }) {
         if (found.length === 0) wrong.push(`${id} LOST`);
         else if (ownOf(found[0]) !== own) wrong.push(`${id} SHORT ${ownOf(found[0])} of ${own}`);
         const ends = copies.filter((run) => ownOf(run) === own);
+        const prices = (run) => JSON.stringify(run?.salePrices);
+        if (found.length > 0 && !oldRuns[id] && !ends.some((run) => prices(run) === prices(found[0]))) {
+            wrong.push(`${id} PRICES of no copy that far`);
+        }
         const last = Math.max(...ends.map((run) => run.lastUpdateTime));
         const reopened = ends.some((run) => run.state !== 'completed' && run.lastUpdateTime === last);
         const closed = ends.some((run) => run.state === 'completed' && run.lastUpdateTime === last);

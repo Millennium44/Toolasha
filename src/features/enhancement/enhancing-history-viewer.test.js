@@ -9,7 +9,14 @@ import {
     recordSuccess,
 } from './enhancement-session.js';
 
-const game = vi.hoisted(() => ({ sessions: {}, loaded: true, enabled: true, listeners: [] }));
+const game = vi.hoisted(() => ({
+    sessions: {},
+    loaded: true,
+    enabled: true,
+    listeners: [],
+    market: {},
+    ironCow: false,
+}));
 const ui = vi.hoisted(() => ({ openMerge: vi.fn(), showSession: vi.fn() }));
 const commands = vi.hoisted(() => new Map());
 
@@ -37,7 +44,13 @@ vi.mock('../../utils/command-registry.js', () => ({
     registerCommand: (command) => commands.set(command.name, command),
     unregisterCommand: (name) => commands.delete(name),
 }));
-vi.mock('../../utils/ironcow-valuation.js', () => ({ isIronCowCharacter: () => false }));
+vi.mock('../../utils/ironcow-valuation.js', () => ({
+    isIronCowCharacter: () => game.ironCow,
+    getIronCowValue: () => null,
+}));
+vi.mock('../../api/marketplace.js', () => ({
+    default: { isLoaded: () => true, getPrice: (hrid, level) => game.market[level] ?? null, on: () => {} },
+}));
 
 const { formatDateTime } = await import('../../utils/formatters.js');
 const { enhancingHistoryViewer: viewer } = await import('./enhancing-history-viewer.js');
@@ -85,6 +98,8 @@ beforeEach(() => {
     game.sessions = {};
     game.loaded = true;
     game.enabled = true;
+    game.market = {};
+    game.ironCow = false;
     enhancingPage();
 });
 afterEach(() => {
@@ -235,31 +250,23 @@ describe('the window', () => {
         expect(both).toContain('1 protection · 1 mirror ·');
     });
 
-    test('the unpriced line shows by item only while an open run has a *', () => {
+    test('a * on a cost or a sum of them is explained in both views, and only then', () => {
         addRun({});
-        markUnpriced(addRun({ item: '/items/gone_item', name: 'Old Cape' }));
         open();
-        const note = () => q('.mwi-enhancing-history-unpriced').style.display;
-        expect(text()).toContain('Fewer attempts than expected is lucky.');
-        expect(note()).toBe('none');
-        const row = (hrid) => q(`.mwi-enhancing-history-item[data-item-hrid="${hrid}"]`);
-        row('/items/dragon_belt').click();
-        expect(note()).toBe('none');
-        row('/items/gone_item').click();
-        expect(note()).toBe('');
-        row('/items/gone_item').click();
-        expect(note()).toBe('none');
+        expect(q('.mwi-enhancing-history-unpriced')).toBeNull();
+        markUnpriced(addRun({ item: '/items/gone_item', name: 'Old Cape' }));
+        viewer.openModal();
+        expect(q('.mwi-enhancing-history-money').textContent).toContain('*');
+        expect(q('.mwi-enhancing-history-unpriced')).not.toBeNull();
+        view('runs');
+        expect(q('.mwi-enhancing-history-unpriced')).not.toBeNull();
     });
 
-    test('All runs explains a * only on a page that has one, and counts runs in the pager', () => {
-        markUnpriced(addRun({}));
+    test('All runs counts runs in the pager', () => {
+        addRun({});
         addRun({});
         open();
         view('runs');
-        expect(q('.mwi-enhancing-history-unpriced')).not.toBeNull();
-        viewer.rowsPerPage = 1;
-        viewer.renderTable();
-        expect(q('.mwi-enhancing-history-unpriced')).toBeNull();
         viewer.showAll = true;
         viewer.renderTable();
         expect(text()).toContain('Showing all 2 runs');
@@ -273,6 +280,94 @@ describe('the window', () => {
         expect(text()).toContain('≥: attempts made while no page was connected');
         view('runs');
         expect(text()).toMatch(/≥\d[^≥]*≥: attempts made/);
+    });
+
+    /** 1,000 a level at +0 to +5 today, half of that when the run was made */
+    const pricedRun = (options, saved = true) => {
+        game.market = Object.fromEntries([1, 2, 3, 4, 5, 6].map((n) => [n - 1, { ask: 1000 * n, bid: 900 * n }]));
+        const run = addRun(options);
+        run.totalCost = 100;
+        run.totalXP = 1234;
+        const pair = (level, at) => ({ level, at, ask: 500 * (level + 1), bid: null });
+        if (saved) {
+            run.salePrices = { start: pair(run.startLevel, clock), end: pair(run.currentLevel, clock + 60_000) };
+        }
+        return run;
+    };
+    const press = (label) =>
+        all('button')
+            .find((button) => button.textContent === label)
+            .click();
+    const cellOf = (label, row) => {
+        const labels = Array.from(row.closest('table').querySelectorAll('th')).map((th) => th.textContent);
+        return row.cells[labels.findIndex((text) => text.startsWith(label))];
+    };
+
+    test('profit is at today\u2019s prices, and with the filter on at the ones each run saved, in both views', () => {
+        pricedRun({ target: 2 });
+        pricedRun({ target: 5 }, false);
+        open();
+        // 2880 - 960 - 100 and 5760 - 960 - 100
+        expect(cellOf('Profit now', itemRows()[0]).textContent).toBe('+6.5K');
+        expect(cellOf('Cost', itemRows()[0]).textContent).toBe('200');
+        expect(cellOf('XP', itemRows()[0]).textContent).toBe('2.5K');
+        expect(q('.mwi-enhancing-history-money').textContent).toBe('2 runs: 200 spent, profit now +6.5K');
+        itemRows()[0].click();
+        expect(all('.mwi-enhancing-history-run')[0].textContent).toContain('profit now +4.7K');
+        // Sorted by profit, the header is renamed with the filter and the sort stays
+        all('th button')
+            .find((button) => button.textContent.startsWith('Profit'))
+            .click();
+
+        press('Only runs with saved prices');
+        // 1440 - 480 - 100
+        expect(cellOf('Profit then', itemRows()[0]).textContent).toBe('+860');
+        expect(all('th').map((th) => th.textContent)).toContain('Profit then ▼');
+        expect(all('.mwi-enhancing-history-run')).toHaveLength(1);
+        expect(q('.mwi-enhancing-history-badges').textContent).toContain('Saved prices only');
+        view('runs');
+        const [row] = all('tbody tr');
+        expect(cellOf('Profit then', row).textContent).toBe('+860');
+        expect(cellOf('Profit then', row).title).toContain('Buying a +2 costs 3.0K today.');
+        press('Clear All Filters');
+        expect(all('tbody tr')).toHaveLength(2);
+        expect(all('th').map((th) => th.textContent)).toContain('Profit now');
+    });
+
+    test('with no saved prices yet the filter says from when there will be', () => {
+        pricedRun({}, false);
+        open();
+        press('Only runs with saved prices');
+        expect(text()).toContain('Runs that start from now on save');
+        press('✕'); // the window's own
+        viewer.openModal();
+        q('.mwi-enhancing-history-badges button').click();
+        expect(itemRows()).toHaveLength(1);
+    });
+
+    test('All runs sorted by profit keeps a run without one last both ways', () => {
+        pricedRun({ target: 2 });
+        pricedRun({ target: 3 });
+        markUnpriced(pricedRun({ target: 4 }));
+        open();
+        view('runs');
+        const order = () => all('tbody tr').map((row) => cellOf('Profit now', row).textContent);
+        const header = () => all('th span').find((span) => span.textContent.startsWith('Profit'));
+        header().click();
+        expect(order()).toEqual(['+2.8K', '+1.8K', '—']);
+        header().click();
+        expect(order()).toEqual(['+1.8K', '+2.8K', '—']);
+        expect(q('.mwi-enhancing-history-money').textContent).toContain('+4.6K (2 of 3 runs)');
+    });
+
+    test('an Iron Cow character is not told what buying one costs', () => {
+        game.ironCow = true;
+        pricedRun({ target: 2 });
+        open();
+        const { title, textContent } = cellOf('Profit now', itemRows()[0]);
+        // 3000 - 1000 - 100
+        expect(textContent).toBe('+1.9K');
+        expect(title).not.toMatch(/Buying|tax/);
     });
 
     test('split runs offer the merge in the tracker', () => {

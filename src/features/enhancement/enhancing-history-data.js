@@ -2,7 +2,8 @@
  * Enhancing History figures
  *
  * Plain records built from the Enhancement Tracker's stored sessions, read only. Every luck figure comes from
- * the predictions stored with the run when it was made, never from today's gear. Fewer attempts is lucky.
+ * the predictions stored with the run when it was made, never from today's gear. Lucky and unlucky go by how many
+ * runs take longer, not by the average, which a few very long runs pull up.
  */
 
 import {
@@ -21,8 +22,10 @@ import {
     planSessionMerge,
     standingLevel,
 } from './enhancement-session.js';
-import { costVsExpected, hasUnpricedInput } from './enhancement-profit.js';
+import { costVsExpected, hasUnpricedInput, valueVsCost } from './enhancement-profit.js';
 import { attemptTailProbability, formatTailPercent } from './attempt-percentile.js';
+import { savedSalePrices } from './enhancement-sale-prices.js';
+import { timeReadable } from '../../utils/formatters.js';
 
 /** Why a run is left out of the attempts-against-expected sums, as the hover lists it */
 export const LEFT_OUT_REASONS = {
@@ -35,17 +38,32 @@ export const LEFT_OUT_REASONS = {
     noForecast: 'with no forecast of the whole run',
 };
 
-/** A reading this close to the middle of the spread is neither lucky nor unlucky */
-const TYPICAL_LOW = 0.4;
-const TYPICAL_HIGH = 0.6;
+/** The middle half of the spread is neither lucky nor unlucky */
+const TYPICAL_SHARE = 0.25;
+/** The same for a spread nothing stored says: only what lies further out is called one or the other */
+const ASSUMED_SHARE = 0.15;
+
+/** Why a run's profit cannot be said, as the hover of a sum lists it */
+export const PROFIT_LEFT_OUT = {
+    noPrice: 'whose piece has no price to sell at',
+    unpriced: 'with an input that had no price',
+    gap: 'with attempts missed while the page was closed, so what they cost is not known',
+};
+
+/** Seconds one attempt takes with no speed at all, for a run stored without its own time per attempt */
+const BASE_ATTEMPT_SECONDS = 12;
+/** A run may take this much longer than its attempts do, for speed lost on the way and short stops */
+const TIME_FACTOR = 3;
+const TIME_SLACK_SECONDS = 600;
 
 /**
- * A number of attempts read against a stored spread.
+ * A number of attempts read against a spread.
  * @param {{mean: number, variance: number, min: number}} spread
  * @param {number} attempts
+ * @param {number} [share] - How much of the runs at either end is lucky or unlucky
  * @returns {{word: 'lucky'|'unlucky'|'typical', sentence: string}|null}
  */
-export function percentileLuck(spread, attempts) {
+export function percentileLuck(spread, attempts, share = TYPICAL_SHARE) {
     const prediction = {
         expectedAttemptsExact: spread.mean,
         attemptsVariance: spread.variance,
@@ -55,10 +73,10 @@ export function percentileLuck(spread, attempts) {
     const more = attemptTailProbability(prediction, attempts + 1);
     if (asMany === null || more === null) return null;
     const middle = (asMany + more) / 2;
-    if (middle >= TYPICAL_HIGH) {
+    if (middle >= 1 - share) {
         return { word: 'lucky', sentence: `Lucky: ${formatTailPercent(more)} of runs take longer` };
     }
-    if (middle <= TYPICAL_LOW) {
+    if (middle <= share) {
         return { word: 'unlucky', sentence: `Unlucky: ${formatTailPercent(asMany)} of runs take this many or more` };
     }
     return { word: 'typical', sentence: `Typical: ${formatTailPercent(more)} of runs take longer` };
@@ -103,6 +121,111 @@ function forecastOf(session) {
 }
 
 /**
+ * A spread for a run that has only an expectation: made under several forecasts, or before the spread was stored. As
+ * wide, for its size, as the widest its own forecasts stored; without any, as wide as a run's usually is at most, its
+ * average. Either way a short run far off its expectation is within it, where a long one as many times over is not.
+ * @param {Object} session
+ * @param {number} expected
+ * @returns {{mean: number, variance: number, min: number, share: number}}
+ */
+function roughSpread(session, expected) {
+    const forecasts = [...(session.legPredictions || []).map((leg) => leg?.predictions), session.predictions];
+    const widths = forecasts.filter(Boolean).map((predictions) => {
+        const mean = predictions.expectedAttemptsExact ?? predictions.expectedAttempts;
+        return mean > 0 && Number.isFinite(predictions.attemptsVariance)
+            ? predictions.attemptsVariance / (mean * mean)
+            : null;
+    });
+    const told = widths.length > 0 && widths.every((width) => width !== null);
+    return {
+        mean: expected,
+        variance: Math.max(...widths, told ? 0 : 1) * expected * expected,
+        min: 0,
+        share: told ? TYPICAL_SHARE : ASSUMED_SHARE,
+    };
+}
+
+/**
+ * The color a bare ratio gets, and what its hover says of it.
+ * @param {{mean: number, variance: number, min: number, share: number}} spread - From {@link roughSpread}, or a sum
+ * @param {number} attempts
+ * @returns {{word: 'lucky'|'unlucky'|null, note: string}}
+ */
+function readRatio(spread, attempts) {
+    const reading = spread && percentileLuck(spread, attempts, spread.share);
+    if (!reading || reading.word === 'typical') return { word: null, note: '' };
+    return { word: reading.word, note: ` Read against a rough spread. ${reading.sentence}.` };
+}
+
+/**
+ * Time spent enhancing, unless the attempts cannot have taken it: a session left open counts the time between attempts
+ * far apart, and until it was closed. Told by the attempts it holds, so a run most of which went unrecorded (page
+ * closed, before missed attempts were counted) has no time either.
+ * @param {Object} session
+ * @returns {{duration: number|null, durationNote: string}} Seconds, or null and why
+ */
+function enhancingTime(session) {
+    const duration = getSessionDuration(session);
+    const secondsOf = (predictions) =>
+        predictions?.perActionTime > 0 ? predictions.perActionTime : BASE_ATTEMPT_SECONDS;
+    const missed = getGapAttempts(session);
+    let left = (session.totalAttempts || 0) + missed;
+    let seconds = 0;
+    for (const leg of session.legPredictions || []) {
+        const attempts = Math.min(left, leg?.attempts || 0);
+        seconds += attempts * secondsOf(leg?.predictions);
+        left -= attempts;
+    }
+    seconds += left * secondsOf(session.predictions);
+    if (duration <= seconds * TIME_FACTOR + TIME_SLACK_SECONDS) return { duration, durationNote: '' };
+    return {
+        duration: null,
+        durationNote:
+            `This run was open for ${timeReadable(duration)}, but its ${counted((session.totalAttempts || 0) + missed, 'attempt')} ` +
+            `would take about ${timeReadable(seconds)}, so most of that was not spent enhancing.`,
+    };
+}
+
+/**
+ * What a run's piece is worth against what it cost, as the tracker's "Worth it" line has it, for a piece at any level.
+ * @param {Object} run - From {@link buildRun}
+ * @param {(hrid: string, level: number) => ({price: number|null, estimated?: boolean}|null)} getPrices
+ * @returns {Object} {@link valueVsCost}'s parts with `net` (null when it cannot be said), and `leftOut`: why it is in
+ *   no sum, a key of {@link PROFIT_LEFT_OUT}, or null. With attempts missed `net` is at most what it says
+ */
+export function readProfit(run, getPrices) {
+    const worth = valueVsCost(run.session, getPrices, undefined, { level: run.level || 0, anyLevel: true });
+    if (!worth) return { net: null, leftOut: 'unpriced' };
+    if (worth.net === null) return { ...worth, leftOut: 'noPrice' };
+    return { ...worth, leftOut: worth.gapAttempts > 0 ? 'gap' : null };
+}
+
+/**
+ * Profit over a set of runs. A run picked up where another stopped starts from the piece that one ended with, so the
+ * two add up to the whole climb.
+ * @param {Array<Object>} runs
+ * @param {(run: Object) => Object} read - A run's {@link readProfit}
+ * @returns {{net: number|null, runs: number, counted: number, leftOut: Object<string, number>, value: number,
+ *   given: number, spent: number}} `value` and `given` after tax; the parts are of the counted runs, like `net`
+ */
+export function sumProfit(runs, read) {
+    const sum = { net: null, runs: runs.length, counted: 0, leftOut: {}, value: 0, given: 0, spent: 0 };
+    for (const run of runs) {
+        const profit = read(run);
+        if (profit.leftOut) {
+            sum.leftOut[profit.leftOut] = (sum.leftOut[profit.leftOut] || 0) + 1;
+            continue;
+        }
+        sum.counted += 1;
+        sum.net = (sum.net ?? 0) + profit.net;
+        sum.value += profit.netN || 0;
+        sum.given += profit.net0 || 0;
+        sum.spent += profit.spent;
+    }
+    return sum;
+}
+
+/**
  * A count with its noun, singular for one.
  * @param {number} value
  * @param {string} noun
@@ -141,11 +264,15 @@ export function buildRun(session) {
     const counted = leftOut === null;
 
     const factor = forecast.expected ? attempts / forecast.expected : null;
-    const ratio = (note) => ({
-        text: formatFactor(factor),
-        word: null,
-        title: `${attemptsAgainst(attempts, forecast.expected)}. ${note}`,
-    });
+    const rough = counted && !forecast.spread ? roughSpread(session, forecast.expected) : null;
+    const ratio = (why) => {
+        const { word, note } = readRatio(rough, attempts);
+        return {
+            text: formatFactor(factor),
+            word,
+            title: `${attemptsAgainst(attempts, forecast.expected)}. ${why}${note}`,
+        };
+    };
     const nothing = (note) => ({ text: '—', word: null, title: note });
     let luck;
     if (blocker === 'running') {
@@ -192,7 +319,8 @@ export function buildRun(session) {
         level: standingLevel(session),
         best: Math.max(furthestLevel(session), standingLevel(session) || 0, session.startLevel || 0),
         ended,
-        duration: getSessionDuration(session),
+        ...enhancingTime(session),
+        xp: session.totalXP || 0,
         totalAttempts: attempts,
         gap: getGapAttempts(session),
         protections: getProtectionUsage(session).count,
@@ -201,6 +329,8 @@ export function buildRun(session) {
         unpriced: hasUnpricedInput(session),
         expected: forecast.expected,
         spread: counted ? forecast.spread : null,
+        rough,
+        saved: savedSalePrices(session),
         expectedCost: cost?.expectedCost ?? null,
         comparedCost: cost?.actualCost ?? null,
         counted,
@@ -227,21 +357,22 @@ export function summarizeRuns(runs) {
     let luck = { text: '—', word: null, title: 'No finished run with a forecast yet.' };
     if (counted.length > 0 && expected > 0) {
         const factor = attempts / expected;
-        const spread = counted.every((run) => run.spread)
-            ? {
-                  mean: sum(counted, (run) => run.spread.mean),
-                  variance: sum(counted, (run) => run.spread.variance),
-                  min: sum(counted, (run) => run.spread.min),
-              }
-            : null;
-        const reading = spread && percentileLuck(spread, attempts);
+        const spreads = counted.map((run) => run.spread || run.rough);
+        const spread = {
+            mean: sum(spreads, (one) => one.mean),
+            variance: sum(spreads, (one) => one.variance),
+            min: sum(spreads, (one) => one.min),
+            share: Math.min(...spreads.map((one) => one.share ?? TYPICAL_SHARE)),
+        };
+        const reading = counted.every((run) => run.spread) ? percentileLuck(spread, attempts) : null;
         const figures = `${attemptsAgainst(attempts, expected)} (${formatFactor(factor)}).`;
+        const ratio = readRatio(spread, attempts);
         luck = reading
             ? { text: reading.word, word: reading.word, title: `${reading.sentence}. ${figures}` }
             : {
                   text: formatFactor(factor),
-                  word: null,
-                  title: `${figures} Some runs stored no spread of outcomes, so only the ratio is shown.`,
+                  word: ratio.word,
+                  title: `${figures} Some runs have no single spread of outcomes, so only the ratio is shown.${ratio.note}`,
               };
     }
 
@@ -253,6 +384,10 @@ export function summarizeRuns(runs) {
         expected,
         leftOut,
         luck,
+        cost: sum(runs, (run) => run.cost),
+        xp: sum(runs, (run) => run.xp),
+        gap: sum(runs, (run) => run.gap),
+        unpriced: runs.some((run) => run.unpriced),
         pricedRuns: priced.length,
         expectedCost: sum(priced, (run) => run.expectedCost),
         comparedCost: sum(priced, (run) => run.comparedCost),

@@ -118,6 +118,25 @@ describe('two devices with enhancement sessions', () => {
         }
     });
 
+    test('saved sale prices come with the copy kept, and a copy without them settles too', async () => {
+        const price = (level, at) => ({ level, at, ask: 9, bid: null });
+        const run = session('s1', 5, 100);
+        const priced = { ...run, salePrices: { start: price(0, 10), end: price(3, 100) } };
+        // Gone on by a build that carries the field and leaves it as it was
+        const older = { ...priced, totalAttempts: 7, lastUpdateTime: 300 };
+        for (const [one, two, kept] of [
+            [priced, run, null],
+            [priced, older, older],
+            [older, run, older],
+        ]) {
+            const ends = [await rounds(device([one]), device([two])), await rounds(device([two]), device([one]))];
+            expect(ends[1]).toEqual(ends[0]);
+            const { s1 } = ends[0][SESSIONS];
+            if (kept) expect(s1).toEqual(kept);
+            else expect([priced, run]).toContainEqual(s1);
+        }
+    });
+
     test('a deleted session leaves the other device, whichever of them syncs', async () => {
         const holder = device([session('s1', 3, 100), session('s2', 1, 100)]);
         const deleter = device([session('s2', 1, 100)], dead('s1', NOW - 5, 3));
