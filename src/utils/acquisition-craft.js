@@ -81,14 +81,16 @@ export function lowerCopyRoutes(context, services) {
  * A recipe that keeps only part of the base's level makes an enhanced target too: from a base bought or held
  * at some level, plus the enhance from wherever the craft lands. Those routes carry `landing`. The plain +0
  * base competes with the enhanced ones there, bought or held. So does a +0 crafted fresh for it (`freshBase`),
- * which is `unshoppable`: its materials are priced, but no shopping list buys them. It comes last, so a tie keeps
- * the bought base, and it is left out when it cannot be made or priced. Enhancing it before the craft is not weighed.
+ * whose bill is what its own plan buys. It is `unshoppable` when that craft is not known to be possible, or a +0
+ * is held, which the shopping would use instead (`ambiguous` too then). It comes last, so a tie keeps the bought
+ * base, and it is left out when it cannot be made or priced. Enhancing it before the craft is not weighed.
  * @param {Object} context - target {itemHrid, level}, recipe, copies and sellIds. A copy marked `kept` is
  *   never spent on an enhanced target; `canBuyBase` false (no market) buys no base. A bought base at a
  *   level already held is `ambiguous`, and the cheapest one that is not comes beside it
  * @param {Object} services - buy, material, enhance, combineEligibility callbacks, and optionally `listed`: what
  *   the base of an enhanced target is really for sale at, and `freshBase`: {cost, eligibility} of crafting one
- *   base from its own recipe, null when that recipe cannot be used
+ *   base from its own recipe, with the plan's `crafts` and `bill`, null when that recipe cannot be used, and
+ *   optionally `materials`: the recipe's inputs as that same plan has them, in its order
  * @returns {Array<Object>} All priced or explicitly unknown craft alternatives
  */
 export function craftAcquisitionRoutes(context, services) {
@@ -97,24 +99,32 @@ export function craftAcquisitionRoutes(context, services) {
     const partialTransfer = target.level > 0 && !recipe.retainAllEnhancement;
     if (partialTransfer && !recipe.upgradeItemHrid) return [];
     const outputCount = recipe.outputCount > 0 ? recipe.outputCount : 1;
-    const checks = [eligibility];
-    let materials = 0;
-    // Whether every input is bought as it stands (no intermediate crafted). Only then is the input
-    // bill a shopping list; a caller that shops a craft must check this, never infer it from the bill.
-    let inputsBought = true;
-    const bill = [];
-    for (const input of recipe.inputItems || []) {
-        const count = input.count || 0;
-        if (!(count > 0)) continue;
-        const priced = services.material(input.itemHrid, count);
-        if (priced?.bought !== true) inputsBought = false;
-        if (!Number.isFinite(priced?.cost)) materials = null;
-        else if (materials !== null) materials += priced.cost;
-        checks.push(priced?.eligibility || { status: 'unknown' });
-        if (input.itemHrid !== '/items/coin')
-            bill.push({ itemHrid: input.itemHrid, enhancementLevel: 0, count: count / outputCount });
-    }
-    const available = services.combineEligibility(checks);
+    // What each input comes to and whether the plan crafts it, and every craft under them, for a list to follow
+    const priceInputs = (materialAt) => {
+        const priced = { materials: 0, inputCosts: {}, inputCrafts: {}, bill: [] };
+        const checks = [eligibility];
+        for (const [index, input] of (recipe.inputItems || []).entries()) {
+            const count = input.count || 0;
+            if (!(count > 0)) continue;
+            const made = materialAt(input.itemHrid, count, index);
+            priced.inputCosts[input.itemHrid] = {
+                cost: made?.cost ?? null,
+                crafted: Boolean(made?.crafts),
+                units: count,
+            };
+            Object.assign(priced.inputCrafts, made?.crafts);
+            if (!Number.isFinite(made?.cost)) priced.materials = null;
+            else if (priced.materials !== null) priced.materials += made.cost;
+            checks.push(made?.eligibility || { status: 'unknown' });
+            if (made?.crafts)
+                for (const line of made.bill) priced.bill.push({ ...line, count: line.count / outputCount });
+            else if (input.itemHrid !== '/items/coin')
+                priced.bill.push({ itemHrid: input.itemHrid, enhancementLevel: 0, count: count / outputCount });
+        }
+        return { ...priced, available: services.combineEligibility(checks) };
+    };
+    const inputs = priceInputs((itemHrid, count) => services.material(itemHrid, count));
+    const { materials, available } = inputs;
     const bases = [];
     const baseHrid = recipe.upgradeItemHrid;
     const needsLevel = recipe.retainAllEnhancement ? target.level : 0;
@@ -168,14 +178,24 @@ export function craftAcquisitionRoutes(context, services) {
         const fresh = services.freshBase?.(baseHrid);
         const landed = Number.isFinite(fresh?.cost) ? upgradeLandingCosts(0, target.level, finishCost) : null;
         if (landed) {
+            // Planned with the materials, whose crafts can differ beside it
+            const beside = fresh.materials ? priceInputs((_itemHrid, _count, index) => fresh.materials[index]) : inputs;
+            const startable = services.combineEligibility([
+                beside.available,
+                fresh.eligibility || { status: 'unknown' },
+            ]);
             bases.push({
-                unshoppable: true,
+                // Beside a held +0 the shopping would use that one, which is a route of its own
+                unshoppable: !fresh.crafts || startable.status !== 'available' || held(0),
+                ambiguous: held(0),
                 gross: fresh.cost + landed.finish * outputCount,
                 consumed: [],
                 baseLevel: 0,
-                bill: [{ itemHrid: baseHrid, enhancementLevel: 0, count: 1 / outputCount }],
-                eligibility: services.combineEligibility([available, fresh.eligibility || { status: 'unknown' }]),
+                bill: (fresh.bill || []).map((line) => ({ ...line, count: line.count / outputCount })),
+                eligibility: startable,
                 acquisition: 'craft',
+                crafts: fresh.crafts,
+                inputs: beside,
                 landing: { ...landed, basePrice: fresh.cost / outputCount },
             });
         }
@@ -212,12 +232,13 @@ export function craftAcquisitionRoutes(context, services) {
             });
         }
     }
-    return bases.map((base) =>
-        priceAcquisitionRoute(
+    return bases.map((base) => {
+        const { materials: inputsCost, inputCosts, inputCrafts, bill } = base.inputs || inputs;
+        return priceAcquisitionRoute(
             {
                 id: 'craft',
                 gross:
-                    materials !== null && Number.isFinite(base.gross) ? (materials + base.gross) / outputCount : null,
+                    inputsCost !== null && Number.isFinite(base.gross) ? (inputsCost + base.gross) / outputCount : null,
                 consumed: base.consumed,
                 upgradeBaseLevel: base.baseLevel,
                 // How the base is had: 'none' (no base), 'buy' (listed at the level), 'owned' (a held
@@ -225,13 +246,14 @@ export function craftAcquisitionRoutes(context, services) {
                 baseAcquisition: base.acquisition,
                 ...(base.landing ? { landing: base.landing, ambiguous: Boolean(base.ambiguous) } : {}),
                 ...(base.unshoppable ? { unshoppable: true } : {}),
-                inputsBought,
+                ...(base.crafts ? { baseCrafts: base.crafts } : {}),
+                inputCosts,
+                ...(Object.keys(inputCrafts).length ? { inputCrafts } : {}),
                 eligibility: base.eligibility || available,
-                // An input bill, not a cart: expected counts may be fractional and an
-                // intermediate may be crafted. Consumers must not turn it into a buy bill.
+                // What the plan buys, for one of the recipe's outputs: it may be fractional
                 materialBill: [...bill, ...base.bill],
             },
             context
-        )
-    );
+        );
+    });
 }

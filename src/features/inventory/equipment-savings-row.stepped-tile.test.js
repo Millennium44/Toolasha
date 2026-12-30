@@ -84,6 +84,7 @@ vi.mock('../../utils/market-data.js', () => ({
     getItemPrice: (hrid) => game.prices[hrid] ?? null,
     getItemPrices: (hrid, level = 0) =>
         game.prices[hrid] ? { ask: game.prices[hrid] * (1 + level), bid: game.prices[hrid] * (1 + level) * 0.9 } : null,
+    isPriceEstimated: () => false,
     getItemPriceInfo: (hrid) => (game.prices[hrid] ? { price: game.prices[hrid], source: 'market' } : null),
     getPricingMode: () => 'ask',
     getPricingSettings: () => ({}),

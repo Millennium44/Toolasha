@@ -6,7 +6,8 @@
 
 import dataManager from '../../core/data-manager.js';
 import marketPriceStore from '../market/mooket/market-price-store.js';
-import { getItemPrice } from '../../utils/market-data.js';
+import { getItemPrice, getItemPrices, isPriceEstimated } from '../../utils/market-data.js';
+import { expandCrafts } from '../../utils/acquisition-route.js';
 import { getShopCoinCost } from '../../utils/game-lookups.js';
 import { findProducingAction } from '../../utils/production-index.js';
 import { artisanBonusFor } from '../../utils/artisan-bonus.js';
@@ -17,6 +18,7 @@ import { resolveActionContext } from '../../utils/action-context.js';
 import { drinkOutcomes } from '../../utils/talisman-bonuses.js';
 import { INVENTORY_LOCATION } from '../../utils/inventory-reservations.js';
 import { artisanInputTotal, getArtisanMaterialMode, usesWorstCaseRounding } from '../../utils/artisan-material-mode.js';
+import { calculateQueuedMaterialsForAction } from '../../utils/material-calculator.js';
 
 const MAX_DEPTH = 15;
 
@@ -165,6 +167,53 @@ function gourmetFields(gourmetBonus, gourmetCounted) {
 }
 
 /**
+ * What buying one costs: the market's price or an NPC shop's, whichever is lower.
+ * @param {string} itemHrid
+ * @param {string} mode - Pricing mode. Only a raw price type is passed on: profit-context modes like 'hybrid' are
+ *   resolved by getItemPrice via context and side instead
+ * @returns {number|null} Null when nothing prices it
+ */
+function buyPriceOf(itemHrid, mode) {
+    let buyPrice = null;
+    if (dataManager.getItemDetails(itemHrid)?.isTradable) {
+        const rawMode = mode === 'ask' || mode === 'bid' || mode === 'average' ? mode : undefined;
+        const marketPrice = getItemPrice(itemHrid, { mode: rawMode, context: 'profit', side: 'buy' });
+        if (marketPrice !== null && marketPrice > 0) buyPrice = marketPrice;
+    }
+    const shopCost = getShopCoinCost(itemHrid);
+    return shopCost > 0 && (buyPrice === null || shopCost < buyPrice) ? shopCost : buyPrice;
+}
+
+/**
+ * The player's time one craft takes, with their speed and efficiency.
+ * @param {string} actionHrid
+ * @returns {number} 0 when the stats could not be read: the craft is then judged on its coins
+ */
+function secondsPerCraft(actionHrid) {
+    const gameData = dataManager.getInitClientData();
+    const actionDetails = gameData?.actionDetailMap?.[actionHrid];
+    if (!actionDetails) return 0;
+    const stats = calculateActionStats(actionDetails, {
+        skills: dataManager.getSkills(),
+        equipment: resolveActionContext(actionDetails.type).equipment,
+        itemDetailMap: gameData.itemDetailMap,
+        includeCommunityBuff: true,
+    });
+    return stats ? stats.actionTime / calculateEfficiencyMultiplier(stats.totalEfficiency) : 0;
+}
+
+/**
+ * What a node costs in coins alone, when its costs also charge the player's time. Left off a plan that charges none.
+ * @param {number} timeCostPerHour
+ * @param {number} unitCoins - Coins for one
+ * @param {number} quantity
+ * @returns {{unitCoins?: number, totalCoins?: number}}
+ */
+function coinFields(timeCostPerHour, unitCoins, quantity) {
+    return timeCostPerHour > 0 ? { unitCoins, totalCoins: unitCoins * quantity } : {};
+}
+
+/**
  * Units of one recipe input a memoised craft node of `quantity` needs.
  *
  * The template's `qtyPerUnit` is the average reduced count, which is what the cost
@@ -218,6 +267,9 @@ function memoChildQuantity(template, quantity, outputCount) {
  * cost of `quantity` items). Quantities (`quantity`, `actionsNeeded`, every child's) are what is needed when no free
  * copy comes, so buying the plan's list never leaves the player short.
  *
+ * With `timeCostPerHour` every cost includes the time of the crafts under it, since that is what decides between
+ * buying and crafting. `unitCoins` and `totalCoins` are then the same plan's coins without it.
+ *
  * @param {string} itemHrid - Target item
  * @param {number} quantity - How many needed
  * @param {string} [mode='ask'] - Pricing mode for market lookups
@@ -260,23 +312,7 @@ export function computeBestCraftingPlan(
         variant === 'current' && !respectEligibility ? itemHrid : `${variant}:${respectEligibility}:${itemHrid}`;
     const itemDetails = dataManager.getItemDetails(itemHrid);
     const itemName = itemDetails?.name || itemHrid.split('/').pop();
-    const isTradable = itemDetails?.isTradable ?? false;
-
-    // Get market buy price (min of market ask and shop cost).
-    // Only pass mode through when it is a raw price type — profit-context modes
-    // like 'hybrid' are resolved by getItemPrice via context/side instead.
-    let buyPrice = null;
-    if (isTradable) {
-        const rawMode = mode === 'ask' || mode === 'bid' || mode === 'average' ? mode : undefined;
-        const marketPrice = getItemPrice(itemHrid, { mode: rawMode, context: 'profit', side: 'buy' });
-        if (marketPrice !== null && marketPrice > 0) {
-            buyPrice = marketPrice;
-        }
-    }
-    const shopCost = getShopCoinCost(itemHrid);
-    if (shopCost > 0 && (buyPrice === null || shopCost < buyPrice)) {
-        buyPrice = shopCost;
-    }
+    const buyPrice = buyPriceOf(itemHrid, mode);
 
     // Coins always cost 1 each
     if (itemHrid === '/items/coin') {
@@ -339,6 +375,7 @@ export function computeBestCraftingPlan(
             strategy: cachedUnitCost.strategy,
             unitCost: cachedUnitCost.unitCost,
             totalCost: cachedUnitCost.unitCost * quantity,
+            ...coinFields(timeCostPerHour, cachedUnitCost.unitCoins ?? cachedUnitCost.unitCost, quantity),
             buyPrice,
             craftCost: cachedUnitCost.craftCost,
             ...(cachedUnitCost.unpriced ? { unpriced: cachedUnitCost.unpriced } : {}),
@@ -462,6 +499,7 @@ export function computeBestCraftingPlan(
     const actionsForOne = 1 / outputCount; // actions per 1 output item
 
     let craftCostPerUnit = 0;
+    let craftCoinsPerUnit = 0;
     const gourmetBonus = getGourmetBonus(action.type);
     let gourmetCounted = gourmetBonus > 0;
     const unpricedMaterials = new Set();
@@ -502,6 +540,7 @@ export function computeBestCraftingPlan(
             );
 
             craftCostPerUnit += childPlan.unitCost * qtyPerUnit;
+            craftCoinsPerUnit += (childPlan.unitCoins ?? childPlan.unitCost) * qtyPerUnit;
             for (const name of unpricedNames(childPlan)) unpricedMaterials.add(name);
             if (childPlan.strategy === 'craft' && childPlan.gourmetCounted) gourmetCounted = true;
             childrenTemplate.push({
@@ -537,6 +576,7 @@ export function computeBestCraftingPlan(
         );
 
         craftCostPerUnit += upgradePlan.unitCost * qtyPerUnit;
+        craftCoinsPerUnit += (upgradePlan.unitCoins ?? upgradePlan.unitCost) * qtyPerUnit;
         for (const name of unpricedNames(upgradePlan)) unpricedMaterials.add(name);
         if (upgradePlan.strategy === 'craft' && upgradePlan.gourmetCounted) gourmetCounted = true;
         childrenTemplate.push({ itemHrid: action.upgradeItemHrid, qtyPerUnit });
@@ -546,24 +586,13 @@ export function computeBestCraftingPlan(
 
     // Add time cost to craft cost if enabled
     if (timeCostPerHour > 0) {
-        const gameData = dataManager.getInitClientData();
-        const actionDetails = gameData?.actionDetailMap?.[actionHrid];
-        if (actionDetails) {
-            const stats = calculateActionStats(actionDetails, {
-                skills: dataManager.getSkills(),
-                equipment: resolveActionContext(actionDetails.type).equipment,
-                itemDetailMap: gameData.itemDetailMap,
-                includeCommunityBuff: true,
-            });
-            const effMultiplier = calculateEfficiencyMultiplier(stats.totalEfficiency);
-            const timePerUnit = (stats.actionTime / effMultiplier) * actionsForOne;
-            craftCostPerUnit += timePerUnit * (timeCostPerHour / 3600);
-        }
+        craftCostPerUnit += secondsPerCraft(actionHrid) * actionsForOne * (timeCostPerHour / 3600);
     }
 
     // Gourmet's free copies come out of the same materials and time, so they share the cost (the profit calculator's
     // rule). Only the cost: childrenTemplate and every quantity below stay sized for a craft without a free copy.
     craftCostPerUnit /= 1 + gourmetBonus;
+    craftCoinsPerUnit /= 1 + gourmetBonus;
 
     // Buy vs craft decision
     // When buyRawOnly is true, always craft (we only reach here if a recipe exists)
@@ -596,6 +625,7 @@ export function computeBestCraftingPlan(
     memo.set(memoKey, {
         strategy: normalShouldBuy ? 'buy' : 'craft',
         unitCost: normalShouldBuy ? (buyPrice ?? Infinity) : craftCostPerUnit,
+        unitCoins: normalShouldBuy ? (buyPrice ?? Infinity) : craftCoinsPerUnit,
         craftCost: craftCostPerUnit,
         ...unpriced,
         actionHrid: normalShouldBuy ? null : actionHrid,
@@ -675,6 +705,7 @@ export function computeBestCraftingPlan(
         strategy,
         unitCost,
         totalCost: unitCost * quantity,
+        ...coinFields(timeCostPerHour, shouldBuy ? unitCost : craftCoinsPerUnit, quantity),
         buyPrice,
         craftCost: craftCostPerUnit,
         ...unpriced,
@@ -690,6 +721,187 @@ export function computeBestCraftingPlan(
         // ordinary craft node otherwise — the display already keys off strategy.
         ...(thinReroute ? { thinMarketRerouted: true } : {}),
     };
+}
+
+/** Two totals this close, in coins, are one: the same purchases added up in another order */
+const SAME_TOTAL = 1e-3;
+
+/**
+ * The materials of one craft, each bought or crafted as is cheaper for a shopping list that asks for them.
+ *
+ * Unlike {@link computeBestCraftingPlan} the choice is made on that list: whole crafts and whole units, and what is
+ * in the bag costs nothing on either side, so buying what a plan asks for never makes the next look drop that plan.
+ * The costs answered are the chosen plan's whole coins, held or not, without the time that helped choose it.
+ *
+ * Each item is made one way for all of them. Starting from everything crafted, an item is bought when that leaves no
+ * more to pay, its own parts having been decided first.
+ *
+ * @param {Array<[string, number]>} roots - The materials and the whole units of each, in the recipe's order
+ * @param {Object} [options]
+ * @param {string} [options.mode='hybrid'] - Pricing mode
+ * @param {number} [options.timeCostPerHour=0] - The player's gold rate
+ * @param {string} [options.variant='current'] - As for the planner
+ * @param {boolean} [options.respectEligibility=true] - Buy what the player cannot craft
+ * @param {boolean} [options.craftOnly=false] - Nothing can be bought (Iron Cow): craft whatever can be started
+ * @param {boolean} [options.accountForQueue=false] - What the queue will use is not free, as on the list, except what
+ *   the plan's own crafts use of it: queueing them is following the plan
+ * @param {string|null} [options.baseOf=null] - The craft the last root is the base of; null when it is a material
+ * @returns {Array<CraftingPlanNode>} One per root, in the same order
+ */
+export function planListCrafts(
+    roots,
+    {
+        mode = 'hybrid',
+        timeCostPerHour = 0,
+        variant = 'current',
+        respectEligibility = true,
+        craftOnly = false,
+        accountForQueue = false,
+        baseOf = null,
+    } = {}
+) {
+    const once = (read) => {
+        const kept = new Map();
+        return (key) => {
+            if (!kept.has(key)) kept.set(key, read(key));
+            return kept.get(key);
+        };
+    };
+    const priceOf = once((itemHrid) => buyPriceOf(itemHrid, mode));
+    const timeOf = once((actionHrid) =>
+        timeCostPerHour > 0 ? secondsPerCraft(actionHrid) * (timeCostPerHour / 3600) : 0
+    );
+    const makerOf = once((itemHrid) => {
+        const made = findProductionAction(itemHrid);
+        if (!made || (respectEligibility && actionStartEligibility(made.action, variant).status === 'blocked'))
+            return null;
+        return { ...made, perCraft: made.outputCount };
+    });
+    // Nobody sells it, so its price is an estimate and not an offer to buy at. Only what can be started is crafted for it
+    const unsold = once((itemHrid) => {
+        if (actionStartEligibility(makerOf(itemHrid).action, variant).status === 'blocked') return false;
+        if (craftOnly) return true;
+        if (getShopCoinCost(itemHrid) > 0 || !isPriceEstimated(itemHrid, { context: 'profit', side: 'buy' }))
+            return false;
+        // Buying at the bid, a missing bid is an estimate too, beside copies that are for sale
+        const book = getItemPrices(itemHrid, 0);
+        return !(book?.ask > 0) || Boolean(book.askEstimated);
+    });
+    const artisanMode = getArtisanMaterialMode();
+    const bonusOf = once((type) => [getArtisanBonus(type, variant), getArtisanBonus(type, variant, 'normal')]);
+    const expand = (crafted, stockOf) =>
+        expandCrafts(roots, {
+            craftOf: (itemHrid) => (crafted.has(itemHrid) ? makerOf(itemHrid) : null),
+            inputsOf: ({ action }, actions) => {
+                const bonus = billedBonus(...bonusOf(action.type), artisanMode, actions);
+                return (action.inputItems || []).map((input) => [
+                    input.itemHrid,
+                    artisanInputTotal(input.count || 1, bonus, actions, artisanMode),
+                ]);
+            },
+            stockOf,
+        });
+
+    // Everything that can be crafted on the way, each after its own parts
+    const craftable = new Set();
+    const collect = (itemHrid, making) => {
+        const made = making.includes(itemHrid) || craftable.has(itemHrid) ? null : makerOf(itemHrid);
+        if (!made) return;
+        const parts = [...(made.action.inputItems || []).map((input) => input.itemHrid), made.action.upgradeItemHrid];
+        for (const part of parts) if (part) collect(part, [...making, itemHrid]);
+        craftable.add(itemHrid);
+    };
+    for (const [itemHrid] of roots) collect(itemHrid, []);
+
+    // What is left to pay: first the materials nothing prices, then the craftable ones nobody sells, then the money
+    const leftToPay = (crafted, stockFor) => {
+        const stockOf = stockFor(crafted);
+        const { bought, coins, steps } = expand(crafted, stockOf);
+        const left = [0, 0, coins];
+        for (const [itemHrid, units] of bought) {
+            const short = units - stockOf(itemHrid);
+            if (!(short > 0)) continue;
+            const price = priceOf(itemHrid);
+            if (!(price > 0)) left[0]++;
+            else left[2] += short * price;
+            if (craftable.has(itemHrid) && unsold(itemHrid)) left[1]++;
+        }
+        for (const { itemHrid, actions } of steps) left[2] += actions * timeOf(makerOf(itemHrid).actionHrid);
+        return left;
+    };
+    const compare = (a, b) => a[0] - b[0] || a[1] - b[1] || (Math.abs(a[2] - b[2]) <= SAME_TOTAL ? 0 : a[2] - b[2]);
+    const choose = (stockFor, buyOnTie) => {
+        const crafted = new Set(craftable);
+        let left = leftToPay(crafted, stockFor);
+        // Again while it helps: whole crafts can make one item's choice depend on another's made after it
+        for (let pass = 0, changed = true; changed && pass <= craftable.size; pass++) {
+            changed = false;
+            for (const itemHrid of craftable) {
+                const wasCrafted = crafted.has(itemHrid);
+                if (wasCrafted) crafted.delete(itemHrid);
+                else crafted.add(itemHrid);
+                const other = leftToPay(crafted, stockFor);
+                const order = compare(other, left);
+                if (order < 0 || (order === 0 && wasCrafted === buyOnTie(itemHrid))) {
+                    left = other;
+                    changed ||= order < 0;
+                } else if (wasCrafted) crafted.add(itemHrid);
+                else crafted.delete(itemHrid);
+            }
+        }
+        return crafted;
+    };
+
+    const held = new Map();
+    for (const row of dataManager.getInventory?.() || []) {
+        if (row.enhancementLevel > 0 || (row.itemLocationHrid && row.itemLocationHrid !== INVENTORY_LOCATION)) continue;
+        held.set(row.itemHrid, (held.get(row.itemHrid) || 0) + (row.count || 0));
+    }
+    // Held in full an item costs nothing either way: it then stays what it is with an empty bag
+    const none = () => 0;
+    const fromScratch = choose(
+        () => none,
+        () => true
+    );
+    const useful = [...expand(craftable, none).bought.keys(), ...craftable].filter(
+        (itemHrid) => held.get(itemHrid) > 0
+    );
+    const queue = accountForQueue && useful.length ? calculateQueuedMaterialsForAction(null) : null;
+    const contested = useful.some((itemHrid) => queue?.get(itemHrid) > 0);
+    const freeStock = (crafted) => {
+        let stockOf = contested ? none : (itemHrid) => held.get(itemHrid) || 0;
+        // As the list counts it: the plan's crafts as if none were done, then those still to do
+        for (let pass = 0; contested && pass < 2; pass++) {
+            const own = expand(crafted, stockOf).used;
+            if (baseOf) own.set(roots.at(-1)[0], { [baseOf]: roots.at(-1)[1] });
+            const spokenFor = queue.without(own);
+            stockOf = (itemHrid) => Math.max(0, (held.get(itemHrid) || 0) - (spokenFor.get(itemHrid) || 0));
+        }
+        return stockOf;
+    };
+    const crafted = useful.length ? choose(freeStock, (itemHrid) => !fromScratch.has(itemHrid)) : fromScratch;
+
+    const describe = ({ itemHrid, quantity, actionHrid, actions, children }) => {
+        const isCoin = itemHrid === '/items/coin';
+        const buyPrice = isCoin ? 1 : priceOf(itemHrid);
+        const made = children.map(describe);
+        const madeCost = made.reduce((sum, child) => sum + child.totalCost, 0);
+        const totalCost = actionHrid ? madeCost : quantity > 0 ? (buyPrice ?? Infinity) * quantity : 0;
+        return {
+            itemHrid,
+            itemName: isCoin ? 'Coin' : dataManager.getItemDetails(itemHrid)?.name || itemHrid.split('/').pop(),
+            quantity,
+            strategy: actionHrid ? 'craft' : 'buy',
+            unitCost: quantity > 0 ? totalCost / quantity : 0,
+            totalCost,
+            buyPrice,
+            craftCost: actionHrid && quantity > 0 ? totalCost / quantity : null,
+            actionHrid,
+            actionsNeeded: actions,
+            children: made,
+        };
+    };
+    return expand(crafted, none).nodes.map(describe);
 }
 
 /**

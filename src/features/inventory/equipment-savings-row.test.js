@@ -384,6 +384,11 @@ afterEach(() => {
 });
 
 const text = () => equipmentSavingsPanel.panel.textContent;
+/** A crafting planner that answers each of a recipe's materials on its own */
+const plannerOf = (planOne) => ({
+    planListCrafts: (roots, options) =>
+        roots.map(([itemHrid, quantity]) => ({ quantity, ...planOne(itemHrid, quantity, options) })),
+});
 const FAILED = 'could not be drawn';
 
 describe('costing a target', () => {
@@ -1970,15 +1975,13 @@ describe('the ladder', () => {
         test('is priced at what the crafting planner makes its materials for', () => {
             // The planner makes the shards at 600K rather than buying them at 1M
             window.Toolasha.Actions = {
-                craftingPlanCalculator: {
-                    computeBestCraftingPlan: (itemHrid, count) => ({
-                        itemHrid,
-                        strategy: 'craft',
-                        buyPrice: 1_000_000,
-                        totalCost: 600_000 * count,
-                        children: [],
-                    }),
-                },
+                craftingPlanCalculator: plannerOf((itemHrid, count) => ({
+                    itemHrid,
+                    strategy: 'craft',
+                    buyPrice: 1_000_000,
+                    totalCost: 600_000 * count,
+                    children: [],
+                })),
             };
             watchTarget('/items/sinister_cape', 7);
 
@@ -3130,15 +3133,13 @@ describe('a retaining craft compares both base routes by real cost', () => {
 
     test.each([false, true])('buys the base rather than losing a valuable owned copy (planner: %s)', (planner) => {
         if (planner) {
-            window.Toolasha.Actions.craftingPlanCalculator = {
-                computeBestCraftingPlan: (itemHrid, count) => ({
-                    itemHrid,
-                    strategy: 'buy',
-                    buyPrice: game.prices[`${itemHrid}:0`]?.ask,
-                    totalCost: game.prices[`${itemHrid}:0`]?.ask * count,
-                    children: [],
-                }),
-            };
+            window.Toolasha.Actions.craftingPlanCalculator = plannerOf((itemHrid, count) => ({
+                itemHrid,
+                strategy: 'buy',
+                buyPrice: game.prices[`${itemHrid}:0`]?.ask,
+                totalCost: game.prices[`${itemHrid}:0`]?.ask * count,
+                children: [],
+            }));
         }
         expect(enhancementCost(BASE, 13, 12)).toBe(80 * M);
         const [target] = watchedTargets();
@@ -4618,17 +4619,15 @@ describe('a craft route that cannot make the target, or cannot be priced', () =>
         // The planner totals 648M but one leg under it is a purchase with no price
         window.Toolasha = {
             Actions: {
-                craftingPlanCalculator: {
-                    computeBestCraftingPlan: (itemHrid) => ({
-                        itemHrid,
-                        strategy: 'craft',
-                        totalCost: 648_000_000,
-                        buyPrice: null,
-                        children: [
-                            { itemHrid: MASTER, strategy: 'buy', buyPrice: null, totalCost: 648_000_000, children: [] },
-                        ],
-                    }),
-                },
+                craftingPlanCalculator: plannerOf((itemHrid) => ({
+                    itemHrid,
+                    strategy: 'craft',
+                    totalCost: 648_000_000,
+                    buyPrice: null,
+                    children: [
+                        { itemHrid: MASTER, strategy: 'buy', buyPrice: null, totalCost: 648_000_000, children: [] },
+                    ],
+                })),
             },
         };
         watchTarget(GRAND, 0);
@@ -4646,12 +4645,10 @@ describe('a craft route that cannot make the target, or cannot be priced', () =>
         const modes = [];
         window.Toolasha = {
             Actions: {
-                craftingPlanCalculator: {
-                    computeBestCraftingPlan: (itemHrid, quantity, mode) => {
-                        modes.push(mode);
-                        return { itemHrid, strategy: 'buy', totalCost: 1, buyPrice: 1, children: [] };
-                    },
-                },
+                craftingPlanCalculator: plannerOf((itemHrid, quantity, { mode }) => {
+                    modes.push(mode);
+                    return { itemHrid, strategy: 'buy', totalCost: 1, buyPrice: 1, children: [] };
+                }),
             },
         };
         watchTarget(GRAND, 0);
@@ -4883,15 +4880,13 @@ describe('craft routes distinguish availability from price', () => {
         game.skills.push({ skillHrid: '/skills/crafting', level: 1 });
         window.Toolasha = {
             Actions: {
-                craftingPlanCalculator: {
-                    computeBestCraftingPlan: (hrid) => ({
-                        itemHrid: hrid,
-                        strategy: 'craft',
-                        actionHrid: '/actions/shard',
-                        totalCost: 100,
-                        children: [],
-                    }),
-                },
+                craftingPlanCalculator: plannerOf((hrid) => ({
+                    itemHrid: hrid,
+                    strategy: 'craft',
+                    actionHrid: '/actions/shard',
+                    totalCost: 100,
+                    children: [],
+                })),
             },
         };
         const [target] = watchedTargets();
@@ -4918,18 +4913,17 @@ test('an unbuyable locked intermediate retains its hypothetical cost and blocked
     };
     window.Toolasha = {
         Actions: {
-            craftingPlanCalculator: {
-                computeBestCraftingPlan: (...args) =>
-                    args[14]
-                        ? { itemHrid: args[0], strategy: 'buy', totalCost: Infinity, buyPrice: null, children: [] }
-                        : {
-                              itemHrid: args[0],
-                              strategy: 'craft',
-                              actionHrid: '/actions/shard',
-                              totalCost: 100,
-                              children: [],
-                          },
-            },
+            craftingPlanCalculator: plannerOf((itemHrid, _quantity, options) =>
+                options.respectEligibility
+                    ? { itemHrid, strategy: 'buy', totalCost: Infinity, buyPrice: null, children: [] }
+                    : {
+                          itemHrid,
+                          strategy: 'craft',
+                          actionHrid: '/actions/shard',
+                          totalCost: 100,
+                          children: [],
+                      }
+            ),
         },
     };
     try {
@@ -4961,12 +4955,10 @@ test('Watch requests executable intermediates and can still choose the valid par
     const calls = [];
     window.Toolasha = {
         Actions: {
-            craftingPlanCalculator: {
-                computeBestCraftingPlan: (...args) => {
-                    calls.push(args);
-                    return { itemHrid: args[0], strategy: 'buy', totalCost: 100, buyPrice: 100, children: [] };
-                },
-            },
+            craftingPlanCalculator: plannerOf((itemHrid, _quantity, options) => {
+                calls.push(options);
+                return { itemHrid, strategy: 'buy', totalCost: 100, buyPrice: 100, children: [] };
+            }),
         },
     };
     try {
@@ -4974,7 +4966,9 @@ test('Watch requests executable intermediates and can still choose the valid par
         const [target] = watchedTargets();
         expect(target.route).toBe('craft');
         expect(target.routes.find((row) => row.id === 'craft').eligibility.status).toBe('available');
-        expect(calls.some((args) => args[13] === 'current' && args[14] === true)).toBe(true);
+        expect(calls.some((options) => options.variant === 'current' && options.respectEligibility === true)).toBe(
+            true
+        );
     } finally {
         delete window.Toolasha;
     }

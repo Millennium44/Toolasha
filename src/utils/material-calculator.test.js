@@ -51,7 +51,7 @@ vi.mock('./enhancement-config.js', () => ({
 }));
 
 vi.mock('./enhancement-calculator.js', () => ({
-    calculateEnhancement: () => state.enhancementResult,
+    calculateEnhancement: (run) => state.enhancementRun?.(run) ?? state.enhancementResult,
     protectionKeepChance: () => 0,
     blessedMirrorChance: () => 0,
     mirrorLandingOdds: (usedMirror) => usedMirror.map(() => 1),
@@ -1230,6 +1230,439 @@ describe('route-aware owned base preparation', () => {
                 upgradeBaseAcquisition: { ...upgradeBaseAcquisition, itemHrid: '/items/nail' },
             }).find((line) => line.itemHrid === base)
         ).toMatchObject({ missing: 1 });
+    });
+});
+
+describe('a base the plan crafts', () => {
+    // The game's recipe chains: swords by tier, a refined watch that keeps its level, a charm made from charms.
+    // The Verdant Sword's and the watch's own counts are the game's; the others are round figures
+    const SWORD = '/actions/cheesesmithing/verdant_sword';
+    const BASE_ACTION = '/actions/cheesesmithing/cheese_sword';
+    const WATCH = '/actions/crafting/explorers_watch_refined';
+    const recipe = (type, name, inputs, upgrade = '', more = {}) => {
+        state.gameData.actionDetailMap[`/actions/${type}/${name}`] = {
+            type: `/action_types/${type}`,
+            inputItems: Object.entries(inputs).map(([item, count]) => ({ itemHrid: `/items/${item}`, count })),
+            upgradeItemHrid: upgrade && `/items/${upgrade}`,
+            outputItems: [{ itemHrid: `/items/${name}`, count: 1 }],
+            ...more,
+        };
+    };
+    const hold = (item, count, enhancementLevel = 0) =>
+        state.inventory.push({
+            itemHrid: `/items/${item}`,
+            count,
+            enhancementLevel,
+            itemLocationHrid: '/item_locations/inventory',
+        });
+    const queue = (actionHrid, count, primaryItemHash) =>
+        state.currentActions.push({ actionHrid, hasMaxCount: true, maxCount: count, currentCount: 0, primaryItemHash });
+    const sword = (baseCrafts = { '/items/cheese_sword': BASE_ACTION }, more = {}) => ({
+        kind: 'buy',
+        itemHrid: '/items/cheese_sword',
+        startLevel: 0,
+        targetLevel: 0,
+        ...(baseCrafts ? { baseCrafts } : {}),
+        ...more,
+    });
+    const watch = {
+        kind: 'fresh-enhance',
+        itemHrid: '/items/explorers_watch',
+        startLevel: 0,
+        targetLevel: 7,
+        baseCrafts: { '/items/explorers_watch': '/actions/crafting/explorers_watch' },
+        enhancementMaterials: [{ itemHrid: '/items/lumber', count: 5 }],
+    };
+    const charm = {
+        ...sword({ '/items/basic_attack_charm': '/actions/crafting/basic_attack_charm' }),
+        itemHrid: '/items/basic_attack_charm',
+    };
+    const CHARM = '/actions/crafting/advanced_attack_charm';
+    const twoTiers = {
+        '/items/verdant_sword': SWORD,
+        '/items/cheese_sword': BASE_ACTION,
+    };
+    const AZURE = '/actions/cheesesmithing/azure_sword';
+    const azure = { ...sword(twoTiers), itemHrid: '/items/verdant_sword' };
+
+    afterEach(() => {
+        delete state.enhancementRun;
+    });
+
+    beforeEach(() => {
+        // Seven attempts from +0 to +7 and one fewer a level; half the protections are used by +3
+        state.enhancementRun = ({ startLevel, targetLevel }) => ({
+            attempts: targetLevel - startLevel,
+            protectionCount: startLevel < 3 ? 4 : 2,
+        });
+        recipe('cheesesmithing', 'cheese_sword', { cheese: 18 });
+        recipe('cheesesmithing', 'verdant_sword', { verdant_cheese: 27 }, 'cheese_sword');
+        recipe('cheesesmithing', 'azure_sword', { azure_cheese: 36, cheese: 2 }, 'verdant_sword');
+        recipe('cheesesmithing', 'cheese', { milk: 2 });
+        recipe('crafting', 'explorers_watch', { lumber: 10 });
+        recipe('crafting', 'explorers_watch_refined', { labyrinth_refinement_shard: 150 }, 'explorers_watch', {
+            retainAllEnhancement: true,
+        });
+        recipe('crafting', 'basic_attack_charm', { lumber: 10 });
+        recipe('crafting', 'advanced_attack_charm', { basic_attack_charm: 8 }, 'basic_attack_charm');
+        for (const name of [
+            ...['cheese', 'milk', 'cheese_sword', 'verdant_cheese', 'verdant_sword', 'azure_cheese', 'lumber'],
+            ...['explorers_watch', 'labyrinth_refinement_shard', 'basic_attack_charm'],
+        ])
+            state.gameData.itemDetailMap[`/items/${name}`] = { name, isTradable: true };
+    });
+
+    /** What the list would have the player buy, as item to units; a line at 0 is there too, its tab reads it */
+    const toBuy = (lines) =>
+        Object.fromEntries(
+            mergeMaterialsByItem(lines)
+                .filter((line) => !line.crafted)
+                .map((line) => [line.itemHrid.slice('/items/'.length), line.missing])
+        );
+
+    // Each row: the target, its base, how many, what is in the bag or queue, and what is still to buy
+    test.each([
+        ['nothing held', SWORD, sword(), 1, () => {}, { verdant_cheese: 27, cheese: 18 }],
+        ['a plan that buys the base', SWORD, sword(null), 1, () => {}, { verdant_cheese: 27, cheese_sword: 1 }],
+        ['half its materials held', SWORD, sword(), 1, () => hold('cheese', 9), { verdant_cheese: 27, cheese: 9 }],
+        ['the base has landed', SWORD, sword(), 1, () => hold('cheese_sword', 1), { verdant_cheese: 27, cheese: 0 }],
+        [
+            'a +3 copy, which the plan did not count on',
+            SWORD,
+            sword(),
+            1,
+            () => hold('cheese_sword', 1, 3),
+            { verdant_cheese: 27, cheese: 18 },
+        ],
+        ['two targets', SWORD, sword(), 2, () => {}, { verdant_cheese: 54, cheese: 36 }],
+        ['two targets, one base', SWORD, sword(), 2, () => hold('cheese_sword', 1), { verdant_cheese: 54, cheese: 18 }],
+        [
+            'its craft queued with the materials bought',
+            SWORD,
+            sword(),
+            1,
+            () => hold('cheese', 18) && queue(BASE_ACTION, 1),
+            { verdant_cheese: 27, cheese: 0 },
+        ],
+        [
+            'that craft queued twice: the second is not for this',
+            SWORD,
+            sword(),
+            1,
+            () => hold('cheese', 18) && queue(BASE_ACTION, 2),
+            { verdant_cheese: 27, cheese: 18 },
+        ],
+        [
+            'materials another plan has reserved',
+            SWORD,
+            sword(),
+            1,
+            () => hold('cheese', 18) && (ledger.claims = { other: { '/items/cheese': 10 } }),
+            { verdant_cheese: 27, cheese: 10 },
+        ],
+        [
+            'a material crafted too, some of it held',
+            SWORD,
+            sword({ '/items/cheese_sword': BASE_ACTION, '/items/cheese': '/actions/cheesesmithing/cheese' }),
+            1,
+            () => hold('cheese', 8),
+            { verdant_cheese: 27, milk: 20 },
+        ],
+        [
+            'the base has landed, and one more is queued for something else',
+            SWORD,
+            sword(),
+            1,
+            () => {
+                recipe('cheesesmithing', 'verdant_sword', { cheese: 27 }, 'cheese_sword');
+                hold('cheese_sword', 1);
+                hold('cheese', 27);
+                queue(BASE_ACTION, 1);
+            },
+            { cheese: 18 },
+        ],
+        ['two tiers', AZURE, azure, 1, () => {}, { azure_cheese: 36, cheese: 20, verdant_cheese: 27 }],
+        [
+            'two tiers, the lower one made',
+            AZURE,
+            azure,
+            1,
+            () => hold('cheese_sword', 1),
+            { azure_cheese: 36, cheese: 2, verdant_cheese: 27 },
+        ],
+        [
+            'two tiers, both made',
+            AZURE,
+            azure,
+            1,
+            () => hold('verdant_sword', 1) && hold('cheese', 1),
+            { azure_cheese: 36, cheese: 1, verdant_cheese: 0 },
+        ],
+        ['a kept level', WATCH, watch, 1, () => {}, { labyrinth_refinement_shard: 150, lumber: 15 }],
+        [
+            'a kept level, the base on its way up',
+            WATCH,
+            watch,
+            1,
+            () => hold('explorers_watch', 1, 3),
+            { labyrinth_refinement_shard: 150, lumber: 3 },
+        ],
+        [
+            'a kept level, the base at the anvil',
+            WATCH,
+            watch,
+            1,
+            () =>
+                hold('explorers_watch', 1, 3) &&
+                queue('/actions/enhancing/enhance', 1, '1::/item_locations/inventory::/items/explorers_watch::3'),
+            { labyrinth_refinement_shard: 150, lumber: 3 },
+        ],
+        [
+            'a kept level, landed one past it on Blessed Tea',
+            WATCH,
+            watch,
+            1,
+            () => hold('explorers_watch', 1, 8),
+            { labyrinth_refinement_shard: 150, lumber: 0 },
+        ],
+        [
+            'two of them with protection, one there already and one on its way up',
+            WATCH,
+            {
+                ...watch,
+                protectionItemHrid: '/items/basic_attack_charm',
+                enhancementMaterials: [
+                    ...watch.enhancementMaterials,
+                    { itemHrid: '/items/basic_attack_charm', count: 4 },
+                ],
+            },
+            2,
+            () => hold('explorers_watch', 1, 7) && hold('explorers_watch', 1, 3),
+            { labyrinth_refinement_shard: 300, lumber: 3, basic_attack_charm: 2 },
+        ],
+        ...[watch, { ...watch, baseCrafts: undefined }].map((base) => [
+            `its enhance queued with the materials bought, the base ${base.baseCrafts ? 'crafted' : 'bought'}`,
+            WATCH,
+            base,
+            1,
+            () => {
+                state.gameData.itemDetailMap['/items/explorers_watch'].enhancementCosts = [
+                    { itemHrid: '/items/lumber', count: 1 },
+                ];
+                hold('explorers_watch', 1);
+                hold('lumber', 5);
+                // More attempts than the list's average: the row still works on this one copy
+                queue('/actions/enhancing/enhance', 40, '1::/item_locations/inventory::/items/explorers_watch::0');
+            },
+            { labyrinth_refinement_shard: 150, lumber: 0, ...(base.baseCrafts ? {} : { explorers_watch: 0 }) },
+        ]),
+        ['a charm that is an input too', CHARM, charm, 1, () => {}, { basic_attack_charm: 8, lumber: 10 }],
+        [
+            'that charm, its other copies bought',
+            CHARM,
+            charm,
+            1,
+            () => hold('basic_attack_charm', 8),
+            { basic_attack_charm: 0, lumber: 10 },
+        ],
+        [
+            'that charm, the base crafted before them',
+            CHARM,
+            charm,
+            1,
+            () => hold('basic_attack_charm', 1),
+            // Which copy was crafted is not known: the eight inputs take it, and one is made for the base instead
+            { basic_attack_charm: 7, lumber: 10 },
+        ],
+        [
+            'that charm, some copies bought and the materials held',
+            CHARM,
+            charm,
+            1,
+            () => hold('basic_attack_charm', 3) && hold('lumber', 10),
+            { basic_attack_charm: 5, lumber: 0 },
+        ],
+        [
+            'that charm, all of them there',
+            CHARM,
+            charm,
+            1,
+            () => hold('basic_attack_charm', 9),
+            { basic_attack_charm: 0, lumber: 0 },
+        ],
+    ])('%s', (_label, action, upgradeBaseAcquisition, count, setup, expected) => {
+        setup();
+        const lines = calculateMaterialRequirements(action, count, true, { ownerId: 'me', upgradeBaseAcquisition });
+        expect(toBuy(lines)).toEqual(expected);
+        // The base itself is named for what is left to craft, and is never for sale
+        for (const line of lines.filter((row) => row.crafted)) expect(line.isTradeable).toBe(false);
+    });
+
+    // The recipe's other materials, crafted where that is cheaper: with any base, or with none
+    const cheese = { '/items/cheese': '/actions/cheesesmithing/cheese' };
+    const only = (inputCrafts) => ({ kind: 'none', itemHrid: null, startLevel: 0, targetLevel: 0, inputCrafts });
+    test.each([
+        ['a recipe with no base', BASE_ACTION, only(cheese), 1, () => {}, { milk: 36 }],
+        ['some of them held', BASE_ACTION, only(cheese), 2, () => hold('cheese', 10), { milk: 52 }],
+        ['all of them held', BASE_ACTION, only(cheese), 1, () => hold('cheese', 18), { milk: 0 }],
+        [
+            'a craft of them queued',
+            BASE_ACTION,
+            only(cheese),
+            1,
+            () => hold('milk', 36) && queue(cheese['/items/cheese'], 18),
+            { milk: 0 },
+        ],
+        [
+            'a base to buy',
+            AZURE,
+            { ...sword(null), itemHrid: '/items/verdant_sword', inputCrafts: cheese },
+            1,
+            () => {},
+            { azure_cheese: 36, milk: 4, verdant_sword: 1 },
+        ],
+        [
+            'a base crafted from them too',
+            AZURE,
+            { ...azure, baseCrafts: { ...twoTiers, ...cheese }, inputCrafts: cheese },
+            1,
+            () => hold('cheese', 5),
+            { azure_cheese: 36, verdant_cheese: 27, milk: 30 },
+        ],
+        [
+            'a charm made from the charm it upgrades',
+            CHARM,
+            { ...charm, inputCrafts: charm.baseCrafts },
+            1,
+            () => hold('basic_attack_charm', 2),
+            { lumber: 70 },
+        ],
+        [
+            'that charm, its base held',
+            CHARM,
+            { ...charm, kind: 'owned', baseCrafts: undefined, inputCrafts: charm.baseCrafts },
+            1,
+            () => hold('basic_attack_charm', 1),
+            { lumber: 80, basic_attack_charm: 0 },
+        ],
+    ])('materials to craft: %s', (_label, action, upgradeBaseAcquisition, count, setup, expected) => {
+        setup();
+        const lines = calculateMaterialRequirements(action, count, true, { ownerId: 'me', upgradeBaseAcquisition });
+        expect(toBuy(lines)).toEqual(expected);
+    });
+
+    test('a craft that needs more of a part after its first copies were held is named after that part', () => {
+        recipe('crafting', 'expert_attack_charm', { advanced_attack_charm: 6 }, 'advanced_attack_charm');
+        const crafts = { ...charm.baseCrafts, '/items/advanced_attack_charm': CHARM };
+        hold('basic_attack_charm', 54);
+        const lines = calculateMaterialRequirements('/actions/crafting/expert_attack_charm', 1, true, {
+            upgradeBaseAcquisition: { ...sword(crafts), itemHrid: '/items/advanced_attack_charm', inputCrafts: crafts },
+        });
+        expect(lines.find((line) => line.crafted).craftSteps).toEqual([
+            { itemHrid: '/items/basic_attack_charm', count: 9 },
+            { itemHrid: '/items/advanced_attack_charm', count: 7 },
+        ]);
+    });
+
+    test('bought in any portions and any order, the list ends on what it asked at the start', () => {
+        // The game's own recipes: what a target buys is also crafted, or used by a craft, for its base
+        recipe('cheesesmithing', 'eternal_cheese', { eternal_milk: 2 });
+        recipe('tailoring', 'dragon_leather', { dragon_hide: 2 });
+        recipe('tailoring', 'ethereal_fabric', { ethereal_fiber: 2 });
+        const cloth = { eternal_cheese: 750, dragon_leather: 750, ethereal_fabric: 750 };
+        recipe('tailoring', 'dragon_belt', { dragon_claw: 20, ...cloth }, 'talisman_belt');
+        const belt = { orions_star: 20, eternal_cheese: 1000, dragon_leather: 1000, ethereal_fabric: 1000 };
+        recipe('tailoring', 'orions_belt', belt, 'dragon_belt');
+        recipe('crafting', 'advanced_crafting_charm', { basic_crafting_charm: 8 }, 'basic_crafting_charm');
+        recipe('crafting', 'expert_crafting_charm', { advanced_crafting_charm: 6 }, 'advanced_crafting_charm');
+        recipe('crafting', 'master_crafting_charm', { expert_crafting_charm: 4 }, 'expert_crafting_charm');
+        const shield = { griffin_talon: 20, griffin_leather: 10, holy_bulwark: 60, amber: 100 };
+        recipe('cheesesmithing', 'griffin_bulwark', shield, 'spiked_bulwark');
+        recipe('cheesesmithing', 'holy_bulwark', { holy_cheese: 216 }, 'rainbow_bulwark');
+        recipe('cheesesmithing', 'rainbow_bulwark', { rainbow_cheese: 156 }, 'crimson_bulwark');
+        recipe('cheesesmithing', 'holy_cheese', { holy_milk: 2 });
+        for (const { inputItems, upgradeItemHrid } of Object.values(state.gameData.actionDetailMap))
+            for (const hrid of [...inputItems.map((input) => input.itemHrid), upgradeItemHrid].filter(Boolean))
+                state.gameData.itemDetailMap[hrid] ??= { name: hrid, isTradable: true };
+        const base = (type, ...crafted) => ({
+            ...sword(
+                Object.fromEntries(crafted.map(([name, by = type]) => [`/items/${name}`, `/actions/${by}/${name}`]))
+            ),
+            itemHrid: `/items/${crafted[0][0]}`,
+        });
+        const beltBase = [
+            ['dragon_belt'],
+            ['eternal_cheese', 'cheesesmithing'],
+            ['dragon_leather'],
+            ['ethereal_fabric'],
+        ];
+        const cloths = Object.fromEntries(Object.entries(base('tailoring', ...beltBase).baseCrafts).slice(1));
+        const shields = base('cheesesmithing', ['holy_bulwark'], ['rainbow_bulwark'], ['holy_cheese']).baseCrafts;
+        const cases = [
+            ['/actions/tailoring/orions_belt', base('tailoring', ...beltBase)],
+            ['/actions/crafting/expert_crafting_charm', base('crafting', ['advanced_crafting_charm'])],
+            [
+                '/actions/crafting/master_crafting_charm',
+                base('crafting', ['expert_crafting_charm'], ['advanced_crafting_charm']),
+            ],
+            [SWORD, sword()],
+            // Crafted other materials: the belt's cloths, for itself and its base, and a chain of sixty shields
+            ['/actions/tailoring/orions_belt', { ...base('tailoring', ...beltBase), inputCrafts: cloths }],
+            [
+                '/actions/cheesesmithing/griffin_bulwark',
+                { ...sword(null), itemHrid: '/items/spiked_bulwark', inputCrafts: shields },
+            ],
+        ];
+        for (const [action, upgradeBaseAcquisition] of cases) {
+            for (const count of [1, 3]) {
+                const list = () =>
+                    toBuy(
+                        calculateMaterialRequirements(action, count, true, { ownerId: 'me', upgradeBaseAcquisition })
+                    );
+                state.inventory = [];
+                const asked = list();
+                const items = Object.keys(asked);
+                // One lot of each item a round, or an item finished before the next is started
+                for (const order of [items, [...items].reverse()])
+                    for (const share of [0.3, 0.5, 1])
+                        for (const inTurn of [true, false]) {
+                            state.inventory = [];
+                            const bought = Object.fromEntries(items.map((item) => [item, 0]));
+                            const buy = (item) => {
+                                const lot = Math.ceil(list()[item] * share);
+                                if (!lot) return false;
+                                bought[item] += lot;
+                                state.inventory = [];
+                                for (const [name, units] of Object.entries(bought)) if (units) hold(name, units);
+                                return true;
+                            };
+                            for (let round = 0, more = true; more && round < 60; round++) {
+                                more = false;
+                                for (const item of order) {
+                                    if (inTurn) more = buy(item) || more;
+                                    else for (let lot = 0; lot < 60 && buy(item); lot++) more = true;
+                                }
+                            }
+                            expect(bought, `${action} x${count}, ${share} a lot`).toEqual(asked);
+                        }
+            }
+        }
+    });
+
+    test.each([
+        // 18 less a tenth is 16.2 a craft
+        [ARTISAN_MATERIAL_MODE.EXPECTED, 33],
+        [ARTISAN_MATERIAL_MODE.WORST_CASE, 34],
+    ])('Artisan is taken off each craft of the base, for the crafts it takes (%s)', (mode, cheese) => {
+        state.settings.actions_artisanMaterialMode = mode;
+        state.drinks = [{ itemHrid: '/items/artisan_tea' }];
+        state.gameData.itemDetailMap['/items/artisan_tea'] = {
+            name: 'Artisan Tea',
+            consumableDetail: { buffs: [{ typeHrid: '/buff_types/artisan', flatBoost: 0.1 }] },
+        };
+        const lines = calculateMaterialRequirements(SWORD, 2, false, { upgradeBaseAcquisition: sword() });
+        expect(toBuy(lines).cheese).toBe(cheese);
+        expect(lines.find((line) => line.crafted).craftSteps).toEqual([{ itemHrid: '/items/cheese_sword', count: 2 }]);
     });
 });
 

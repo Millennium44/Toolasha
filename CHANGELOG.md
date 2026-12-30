@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Missing Mats shops for the cheapest way to craft
+
+When crafting a recipe's lower-tier item or other materials is cheaper than buying them, Missing Mats lists what those need and says what to craft first. With a gold rate set, crafting must also save more than its time is worth. What you already hold counts as paid, and the card counts the same whole units as the list, so some Equipment Watch costs can go up.
+
 ### Enter in the buy form no longer counts as a purchase
 
 In the guild shrine and consumables walks, typing an amount and pressing Enter in the game's buy form marked the step as bought with nothing bought. Now only the game's own button does.

@@ -45,6 +45,7 @@ import { createPerformanceStrip } from './sim-performance-strip.js';
 import { LabRunForecast } from './lab-run-forecast.js';
 import { MARKET_MOBILE_QUERY } from '../market/market-mobile-layout.js';
 import { addStyles } from '../../utils/dom.js';
+import { calculateMaterialRequirements } from '../../utils/material-calculator.js';
 import {
     nextMultipleLevel,
     abilityLevelBoxHints,
@@ -858,6 +859,67 @@ function formatElapsed(seconds) {
 }
 
 /**
+ * What the picks with something to craft first still need. A plan may be opened again after that craft was
+ * done: the materials that went into it are not bought a second time. Each held copy counts for one pick only, and
+ * first for the copies the trip buys for the targets' own recipes.
+ * @param {Array<Object>} buys - Every pick's `upgradeRowPurchase`, in plan order
+ * @returns {Map<Object, Array<Object>>} Such a pick's purchase to its lines to buy
+ */
+function craftedBaseLines(buys) {
+    const crafted = buys.filter((buy) => {
+        const plan = buy.routeMaterials && buy.routeCraft?.upgradeBaseAcquisition;
+        return plan?.baseCrafts || plan?.inputCrafts;
+    });
+    const count = (buy, claimed = null) =>
+        calculateMaterialRequirements(buy.routeCraft.actionHrid, 1, false, {
+            upgradeBaseAcquisition: buy.routeCraft.upgradeBaseAcquisition,
+            claimed,
+        });
+    const keyOf = (line) => (line.enhancementLevel > 0 ? `${line.itemHrid}@${line.enhancementLevel}` : line.itemHrid);
+    const add = (map, line, units) => map.set(keyOf(line), (map.get(keyOf(line)) || 0) + units);
+    // As in a route's own bill: a copy at its level, no coins, and no base the route already has
+    const toLine = (line, units) => ({
+        itemHrid: line.itemHrid,
+        ...(line.enhancementLevel > 0 ? { enhancementLevel: line.enhancementLevel } : {}),
+        count: units,
+        name: line.enhancementLevel > 0 ? `${line.itemName} +${line.enhancementLevel}` : line.itemName,
+    });
+    const isBought = (line) =>
+        !line.crafted && line.itemHrid !== '/items/coin' && !line.acquisition?.kind.startsWith('owned');
+
+    // What each buys for the craft itself, whatever is held
+    const direct = new Map();
+    for (const buy of crafted) {
+        const lines = count(buy)
+            .filter(isBought)
+            .map((line) => toLine(line, line.required - (line.baseRequired || 0)));
+        if (lines.length) direct.set(buy, lines);
+    }
+    const taken = new Map();
+    for (const item of purchasesOf(buys, direct)) add(taken, item, item.count);
+
+    const result = new Map();
+    for (const [buy, own] of direct) {
+        const claimed = new Map(taken);
+        for (const line of own) add(claimed, line, -line.count);
+        const lines = count(buy, claimed);
+        result.set(
+            buy,
+            lines.filter((line) => isBought(line) && line.required > 0).map((line) => toLine(line, line.required))
+        );
+        for (const line of lines.filter((row) => row.crafted)) {
+            let units = line.required - line.missing;
+            for (const { enhancementLevel, count: copies } of line.enhancedCopies || []) {
+                add(taken, { ...line, enhancementLevel }, copies);
+                units -= copies;
+            }
+            add(taken, line, units);
+        }
+    }
+    return result;
+}
+
+/**
  * The purchases a budget plan comes to, deduplicated.
  *
  * Two picks can name the same item at the same enhancement — a plan covering
@@ -868,13 +930,21 @@ function formatElapsed(seconds) {
  * @returns {Array<Object>} From `upgradeRowPurchase`, in plan order
  */
 export function planPurchases(picks) {
+    const buys = (picks || []).map((pick) => combatSimUI.upgradeRowPurchase(pick)).filter(Boolean);
+    return purchasesOf(buys, craftedBaseLines(buys));
+}
+
+/**
+ * The picks' purchases as one list.
+ * @param {Array<Object>} buys - From `upgradeRowPurchase`, in plan order
+ * @param {Map<Object, Array<Object>>} linesOf - Lines that stand in for a purchase's own `routeMaterials`
+ * @returns {Array<Object>}
+ */
+function purchasesOf(buys, linesOf) {
     const seen = new Set();
     const items = [];
 
-    for (const pick of picks || []) {
-        const buy = combatSimUI.upgradeRowPurchase(pick);
-        if (!buy) continue;
-
+    for (const buy of buys) {
         // A pick priced as a refine buys the refinement materials, never the ★ item (which is not listed at that
         // level). Checked before the self-enhance skip, since a refined cape is both. Two picks refining the same
         // ★ item to the same level are one refine; different refines that share a material need both counts
@@ -899,7 +969,7 @@ export function planPurchases(picks) {
         // A pick priced by a Craft or Mirror route buys that route's inputs, not the item: each line is
         // a purchase, and two picks needing the same input need both counts
         if (buy.routeMaterials) {
-            for (const line of buy.routeMaterials) {
+            for (const line of linesOf.get(buy) || buy.routeMaterials) {
                 const level = line.enhancementLevel || 0;
                 const lineKey = `route:${line.itemHrid}+${level}`;
                 const same = items.find((item) => item.routeKey === lineKey);

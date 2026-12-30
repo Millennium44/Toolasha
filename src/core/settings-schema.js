@@ -1003,10 +1003,7 @@ export const settingsGroups = {
                 shorthand: true,
                 default: 0,
                 min: 0,
-                help:
-                    'Your time value: what an hour earns elsewhere, in gold (3m, 500k, 1.5b). The crafting plan and the ' +
-                    '"Instead of buying/selling" alchemy lines charge time at it; the retransmute figure does too, or ' +
-                    'at what the transmute itself earns if more. At 0 time is free, and there is no retransmute figure.',
+                help: 'Your time value: what an hour earns elsewhere, in gold (3m, 500k, 1.5b). The crafting plan uses it with its time cost on. Craft routes of upgrades and Equipment Watch, "Instead of buying/selling" and retransmute (or what it earns, if more) always do. At 0 time is free, with no retransmute figure.',
             },
             actionPanel_craftingPlanThinMarket: {
                 id: 'actionPanel_craftingPlanThinMarket',
