@@ -1846,16 +1846,9 @@ export class ShrineWalker {
             const modal = event.target?.closest?.(MODAL_SELECTOR);
             if (modal && submitsHere(modal, event.target.closest('button'))) this._markBuySent(step);
         };
-        const onKey = (event) => {
-            if (event.key !== 'Enter' || event.mwiPriceCommit || this.buyStep !== step || step.pressed) return;
-            const modal = event.target?.closest?.(MODAL_SELECTOR);
-            if (modal && submitsHere(modal, findBuyConfirmButton(modal))) this._markBuySent(step);
-        };
         document.addEventListener('click', onClick, true);
-        document.addEventListener('keydown', onKey, true);
         step.nativeStop = () => {
             document.removeEventListener('click', onClick, true);
-            document.removeEventListener('keydown', onKey, true);
         };
     }
 

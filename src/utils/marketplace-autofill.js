@@ -356,8 +356,8 @@ export function commitPriceInput(input) {
     setTimeout(() => {
         if (!input?.isConnected) return;
         const event = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
-        // Marked, so a watcher for the player's own confirm (the Enter that submits the form) can tell this
-        // price commit is not one: `isTrusted` is false for it, but also for the tests' stand-ins of a player's Enter
+        // Marked, so isPlayerPriceEdit does not take this commit for the player setting the price: `isTrusted` is
+        // false for it, but also for the tests' stand-ins of a player's key
         event.mwiPriceCommit = true;
         input.dispatchEvent(event);
     }, 0);

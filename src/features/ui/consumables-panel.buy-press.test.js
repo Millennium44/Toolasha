@@ -426,29 +426,24 @@ describe('Buy never buys without the player, or the wrong thing', () => {
         expect(gameClicks).toBe(1);
     });
 
-    test('Enter inside the matching form counts as the purchase, so ours presses nothing', async () => {
-        await startWalk();
-        const input = document.querySelector('.MarketplacePanel_quantityInputs__y input');
-        input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
-        expect(mainLabel()).toBe('Sent…');
-        mainEl().click();
-        await tick();
-        expect(gameClicks).toBe(0);
-    });
-
-    test("Toolasha's own price commit is not the player's confirm", async () => {
-        await startWalk();
-        const row = document.createElement('div');
-        row.className = 'MarketplacePanel_priceInputs__y';
-        row.innerHTML = '<input value="100">';
-        document.querySelector('.MarketplacePanel_quantityInputs__y').parentElement.appendChild(row);
-        // What commitPriceInput dispatches (the autofill module is mocked here)
-        const enter = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true });
-        enter.mwiPriceCommit = true;
-        row.querySelector('input').dispatchEvent(enter);
-        await tick(10);
-        expect(mainLabel()).not.toBe('Sent…');
-    });
+    test.each(['price', 'quantity'])(
+        'Enter in the %s box marks nothing sent; the game button still does',
+        async (box) => {
+            await startWalk();
+            const quantity = document.querySelector('.MarketplacePanel_quantityInputs__y input');
+            const row = document.createElement('div');
+            row.className = 'MarketplacePanel_priceInputs__y';
+            row.innerHTML = '<input value="100">';
+            quantity.parentElement.parentElement.appendChild(row);
+            quantity.value = '2';
+            const input = box === 'price' ? row.querySelector('input') : quantity;
+            input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+            expect(consumablesPanel._buyStep.pressed).toBeFalsy();
+            confirmButton().click();
+            expect(consumablesPanel._buyStep.pressed).toBe(true);
+            expect(consumablesPanel._buyStep.watch.count).toBe(2);
+        }
+    );
 
     test('the setting turned off after the step began refuses the press', async () => {
         await startWalk();
@@ -947,12 +942,11 @@ describe('nothing counts as bought until the game shows it', () => {
         expect(toasts()).toContain('Only 2 of 5 Peach Gummy were bought.');
     });
 
-    test.each(['click', 'Enter'])('an amount the player edited is the amount watched (%s)', async (how) => {
+    test('an amount the player edited is the amount watched', async () => {
         await startWalk();
         const input = document.querySelector('.MarketplacePanel_quantityInputs__y input');
         input.value = '2';
-        if (how === 'click') confirmButton().click();
-        else input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+        confirmButton().click();
         expect(consumablesPanel._buyStep.watch.count).toBe(2);
         holds(PEACH, 2);
         expect(consumablesPanel._buyStep.watch.rose).toBe(true);

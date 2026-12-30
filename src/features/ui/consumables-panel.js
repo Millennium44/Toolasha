@@ -3036,18 +3036,9 @@ class ConsumablesPanel {
             if (!modal) return;
             if (submitsHere(modal, event.target.closest('button'))) markSent(modal);
         };
-        // Enter inside the form submits it just as the button does
-        const onKey = (event) => {
-            if (event.key !== 'Enter' || event.mwiPriceCommit || this._buyStep !== step || step.pressed) return;
-            const modal = event.target?.closest?.(MODAL_SELECTOR);
-            if (!modal) return;
-            if (submitsHere(modal, findBuyConfirmButton(modal))) markSent(modal);
-        };
         document.addEventListener('click', onClick, true);
-        document.addEventListener('keydown', onKey, true);
         step.nativeStop = () => {
             document.removeEventListener('click', onClick, true);
-            document.removeEventListener('keydown', onKey, true);
         };
     }
 

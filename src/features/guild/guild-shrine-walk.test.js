@@ -1015,22 +1015,24 @@ describe('ShrineWalker buy press', () => {
         expect(form.current.presses).toBe(0);
     });
 
-    test("Toolasha's own price commit (Enter on the price input) is not the player's confirm", async () => {
-        const el = host();
-        await openForm(el);
-        await vi.advanceTimersByTimeAsync(BUY_ARM_MS + 20);
-        const row = document.createElement('div');
-        row.className = 'MarketplacePanel_priceInputs__x';
-        row.innerHTML = '<input value="100">';
-        form.current.modal.appendChild(row);
-        const { commitPriceInput } = await import('../../utils/marketplace-autofill.js');
-        commitPriceInput(row.querySelector('input'));
-        await vi.advanceTimersByTimeAsync(10);
-        expect(walker.buyStep.phase).toBe('ready');
-        expect(walker.buyStep.pressed).toBe(false);
-        expect(await press()).toBe('sent');
-        expect(form.current.presses).toBe(1);
-    });
+    test.each(['price', 'quantity'])(
+        'Enter in the %s box marks nothing sent; the game button still does',
+        async (box) => {
+            const el = host();
+            await openForm(el);
+            await vi.advanceTimersByTimeAsync(BUY_ARM_MS + 20);
+            const row = document.createElement('div');
+            row.className = 'MarketplacePanel_priceInputs__x';
+            row.innerHTML = '<input value="100">';
+            form.current.modal.appendChild(row);
+            const parent = box === 'price' ? row : form.current.modal.querySelector('[class*="quantityInputs"]');
+            parent.querySelector('input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+            expect(walker.buyStep.phase).toBe('ready');
+            expect(walker.buyStep.pressed).toBe(false);
+            form.current.button.click();
+            expect(walker.buyStep.phase).toBe('sent');
+        }
+    );
 
     test('pressed from the exchange window: the pop-out is asked for, since the marketplace closes the window', async () => {
         await openForm(host(), 'modal');
