@@ -2092,6 +2092,87 @@ describe('task rerolls', () => {
     });
 });
 
+describe('alchemy side drops from the loot log', () => {
+    const start = dayStart('2026-08-20') + 3600_000;
+    const at = (hour) => start + hour * 3600_000;
+    const CRATE = '/items/medium_artisans_crate';
+    const ESSENCE = '/items/alchemy_essence';
+    /** Ten hours of transmuting logs: 200 essence, 2 crates, and the cheese the session has */
+    const entry = (over = {}) => ({
+        actionHrid: '/actions/alchemy/transmute',
+        startTime: new Date(at(0)).toISOString(),
+        endTime: new Date(at(10)).toISOString(),
+        primaryItemHash: '1::/item_locations/inventory::/items/log::0',
+        drops: { [`${ESSENCE}::0`]: 200, [`${CRATE}::0`]: 2, '/items/cheese::0': 20 },
+        ...over,
+    });
+    const session = {
+        kind: 'transmute',
+        startTime: at(0),
+        lastActivityTime: at(10),
+        inputItemHrid: '/items/log',
+        totalAttempts: 100,
+        results: { '/items/cheese': { count: 20 } },
+    };
+    const RUN = 2000 - 1000;
+    const carried = { [ESSENCE]: { value: 5, partial: false }, [CRATE]: { value: 300, partial: true } };
+    const run = (over = {}) =>
+        attributeGoldSources({
+            from: D19,
+            to: D20 + 12 * 3600_000,
+            price,
+            lootEntries: [entry()],
+            alchemySessions: [session],
+            alchemyOutputsOf: () => ['/items/cheese'],
+            carriedAt: (hrid) => carried[hrid] ?? null,
+            ...over,
+        });
+
+    test.each([
+        ['beside the session, whose own output is not added again', {}, RUN + 1000 + 600],
+        [
+            'two copies of one action are one',
+            { lootEntries: [entry({ endTime: new Date(at(4)).toISOString(), drops: { [ESSENCE]: 80 } }), entry()] },
+            RUN + 1600,
+        ],
+        [
+            'an essence in the input’s own table is the session’s',
+            { alchemyOutputsOf: () => ['/items/cheese', ESSENCE] },
+            RUN + 600,
+        ],
+        [
+            'an essence the session has in its results',
+            {
+                alchemySessions: [
+                    { ...session, results: { ...session.results, [ESSENCE]: { count: 200, totalValue: 0 } } },
+                ],
+            },
+            RUN + 600,
+        ],
+        ['a run with no session still has its side drops', { alchemySessions: [] }, 1600],
+        [
+            'time spent offline is the offline row’s',
+            { alchemySessions: [], combatLootDays: [{ d: '2026-08-20', runs: {}, offline: [[at(5), at(10)]] }] },
+            800,
+        ],
+        ['an input whose table is not known', { alchemyOutputsOf: () => null }, RUN],
+        [
+            'an unrefined item, which no session records',
+            { lootEntries: [entry({ actionHrid: '/actions/alchemy/unrefine' })] },
+            RUN,
+        ],
+    ])('%s', (_name, over, expected) => {
+        expect(run(over).totals.sources.alchemy).toBeCloseTo(expected, 6);
+    });
+
+    test('a crate held at a minimum and an unpriced one are named, never 0 in silence', () => {
+        expect(run().minimumSourceItems.alchemy).toEqual([CRATE]);
+        const bare = run({ carriedAt: () => null });
+        expect(bare.unpricedSourceItems.alchemy).toEqual([ESSENCE, CRATE]);
+        expect(bare.totals.sources.alchemy).toBe(RUN);
+    });
+});
+
 describe('residual decomposition by asset category', () => {
     // `inventory` holds the coins as well, the way the tracker stores it
     const open = { t: D19, total: 900, gold: 100, inventory: 400, equipment: 300, listings: 0, house: 200 };
@@ -2641,6 +2722,7 @@ describe('items a priced row counted at nothing are named, per row', () => {
             itemFlowDays: [{ d: '2026-08-20', keys: {}, drinks: { '/items/coffee': 2 } }],
         });
         expect(result.unpricedSourceItems).toEqual({
+            alchemy: [],
             combat: [],
             gathering: [],
             tasks: [],

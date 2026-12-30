@@ -108,6 +108,8 @@ import { localDayKey, localDayStart } from './networth-calendar.js';
 import { countedShares, describeChanges, stepBetween } from './networth-markers.js';
 import { ownPlayer } from '../../utils/combat-players.js';
 import { MARKET_TAX } from '../../utils/profit-constants.js';
+import { ALCHEMY_BONUS_DROPS, getAlchemyTypeFromActionHrid } from '../../utils/alchemy-fees.js';
+import { parseItemHash } from '../../utils/item-hash.js';
 
 /**
  * How many archived combat runs the history keeps, when the caller does not
@@ -122,13 +124,14 @@ export const GATHERING_ACTION_TYPES = ['/action_types/foraging', '/action_types/
 
 /**
  * The rows whose figure counts items at their price, and so go short (or, for a cost, too low) when an item has none:
- * the income rows read "≥" and the cost rows "~". Chests, alchemy, enhancement, production and the marketplace carry
- * their own counters, which this does not repeat.
+ * the income rows read "≥" and the cost rows "~". Chests, enhancement, production and the marketplace carry their own
+ * counters, which this does not repeat, and so do the alchemy runs: here alchemy is its side drops only.
  */
 export const PRICED_SOURCE_KINDS = {
     combat: 'income',
     gathering: 'income',
     tasks: 'income',
+    alchemy: 'income',
     consumables: 'cost',
     dungeonKeys: 'cost',
     skillingDrinks: 'cost',
@@ -218,10 +221,11 @@ export const SOURCE_META = {
     alchemy: {
         label: 'Alchemy',
         measured: true,
-        source: 'Alchemy session stores',
+        source: 'Alchemy session stores, with the loot log for the side drops',
         note:
             'Recorded transmute, decompose and coinify results, less the items, catalysts and coin fees spent. ' +
-            'Time spent offline is left to the offline row.',
+            'The side drops (Alchemy Essence, Artisan’s Crates) come from the loot log, which the game only sends ' +
+            'while its panel is open, so some can be missing. Time spent offline is left to the offline row.',
     },
     enhancement: {
         label: 'Enhancement',
@@ -776,6 +780,51 @@ function bookedAlchemyGaps(session, offlineLogins) {
     const booked = [...gaps.values()];
     const attempts = booked.reduce((sum, gap) => sum + num(gap.totalAttempts), 0);
     return attempts > num(session?.totalAttempts) ? [] : booked;
+}
+
+/**
+ * The side drops of the alchemy runs in the loot log: the essence and crates any alchemy action can give on top of its
+ * own outputs. The session trackers leave them out, so the loot log is the only record of them.
+ *
+ * Nothing the sessions hold is taken from here. An item in the input's own output table is the tracker's (transmuting
+ * into Alchemy Essence), and so is one that a run of the same item over the same time has in its results. An input
+ * whose table is not known gives nothing: a missing side drop stays in the residual, a doubled one would not.
+ *
+ * @param {Array<Object>} entries - Loot log entries, of any action
+ * @param {Array<Object>} sessions - Stored alchemy sessions, each with its `kind`
+ * @param {Function} outputsOf - `(itemHrid, kind) => Array<string>|null`, the input's own output table
+ * @returns {Array<{kind: string, start: number, end: number, drops: Object<string, number>}>} One per action
+ */
+export function alchemySideDrops(entries, sessions, outputsOf) {
+    const runs = new Map();
+    for (const entry of entries || []) {
+        const kind = getAlchemyTypeFromActionHrid(entry?.actionHrid);
+        const start = Date.parse(entry?.startTime);
+        const { itemHrid: input } = parseItemHash(entry?.primaryItemHash);
+        const table = kind && kind !== 'unrefine' && input ? outputsOf(input, kind) : null;
+        if (!table || !Number.isFinite(start)) continue;
+        const ended = Date.parse(entry.endTime);
+        const end = Number.isFinite(ended) && ended > start ? ended : start;
+        // Two copies of one action are one action: the one further along
+        const id = `${entry.actionHrid}|${entry.startTime}`;
+        if (runs.get(id)?.end >= end) continue;
+
+        const held = new Set(table);
+        for (const session of sessions || []) {
+            const from = num(session?.startTime);
+            if (session?.kind !== kind || session.inputItemHrid !== input || !from) continue;
+            if (from > end || sessionSpanEnd(session, from) < start) continue;
+            for (const itemHrid of Object.keys(session.results || {})) held.add(itemHrid);
+        }
+        const drops = {};
+        for (const [key, count] of Object.entries(entry.drops || {})) {
+            const { itemHrid } = splitDropKey(key);
+            if (!ALCHEMY_BONUS_DROPS.has(itemHrid) || held.has(itemHrid) || !(num(count) > 0)) continue;
+            drops[itemHrid] = (drops[itemHrid] || 0) + num(count);
+        }
+        runs.set(id, { kind, start, end, drops });
+    }
+    return [...runs.values()].filter((run) => Object.keys(run.drops).length > 0);
 }
 
 /**
@@ -2100,6 +2149,8 @@ export function combatConsumablesByDay({ liveDays = [], sessions = [], offline =
  *   chest and its key at, and whether that is a minimum
  * @param {Function} [input.bulkOf] - `(itemHrid) => number|null`, an alchemy item's bulk multiplier
  * @param {Function} [input.alchemyFeeOf] - `(itemHrid, kind, bulk) => number`, one alchemy attempt's coin fee
+ * @param {Function} [input.alchemyOutputsOf] - `(itemHrid, kind) => Array<string>|null`, what one alchemy input's own
+ *   output table can give, which the sessions record; null when the table is not known
  * @param {number} [input.marketTax] - Sell tax rate
  * @returns {{
  *   from: number, to: number,
@@ -2117,6 +2168,7 @@ export function combatConsumablesByDay({ liveDays = [], sessions = [], offline =
  *   partialOfflineSessions: number,
  *   partlyPricedChests: number,
  *   unpricedSourceItems: Object<string, Array<string>>,
+ *   minimumSourceItems: Object<string, Array<string>>,
  *   combatBasis: {lootLogDays: number, sessionDays: number, liveDays: number, archiveDays: number,
  *     uncoveredDays: number, sessions: number, emptySessions: number, sessionsHeld: number,
  *     sessionCap: number, capReached: boolean, liveSince: number|null, lastLootLog: number|null,
@@ -2162,6 +2214,7 @@ export function attributeGoldSources(input) {
         bulkOf = () => null,
         // The coins one alchemy attempt costs: `(itemHrid, kind, bulk) => number`
         alchemyFeeOf = () => 0,
+        alchemyOutputsOf = () => null,
         marketTax = MARKET_TAX,
     } = input || {};
 
@@ -2214,6 +2267,8 @@ export function attributeGoldSources(input) {
             noteUnpriced(source, itemHrid, enhancementLevel, count);
         }
     };
+    // Boxes an income row booked at what net worth carries them at, where that is itself only a minimum
+    const minimumSourceItems = Object.fromEntries(Object.keys(PRICED_SOURCE_KINDS).map((key) => [key, new Set()]));
     const spanInWindow = (from, to) => daySharesOfSpan(from, to).some(({ day }) => inWindow.has(day));
 
     // When the character was offline, from the Welcome Back summaries the
@@ -2325,6 +2380,28 @@ export function attributeGoldSources(input) {
     let partlyPricedChests = 0;
     const chestSides = new Map();
     const chestCarriedAt = carriedAt || wholePrices(dropPrice);
+    /**
+     * What a set of gained items is worth at the value net worth holds each at: a box at exactly what the chest row
+     * takes off when it is opened, so gaining and opening one never counts it twice.
+     * @param {string} source - Source key, for what had no price or only a minimum
+     * @param {Object<string, number>} drops - Drop key to count
+     * @param {boolean} noted - Whether the gain touches the window, so its gaps are worth naming
+     * @returns {number} Coins
+     */
+    const heldValue = (source, drops, noted) => {
+        let value = 0;
+        for (const [key, count] of Object.entries(drops || {})) {
+            const { itemHrid, enhancementLevel } = splitDropKey(key);
+            if (!itemHrid || !(num(count) > 0)) continue;
+            const carried = itemHrid === COIN_HRID || enhancementLevel > 0 ? null : chestCarriedAt(itemHrid);
+            if (carried) value += carried.value * num(count);
+            else value += dropUnitValue(dropPrice, itemHrid, enhancementLevel) * num(count);
+            if (!noted) continue;
+            if (!carried) noteUnpriced(source, itemHrid, enhancementLevel, count);
+            else if (carried.partial) minimumSourceItems[source].add(itemHrid);
+        }
+        return value;
+    };
     for (const row of chestDays || []) {
         if (!row?.d) continue;
         const day = chestOpeningDayValue(row, dropPrice, chestCarriedAt, chestKeyOf);
@@ -2376,6 +2453,12 @@ export function attributeGoldSources(input) {
             0
         );
         spreadAroundGaps(net - offline, t, end, gaps, offlineWindows, (day, value) => add(day, 'alchemy', value));
+    }
+
+    // The side drops the trackers leave out. Each run at its own span: an alchemy action drops them at a steady rate
+    for (const run of alchemySideDrops(lootEntries, alchemySessions, alchemyOutputsOf)) {
+        const value = heldValue('alchemy', run.drops, spanInWindow(run.start, run.end));
+        spreadOnline(value, run.start, run.end, offlineWindows, (day, part) => add(day, 'alchemy', part));
     }
 
     let unpricedEnhancementSessions = 0;
@@ -2697,6 +2780,10 @@ export function attributeGoldSources(input) {
         // counted at nothing: `{combat: ['/items/x', '/items/y+3'], ...}`, a key absent or [] when none
         unpricedSourceItems: Object.fromEntries(
             Object.entries(unpricedSourceItems).map(([key, items]) => [key, [...items].sort()])
+        ),
+        // The boxes counted at a figure net worth itself holds only as a minimum, keyed the same way
+        minimumSourceItems: Object.fromEntries(
+            Object.entries(minimumSourceItems).map(([key, items]) => [key, [...items].sort()])
         ),
         // What actually fed the combat row, so the panel can say so rather than
         // calling a fallback and a gap alike "Measured"

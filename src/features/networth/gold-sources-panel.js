@@ -105,9 +105,18 @@ export function sourceShortMark(attribution, key) {
     if (key === 'offline' && attribution?.partialOfflineSessions > 0) return '~ ';
     // Opened chests come off at what net worth carried them at, here a minimum: a cost that is understated
     if (key === 'chests' && attribution?.partlyPricedChests > 0) return '~ ';
-    const kind = PRICED_SOURCE_KINDS[key];
-    if (!kind || !(attribution?.unpricedSourceItems?.[key]?.length > 0)) return '';
-    return kind === 'income' ? '≥ ' : '~ ';
+    if (!shortOfItems(attribution, key)) return '';
+    return PRICED_SOURCE_KINDS[key] === 'income' ? '≥ ' : '~ ';
+}
+
+/**
+ * @param {Object} attribution - From `attributeGoldSources`
+ * @param {string} key - A source key
+ * @returns {boolean} Whether the row counted an item at nothing, or at a value that is only a minimum
+ */
+function shortOfItems(attribution, key) {
+    if (!PRICED_SOURCE_KINDS[key]) return false;
+    return attribution?.unpricedSourceItems?.[key]?.length > 0 || attribution?.minimumSourceItems?.[key]?.length > 0;
 }
 
 /**
@@ -117,7 +126,7 @@ export function sourceShortMark(attribution, key) {
  * @returns {string} '~ ' or ''
  */
 export function netShortMark(attribution) {
-    return Object.keys(PRICED_SOURCE_KINDS).some((key) => attribution?.unpricedSourceItems?.[key]?.length > 0) ||
+    return Object.keys(PRICED_SOURCE_KINDS).some((key) => shortOfItems(attribution, key)) ||
         attribution?.partialOfflineSessions > 0 ||
         attribution?.partlyPricedChests > 0
         ? '~ '
@@ -132,8 +141,16 @@ export function netShortMark(attribution) {
 export function unpricedSourceLines(attribution) {
     const lines = [];
     for (const key of SOURCE_KEYS) {
+        if (!PRICED_SOURCE_KINDS[key]) continue;
+        const minimum = attribution?.minimumSourceItems?.[key] || [];
+        if (minimum.length > 0) {
+            lines.push(
+                `${SOURCE_META[key].label}: ${plural(minimum.length, 'box', 'boxes')} counted at a value net worth ` +
+                    `holds only as a minimum (${minimum.map(itemLabel).join(', ')}), so this row is at least that much`
+            );
+        }
         const items = attribution?.unpricedSourceItems?.[key] || [];
-        if (!PRICED_SOURCE_KINDS[key] || items.length === 0) continue;
+        if (items.length === 0) continue;
         const names = items.map(itemLabel).join(', ');
         const label = SOURCE_META[key].label;
         lines.push(
@@ -469,8 +486,8 @@ export function coverageText(since) {
 }
 
 /** `n thing` / `n things` */
-function plural(count, word) {
-    return `${count} ${word}${count === 1 ? '' : 's'}`;
+function plural(count, word, many = `${word}s`) {
+    return `${count} ${count === 1 ? word : many}`;
 }
 
 /**
@@ -661,8 +678,10 @@ export function buildBars(attribution) {
                 `${meta ? meta.label : 'Unexplained'} on ${row.day}: ${short}${value > 0 ? '+' : ''}` +
                 `${networthFormatter(Math.round(value))}` +
                 (short
-                    ? `\n${short.trim()} Some items in this row had no price and counted as ${
-                          PRICED_SOURCE_KINDS[key] === 'income' ? 'nothing' : 'free'
+                    ? `\n${short.trim()} ${
+                          PRICED_SOURCE_KINDS[key] === 'income'
+                              ? 'At least this much: some items in this row had no price, or only a minimum'
+                              : 'Some items in this row had no price and counted as free'
                       }.`
                     : '');
             track.appendChild(segment);
@@ -797,8 +816,9 @@ export function buildTotalsTable(attribution) {
                               : key === 'chests'
                                 ? chestPartialLine(attribution.partlyPricedChests)
                                 : unpricedSourceLines({
-                                      unpricedSourceItems: { [key]: attribution.unpricedSourceItems[key] },
-                                  })[0]
+                                      unpricedSourceItems: { [key]: attribution.unpricedSourceItems?.[key] },
+                                      minimumSourceItems: { [key]: attribution.minimumSourceItems?.[key] },
+                                  }).join('. ')
                       }.`
                     : ''),
             basis,

@@ -9,6 +9,14 @@
  * one place that states them so the callers cannot drift apart again.
  */
 
+/** What any alchemy action can drop on top of its own outputs, won or lost */
+export const ALCHEMY_BONUS_DROPS = new Set([
+    '/items/alchemy_essence',
+    '/items/small_artisans_crate',
+    '/items/medium_artisans_crate',
+    '/items/large_artisans_crate',
+]);
+
 /** Alchemy types billed by item level: (10 + itemLevel) × 5 per item */
 const LEVEL_PRICED_TYPES = new Set(['decompose', 'unrefine']);
 

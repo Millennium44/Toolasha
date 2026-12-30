@@ -403,6 +403,13 @@ export async function collectGoldSourceInputs({ price = createPricer() } = {}) {
         carriedAt: createCarriedPricer(),
         bulkOf: (itemHrid) => dataManager.getItemDetails?.(itemHrid)?.alchemyDetail?.bulkMultiplier ?? null,
         alchemyFeeOf: (itemHrid, kind, bulk) => getAlchemyCoinCost(dataManager.getItemDetails?.(itemHrid), kind, bulk),
+        // The same tables the three trackers read their results from
+        alchemyOutputsOf: (itemHrid, kind) => {
+            const detail = dataManager.getItemDetails?.(itemHrid)?.alchemyDetail;
+            if (!detail) return null;
+            const table = { transmute: detail.transmuteDropTable, decompose: detail.decomposeItems }[kind];
+            return (table || []).map((row) => row.itemHrid);
+        },
         marketTax: MARKET_TAX,
     };
 }

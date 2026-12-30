@@ -12,19 +12,12 @@
  *    row that is also an alchemy bonus drop mixes the two, so the count is then an estimate
  */
 
-import { getAlchemyCoinCost, getAlchemyTypeFromActionHrid } from '../../utils/alchemy-fees.js';
+import { ALCHEMY_BONUS_DROPS, getAlchemyCoinCost, getAlchemyTypeFromActionHrid } from '../../utils/alchemy-fees.js';
 import { COINIFY_COINS_PER_SELL_PRICE } from '../../utils/ironcow-valuation.js';
 import { parseItemHash } from '../../utils/item-hash.js';
 
 const COIN_HRID = '/items/coin';
 const ENHANCING_ESSENCE_HRID = '/items/enhancing_essence';
-/** What any alchemy action can drop on top of its own outputs */
-const BONUS_DROPS = new Set([
-    '/items/alchemy_essence',
-    '/items/small_artisans_crate',
-    '/items/medium_artisans_crate',
-    '/items/large_artisans_crate',
-]);
 
 /**
  * Drop counts by item, levels folded together.
@@ -66,7 +59,7 @@ function successesFromDrops(type, details, drops, { level, bulk, attempts }) {
         let mixedRate = 0;
         let mixedRoom = 0;
         for (const [hrid, row] of perSuccess) {
-            if (BONUS_DROPS.has(hrid)) {
+            if (ALCHEMY_BONUS_DROPS.has(hrid)) {
                 mixedRate += row.rate;
                 mixedRoom += Math.floor((totals.get(hrid) || 0) / row.each);
             } else {

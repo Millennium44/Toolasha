@@ -202,6 +202,19 @@ describe('the alchemy row', () => {
         };
         expect(await value({ decomposeSessions: run })).toBe(15_000 + 600 - 300);
     });
+
+    test('tells an input’s own outputs from what any alchemy action can drop', async () => {
+        game.details['/items/log'] = {
+            alchemyDetail: {
+                transmuteDropTable: [{ itemHrid: '/items/alchemy_essence' }],
+                decomposeItems: [{ itemHrid: '/items/woodcutting_essence', count: 1 }],
+            },
+        };
+        const { alchemyOutputsOf } = await collectGoldSourceInputs({ price: () => 0 });
+        expect(alchemyOutputsOf('/items/log', 'transmute')).toEqual(['/items/alchemy_essence']);
+        expect(alchemyOutputsOf('/items/log', 'decompose')).toEqual(['/items/woodcutting_essence']);
+        expect(alchemyOutputsOf('/items/unknown', 'decompose')).toBeNull();
+    });
 });
 
 describe('the live combat record', () => {

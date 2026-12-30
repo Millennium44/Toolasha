@@ -32,7 +32,10 @@ vi.mock('../../utils/bundle-bridge.js', async (importOriginal) => ({
     guildMemberSkills: () => null,
     actionPanelSort: () => null,
 }));
-vi.mock('../../utils/alchemy-fees.js', () => ({ getAlchemyCoinCost: () => 10 }));
+vi.mock('../../utils/alchemy-fees.js', () => ({
+    ALCHEMY_BONUS_DROPS: new Set(),
+    getAlchemyCoinCost: () => 10,
+}));
 vi.mock('../../utils/formatters.js', () => ({ formatLargeNumber: (n) => String(n) }));
 vi.mock('../../utils/panel-z-index.js', () => ({
     PANEL_Z_CAP: 1000,

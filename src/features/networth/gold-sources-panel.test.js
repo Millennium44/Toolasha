@@ -683,6 +683,18 @@ describe('both sides of the chest row', () => {
     });
 });
 
+describe('boxes booked at a minimum', () => {
+    test('mark the row and are named, in the panel and the copied text', () => {
+        const minimum = attribution({ minimumSourceItems: { alchemy: ['/items/medium_artisans_crate'] } });
+        const row = buildTotalsTable(minimum).querySelector('.mwi-gold-sources-row-alchemy');
+        expect(row.textContent).toContain('≥');
+        expect(netShortMark(minimum)).toBe('~ ');
+        for (const text of [row.title, formatAttributionAsText(minimum), buildPanelBody(minimum).textContent]) {
+            expect(text).toContain('Medium Artisans Crate');
+        }
+    });
+});
+
 describe('buildTotalsTable', () => {
     test('shares are taken against the measured change, so they add up to more than nothing', () => {
         const table = buildTotalsTable(attribution());
