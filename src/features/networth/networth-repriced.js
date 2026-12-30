@@ -62,6 +62,9 @@ const LOOKBACK_DAYS = 7;
 /** Where a `top` row holds the prices after each reading */
 const STEPS_AT = 9;
 
+/** In place of a reading's index: the price an item came back at after none was held, which is no move */
+const HELD_AGAIN = -1;
+
 /** Movers a day record keeps, each way */
 export const TOP_EACH_WAY = 20;
 
@@ -313,7 +316,7 @@ function priceMove(bagWas, listWas, bagNow, listNow) {
  * `items[key]` is `[change, old price, new price, units, ask, bid, rests on the ask, steps]`, the old price from
  * before the day's first change and the rest from its last, `units` being all that is held of it by then. `steps` is
  * `[index in the day's times, price after it, ...]`, with the steps of our own changes in it: it is what one unit was
- * valued at, whatever the reason. `apart[key]` is
+ * valued at, whatever the reason. The index is {@link HELD_AGAIN} where it came back at another price. `apart[key]` is
  * `[amount, price before, price after]`, 0 for none.
  * @param {Object} day - The running sums (changed)
  * @param {Object} before - The stored state
@@ -385,14 +388,19 @@ function addChanges(day, before, reading) {
             level,
             [...held(was), ...held(now)].every((row) => row[3] === 1)
         );
-        const addStep = (steps) => {
+        const addStep = (steps, lastPrice) => {
             const at = day.times.length - 1;
+            // None was held for a while, and it came back at another price
+            if (lastPrice !== oldPrice) steps.push(HELD_AGAIN, oldPrice);
             if (steps.at(-2) === at) steps[steps.length - 1] = newPrice;
             else steps.push(at, newPrice);
         };
         if (reason) {
             day.own += amount;
-            if (day.times && day.items[itemKey]) addStep(day.items[itemKey][7]);
+            if (day.times && day.items[itemKey]) {
+                const [, first, , , , , , steps] = day.items[itemKey];
+                addStep(steps, steps.at(-1) ?? first);
+            }
             if (!day.why.includes(reason)) day.why.push(reason);
         } else if (priceIn(was) > 0 !== priceIn(now) > 0 || floorOf(was) !== floorOf(now)) {
             const entry = (day.apart[itemKey] ??= [0, oldPrice, newPrice]);
@@ -403,7 +411,7 @@ function addChanges(day, before, reading) {
             const quote = reading.quotes.get(itemKey);
             const restsOnAsk = near(priceIn(now), quote?.ask) ? 1 : 0;
             entry.splice(2, 5, newPrice, units, quote?.ask ?? null, quote?.bid ?? null, restsOnAsk);
-            if (day.times) addStep((entry[7] ??= []));
+            if (day.times) addStep((entry[7] ??= []), entry[7]?.at(-1) ?? entry[1]);
             entry[0] += amount;
         }
     }
@@ -662,6 +670,7 @@ function pricesSince(byDay, firstDay) {
                 const readAt = (index) => (index < 0 ? from : from + times[index] * 1000);
                 for (let i = 0, price = oldPrice; i < path.length; price = path[i + 1], i += 2) {
                     const index = path[i];
+                    if (index === HELD_AGAIN) continue;
                     steps.push({
                         from: readAt(index - 1),
                         through: readAt(index),

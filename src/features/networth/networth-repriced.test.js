@@ -662,6 +662,24 @@ describe('a split is called exact only when nothing went unseen', () => {
             0,
         ],
         [
+            'sold out after a rise, and bought again at another price before the next',
+            [
+                [-24, 5, 90, 5000],
+                [0, 5, 100, 5000],
+                [1, 0, 0, 5480],
+                [2, 10, 200, 3480],
+                [3, 10, 210, 3480],
+            ],
+            [
+                [0.5, -5, 100],
+                [1.5, 10, 200],
+            ],
+            210,
+            // 10 bought at 200, less 5 sold at 100
+            10 * 10 - 5 * 110,
+            0,
+        ],
+        [
             'fell, then bought 10 at 120',
             [
                 [-24, 100, 200, 5000],
