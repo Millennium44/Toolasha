@@ -20,6 +20,7 @@ const game = vi.hoisted(() => ({
     itemDetails: {},
     blockedActions: new Set(),
     inventory: [],
+    queue: [],
 }));
 
 const market = vi.hoisted(() => ({
@@ -61,6 +62,8 @@ vi.mock('../../core/data-manager.js', () => ({
         getActionDrinkSlots: () => [],
         getSkills: () => [],
         getInventory: () => game.inventory,
+        getCurrentActions: () => game.queue,
+        getActionDetails: (hrid) => game.initClientData.actionDetailMap[hrid] ?? null,
     },
 }));
 
@@ -118,6 +121,7 @@ beforeEach(() => {
     market.estimated.clear();
     market.listed.clear();
     game.inventory = [];
+    game.queue = [];
     game.itemDetails = {
         [COWHIDE]: { name: 'Cowhide', isTradable: true },
         [LEATHER]: { name: 'Rough Leather', isTradable: true },
@@ -1422,6 +1426,10 @@ describe('the plan a shopping list follows', () => {
     const hold = (itemHrid, count, more) =>
         game.inventory.push({ itemHrid, count, itemLocationHrid: '/item_locations/inventory', ...more });
     const unsold = () => market.estimated.add(LEATHER);
+    const queue = (actionHrid, maxCount) =>
+        game.queue.push({ actionHrid, hasMaxCount: true, maxCount, currentCount: 0 });
+    const TANNING = '/actions/tailoring/rough_leather';
+    const OTHER = { type: '/action_types/tailoring', inputItems: [{ itemHrid: COWHIDE, count: 18 }], outputItems: [] };
     // A craft takes 5 seconds, 42 coins at this rate, so a leather costs 72 to craft and 50 to buy
     const DEAR = 30_000;
     // Each row: the leathers wanted, the gold rate, a setup, whether they are crafted, and the coins shown
@@ -1431,6 +1439,30 @@ describe('the plan a shopping list follows', () => {
         ['that time, with the materials held', 6, DEAR, () => hold(COWHIDE, 18), 'craft', 180],
         ['that time, with most of them held', 6, DEAR, () => hold(COWHIDE, 15), 'craft', 180],
         ['that time, with copies held above +0', 6, DEAR, () => hold(COWHIDE, 18, { enhancementLevel: 1 }), 'buy', 300],
+        [
+            'that time, with the held materials queued for something else',
+            6,
+            DEAR,
+            () => hold(COWHIDE, 18) && queue('/actions/other', 1),
+            'buy',
+            300,
+        ],
+        [
+            'that time, with the held materials queued for this',
+            6,
+            DEAR,
+            () => hold(COWHIDE, 18) && queue(TANNING, 6),
+            'craft',
+            180,
+        ],
+        [
+            'that time, with that queued twice and materials for one',
+            6,
+            DEAR,
+            () => hold(COWHIDE, 18) && queue(TANNING, 6) && queue(TANNING, 6),
+            'buy',
+            300,
+        ],
         ['all of it bought as planned', 6, DEAR, () => hold(LEATHER, 6), 'buy', 300],
         ['all of it crafted as planned', 6, 0, () => hold(LEATHER, 6), 'craft', 180],
         ['part of it bought as planned', 6, DEAR, () => hold(LEATHER, 5), 'buy', 300],
@@ -1456,8 +1488,9 @@ describe('the plan a shopping list follows', () => {
         ['an NPC shop that sells it', 6, DEAR, () => unsold() && (market.shopCosts[LEATHER] = 40), 'buy', 240],
         ['none wanted', 0, 0, () => {}, 'buy', 0],
     ])('%s', (_label, count, timeCostPerHour, setup, strategy, totalCost) => {
+        game.initClientData.actionDetailMap['/actions/other'] = OTHER;
         setup();
-        const [plan] = planListCrafts([[LEATHER, count]], { timeCostPerHour });
+        const [plan] = planListCrafts([[LEATHER, count]], { timeCostPerHour, accountForQueue: true });
         expect(plan).toMatchObject({ strategy, totalCost, quantity: count });
     });
 

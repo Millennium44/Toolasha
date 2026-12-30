@@ -5817,13 +5817,15 @@ function sharedRouteInputs(candidate, itemHrid, gameData) {
         Number.isFinite(node.totalCost) &&
         !(node.strategy === 'buy' && node.itemHrid !== '/items/coin' && !(node.buyPrice > 0)) &&
         (node.children || []).every(complete);
-    const planned = (roots) =>
+    const planned = (roots, baseOf = null) =>
         planner(roots, {
             mode: config.getSettingValue('profitCalc_pricingMode', 'hybrid'),
             // Crafting instead of buying has to save more than the time it takes is worth, as in the crafting plan
             timeCostPerHour: Math.max(0, Number(config.getSetting('actionPanel_craftingPlanGoldPerHour')) || 0),
             // Nothing can be bought: whatever can be started is crafted, whatever it costs
             craftOnly: isIronCowCharacter(),
+            accountForQueue: !config.getSetting('actions_missingMaterialsButton_ignoreQueue'),
+            baseOf,
         }).map((plan) => {
             // Keep the executable plan's choices. Only an unpriced buy leaf can
             // hide a blocked recipe; revaluing the whole tree could invent a
@@ -5873,7 +5875,7 @@ function sharedRouteInputs(candidate, itemHrid, gameData) {
         // Crafted by the same rule as any material, in one plan with them. The planner buys what the player cannot make,
         // and without it there is no recipe to price: no fresh base then
         freshBase: (hrid) => {
-            const materials = planner ? planned([...inputRoots, [hrid, 1]]) : null;
+            const materials = planner ? planned([...inputRoots, [hrid, 1]], recipe.actionHrid) : null;
             const made = materials?.pop();
             return made && !made.bought ? { ...made, materials } : null;
         },

@@ -18,6 +18,7 @@ import { resolveActionContext } from '../../utils/action-context.js';
 import { drinkOutcomes } from '../../utils/talisman-bonuses.js';
 import { INVENTORY_LOCATION } from '../../utils/inventory-reservations.js';
 import { artisanInputTotal, getArtisanMaterialMode, usesWorstCaseRounding } from '../../utils/artisan-material-mode.js';
+import { calculateQueuedMaterialsForAction } from '../../utils/material-calculator.js';
 
 const MAX_DEPTH = 15;
 
@@ -742,11 +743,22 @@ const SAME_TOTAL = 1e-3;
  * @param {string} [options.variant='current'] - As for the planner
  * @param {boolean} [options.respectEligibility=true] - Buy what the player cannot craft
  * @param {boolean} [options.craftOnly=false] - Nothing can be bought (Iron Cow): craft whatever can be started
+ * @param {boolean} [options.accountForQueue=false] - What the queue will use is not free, as on the list, except what
+ *   the plan's own crafts use of it: queueing them is following the plan
+ * @param {string|null} [options.baseOf=null] - The craft the last root is the base of; null when it is a material
  * @returns {Array<CraftingPlanNode>} One per root, in the same order
  */
 export function planListCrafts(
     roots,
-    { mode = 'hybrid', timeCostPerHour = 0, variant = 'current', respectEligibility = true, craftOnly = false } = {}
+    {
+        mode = 'hybrid',
+        timeCostPerHour = 0,
+        variant = 'current',
+        respectEligibility = true,
+        craftOnly = false,
+        accountForQueue = false,
+        baseOf = null,
+    } = {}
 ) {
     const once = (read) => {
         const kept = new Map();
@@ -802,7 +814,8 @@ export function planListCrafts(
     for (const [itemHrid] of roots) collect(itemHrid, []);
 
     // What is left to pay: first the materials nothing prices, then the craftable ones nobody sells, then the money
-    const leftToPay = (crafted, stockOf) => {
+    const leftToPay = (crafted, stockFor) => {
+        const stockOf = stockFor(crafted);
         const { bought, coins, steps } = expand(crafted, stockOf);
         const left = [0, 0, coins];
         for (const [itemHrid, units] of bought) {
@@ -817,9 +830,9 @@ export function planListCrafts(
         return left;
     };
     const compare = (a, b) => a[0] - b[0] || a[1] - b[1] || (Math.abs(a[2] - b[2]) <= SAME_TOTAL ? 0 : a[2] - b[2]);
-    const choose = (stockOf, buyOnTie) => {
+    const choose = (stockFor, buyOnTie) => {
         const crafted = new Set(craftable);
-        let left = leftToPay(crafted, stockOf);
+        let left = leftToPay(crafted, stockFor);
         // Again while it helps: whole crafts can make one item's choice depend on another's made after it
         for (let pass = 0, changed = true; changed && pass <= craftable.size; pass++) {
             changed = false;
@@ -827,7 +840,7 @@ export function planListCrafts(
                 const wasCrafted = crafted.has(itemHrid);
                 if (wasCrafted) crafted.delete(itemHrid);
                 else crafted.add(itemHrid);
-                const other = leftToPay(crafted, stockOf);
+                const other = leftToPay(crafted, stockFor);
                 const order = compare(other, left);
                 if (order < 0 || (order === 0 && wasCrafted === buyOnTie(itemHrid))) {
                     left = other;
@@ -846,15 +859,27 @@ export function planListCrafts(
     }
     // Held in full an item costs nothing either way: it then stays what it is with an empty bag
     const none = () => 0;
-    const fromScratch = choose(none, () => true);
-    const all = expand(craftable, none);
-    const useful = [...all.bought.keys(), ...craftable].some((itemHrid) => held.get(itemHrid) > 0);
-    const crafted = useful
-        ? choose(
-              (itemHrid) => held.get(itemHrid) || 0,
-              (itemHrid) => !fromScratch.has(itemHrid)
-          )
-        : fromScratch;
+    const fromScratch = choose(
+        () => none,
+        () => true
+    );
+    const useful = [...expand(craftable, none).bought.keys(), ...craftable].filter(
+        (itemHrid) => held.get(itemHrid) > 0
+    );
+    const queue = accountForQueue && useful.length ? calculateQueuedMaterialsForAction(null) : null;
+    const contested = useful.some((itemHrid) => queue?.get(itemHrid) > 0);
+    const freeStock = (crafted) => {
+        let stockOf = contested ? none : (itemHrid) => held.get(itemHrid) || 0;
+        // As the list counts it: the plan's crafts as if none were done, then those still to do
+        for (let pass = 0; contested && pass < 2; pass++) {
+            const own = expand(crafted, stockOf).used;
+            if (baseOf) own.set(roots.at(-1)[0], { [baseOf]: roots.at(-1)[1] });
+            const spokenFor = queue.without(own);
+            stockOf = (itemHrid) => Math.max(0, (held.get(itemHrid) || 0) - (spokenFor.get(itemHrid) || 0));
+        }
+        return stockOf;
+    };
+    const crafted = useful.length ? choose(freeStock, (itemHrid) => !fromScratch.has(itemHrid)) : fromScratch;
 
     const describe = ({ itemHrid, quantity, actionHrid, actions, children }) => {
         const isCoin = itemHrid === '/items/coin';

@@ -2123,6 +2123,8 @@ function craftMaterialsCostRaw(itemHrid, recipe, enhancementLevel, variant, resp
             variant,
             respectEligibility,
             craftOnly: isIronCowCharacter(),
+            accountForQueue: !config.getSetting('actions_missingMaterialsButton_ignoreQueue'),
+            baseOf: withBase ? recipe.actionHrid : null,
         });
         const base = withBase ? nodes.pop() : null;
         if (!nodes.every(planPriced)) return null;

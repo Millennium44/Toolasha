@@ -95,6 +95,26 @@ class QueuedMaterials extends Map {
     byAction(key) {
         return usesByAction.get(this)?.[key] || {};
     }
+
+    /**
+     * The tally without what a list's own crafts will use: a player who has bought the base's materials and queued
+     * its craft is following the list, and counting them as spoken for would ask for a second set.
+     * @param {Map<string, Object<string, number>>} own - Units of a stock each of the list's crafts still uses
+     * @returns {QueuedMaterials} A copy
+     */
+    without(own) {
+        const left = new QueuedMaterials();
+        for (const [key, total] of this) {
+            let rest = total;
+            for (const [action, units] of Object.entries(this.byAction(key))) {
+                const mine = Math.min(units, own.get(key)?.[action] || 0);
+                rest -= mine;
+                if (units > mine) left.add(key, units - mine, action);
+            }
+            left.set(key, rest);
+        }
+        return left;
+    }
 }
 
 /**
@@ -495,27 +515,6 @@ function expandListCrafts(crafts, roots, stockOf) {
 }
 
 /**
- * The queue's tally without what a list's own crafts will use: a player who has bought the base's materials and
- * queued its craft is following the list, and counting them as spoken for would ask for a second set.
- * @param {QueuedMaterials} queue - Every queued action's use
- * @param {Map<string, Object<string, number>>} own - Units of a stock each of the list's crafts still uses
- * @returns {QueuedMaterials} A copy
- */
-function withoutOwnCrafts(queue, own) {
-    const left = new QueuedMaterials();
-    for (const [key, total] of queue) {
-        let rest = total;
-        for (const [action, units] of Object.entries(queue.byAction(key))) {
-            const mine = Math.min(units, own.get(key)?.[action] || 0);
-            rest -= mine;
-            if (units > mine) left.add(key, units - mine, action);
-        }
-        left.set(key, rest);
-    }
-    return left;
-}
-
-/**
  * Take a list's own enhancing out of the queue's tally: the copy on the bench is still its base, and what the row
  * spends is what the list asked for. The whole row, since it works on that one copy and stops at its target, however
  * many attempts it was given.
@@ -617,7 +616,7 @@ function countMaterials(
             const key = level > 0 ? `${acquisition.itemHrid}@${level}` : acquisition.itemHrid;
             own.set(key, { [actionHrid]: numActions });
         }
-        queuedMaterialsMap = withoutOwnCrafts(queuedMaterialsMap, own);
+        queuedMaterialsMap = queuedMaterialsMap.without(own);
     }
     // A claim made for one of the list's own crafts is for the same work
     const forAction = crafts ? [actionHrid, ...new Set(Object.values(crafts))] : actionHrid;

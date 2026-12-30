@@ -58,6 +58,7 @@ const game = vi.hoisted(() => ({
 vi.mock('../../core/data-manager.js', () => ({
     default: {
         getInventory: () => game.inventory,
+        getCurrentActions: () => game.queue,
         isItemLocked: (hrid, level) => Boolean(game.locked?.has(`${hrid}:${level}`)),
         getSkills: () => game.skills,
         getActionDrinkSlots: () => game.drinks,
@@ -212,7 +213,10 @@ vi.mock('../../utils/market-data.js', () => ({
 }));
 // The real one resolves a loadout and parses teas; what this file cares about
 // is that the saving reaches the recipe, whatever produced it
-vi.mock('../../utils/material-calculator.js', () => ({ calculateArtisanBonus: () => game.artisan }));
+vi.mock('../../utils/material-calculator.js', async (importOriginal) => ({
+    ...(await importOriginal()),
+    calculateArtisanBonus: () => game.artisan,
+}));
 
 // The card resolves its bench through the shared resolver now, rather than reaching for
 // `getAutoDetectedParams` itself. This suite is about the card's arithmetic and its rendering,
@@ -250,6 +254,7 @@ const {
 
 beforeEach(() => {
     game.skills = [];
+    game.queue = [];
     game.drinks = [];
     game.customVersion = 0;
     game.custom = {};
@@ -1521,6 +1526,20 @@ describe('routes that start from another copy', () => {
             ['a craft that saves more than its time is worth, which is no coins', 20, () => {}, 90, { [INGOT]: 30 }],
             ['a craft that saves less', 60, () => {}, 180, { [BASE]: 3 }],
             ['a craft that saves less, its materials held', 60, () => own(INGOT, 0, { count: 30 }), 90, { [INGOT]: 0 }],
+            [
+                'a craft that saves less, its held materials queued for something else',
+                60,
+                () => {
+                    own(INGOT, 0, { count: 30 });
+                    game.actions['/actions/other'] = {
+                        type: '/action_types/crafting',
+                        inputItems: [{ itemHrid: INGOT, count: 30 }],
+                    };
+                    game.queue = [{ actionHrid: '/actions/other', hasMaxCount: true, maxCount: 1, currentCount: 0 }];
+                },
+                180,
+                { [BASE]: 3 },
+            ],
             ['a craft the player lacks the level for', 0, () => (game.skills[1].level = 40), 180, { [BASE]: 3 }],
             ['a spear nobody sells, below what the craft costs', 60, estimated, 90, { [INGOT]: 30 }],
             [
