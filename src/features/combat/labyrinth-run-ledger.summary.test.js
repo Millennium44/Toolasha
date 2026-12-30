@@ -1103,6 +1103,9 @@ describe.skipIf(!old)('an older build on the new records, and the new one on its
         return Math.floor((seed / 2147483648) * n);
     };
 
+    /** What each run of `play` had really used when it ended, and the torches of it the tab furthest behind heard of */
+    const truth = new Map();
+
     /**
      * Some runs played through two tabs of one build: messages one tab misses, writes that fail, tabs loaded again,
      * rings read by a panel, and the stored supplies of a run corrected behind both. What is stored after every step.
@@ -1114,19 +1117,25 @@ describe.skipIf(!old)('an older build on the new records, and the new one on its
         world = fresh();
         Date.now.mockImplementation(() => world.at);
         const log = [];
+        truth.clear();
         const tabs = [];
         let runs = 0;
         let over = false;
         let step = 0;
+        // A post-run re-send leaves `isActive` out and has the restocked pile
+        const again = () => ({ ...lab(), isActive: undefined, torchCount: 40 + roll(60), shroudCount: 6 });
         const say = () => (over ? ending().labyrinth : lab());
+        let heard = [0, 0];
         const open = async (i, seedOf) => {
             tabs[i]?.page.cleanup();
+            if (!over) heard[i] = 80 - world.torch;
             await load(seedOf, build);
             tabs[i] = { page, ws: game.ws };
         };
         const tell = (labyrinth) => {
             const who = roll(3);
             for (const i of who < 2 ? [who] : [0, 1]) {
+                if (!over) heard[i] = 80 - world.torch;
                 tabs[i].ws.labyrinth_updated({ type: 'labyrinth_updated', labyrinth: structuredClone(labyrinth) });
             }
         };
@@ -1156,16 +1165,27 @@ describe.skipIf(!old)('an older build on the new records, and the new one on its
                     disk.map.set(RING, all);
                 }
             } else if (over) {
-                if (what < 12) tell(say());
+                if (what < 12) tell(roll(2) ? again() : say());
                 else {
                     Object.assign(world, fresh(new Date(RUN_MS + ++runs * 3_600_000).toISOString()));
                     over = false;
+                    heard = [0, 0];
                     step = 0;
                     tell(say());
                 }
             } else if (what < 9) {
                 over = true;
-                tell(say());
+                truth.set(world.startedAt, {
+                    torch: 80 - world.torch,
+                    shroud: 6 - world.shroud,
+                    heard: Math.min(...heard),
+                });
+                if (roll(2)) tell(say());
+                else {
+                    // Over with no page open
+                    for (const i of [0, 1]) await open(i, say());
+                    if (roll(2)) tell(again());
+                }
             } else {
                 if (step === PATHS.length) Object.assign(world, { floor: world.floor + 1, rows: DOOR });
                 else Object.assign(world, { torch: world.torch - roll(2), rows: PATHS[step] });
@@ -1195,13 +1215,21 @@ describe.skipIf(!old)('an older build on the new records, and the new one on its
         let recovered = 0;
         now.map(strip).forEach((run, i) => {
             const was = strip(before[i]);
+            if (JSON.stringify(run) === JSON.stringify(was)) return;
             // Every run is entered with the same supplies, so a trusted one can be checked against what it was told
             if (run.startTrusted && run.spent.torch < 1000) {
                 expect(run.start, at).toEqual({ torch: 80, shroud: 6, beacon: 9 });
                 expect(run.spent, at).toEqual({ torch: 80 - run.left.torch, shroud: 6 - run.left.shroud, beacon: 0 });
             }
-            if (JSON.stringify(run) === JSON.stringify(was)) return;
             recovered++;
+            // Unless `play` put its own number there
+            const { heard, ...used } = (run.spent.torch < 1000 && truth.get(run.key)) || {};
+            if (heard !== undefined) {
+                // One nobody saw end is as it was last written, and no average reads it
+                const measured = run.startTrusted && !run.endedByInference;
+                if (measured) expect(run.spent.torch, at).toBeGreaterThanOrEqual(heard);
+                for (const kind of ['torch', 'shroud']) expect(run.spent[kind], at).toBeLessThanOrEqual(used[kind]);
+            }
             const { start, spent, startTrusted: _t, floors, ...rest } = run;
             const { start: wasStart, spent: wasSpent, startTrusted, floors: wasFloors, ...wasRest } = was;
             expect(startTrusted, at).toBe(false);

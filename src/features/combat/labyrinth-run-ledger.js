@@ -487,13 +487,16 @@ function joinRecord(open, pending) {
  * @param {Object} ended - The ending
  * @param {Object|null} held - The run in the record; one of another run adds nothing
  * @param {boolean} takenIn - Whether the ending already holds what was kept before this page opened
+ * @param {boolean} [going] - Whether this page ever heard the run said to be going. A post-run re-send does not say it,
+ *   and its counts are the restocked pile: set against no more than a start, they make up a spend
  * @returns {Object}
  */
-function withHeld(ended, held, takenIn) {
+function withHeld(ended, held, takenIn, going) {
     if (!held || !sameStamp(held.key, ended.key)) return ended;
+    if (!takenIn && !going && !Object.keys(held.floors).length) return ended;
     const whole = takenIn
         ? { ...ended, ...summaryFrom(ended, held), floors: mergeFloors(held.floors, ended.floors) }
-        : resumeRun(ended, held);
+        : resumeRun(ended, held, going);
     // Neither copy has a floor: an ending has none then, rather than an empty map
     const { floors, ...rest } = whole;
     return Object.keys(floors).length ? whole : rest;
@@ -542,9 +545,25 @@ function rejoinFloor(entry, walking, fell) {
  * same run. What fell between the last write and the first sighting here was spent on the floor walked meanwhile.
  * @param {Object} run - The run as this page has seen it; its `start` is the first counts seen here
  * @param {Object} kept - The record of the run in progress
+ * @param {boolean} [going] - See `withHeld`
  * @returns {Object}
  */
-function resumeRun(run, kept) {
+function resumeRun(run, kept, going) {
+    // This page saw the run begin too (another tab wrote the record), so it has counted all of what is kept itself
+    if (
+        going &&
+        run.startTrusted &&
+        kept.startTrusted === true &&
+        SUPPLIES.every((kind) => run.start?.[kind] === kept.start?.[kind])
+    ) {
+        return {
+            ...run,
+            ...summaryFrom(run, kept),
+            key: kept.key,
+            floor: Math.max(Number(kept.floor) || 0, run.floor),
+            floors: mergeFloors(kept.floors, run.floors),
+        };
+    }
     const start = {};
     const spent = {};
     const fell = {};
@@ -686,13 +705,14 @@ class LabyrinthRunLedger {
         }
 
         const before = this.state.run;
+        const going = !!this.state.lastGoing;
         const { state, ended } = foldSighting(this.state, labyrinth, Date.now());
         this.state = state;
         this._publishLiveFloor(owner);
         if (ended && !this.recorded.has(ended.key)) {
             this.recorded.add(ended.key);
             const takenIn = this.kept?.ready === true;
-            this._queue({ ended, takenIn, owned: this._owned(owner) });
+            this._queue({ ended, takenIn, going, owned: this._owned(owner) });
         }
         this._fileOldest();
         if (owner) {
@@ -749,9 +769,9 @@ class LabyrinthRunLedger {
 
     /**
      * Add an ending to those to be filed, in the order the runs were started.
-     * @param {{ended: Object, takenIn: boolean, owned: Object, fromRecord?: boolean, stored?: boolean}} entry -
-     *   `fromRecord` when it was made from the kept record, which then has nothing to add; `stored` once it is in the
-     *   record's pending list
+     * @param {{ended: Object, takenIn: boolean, owned: Object, going?: boolean, fromRecord?: boolean,
+     *   stored?: boolean}} entry - `going` as in `withHeld`; `fromRecord` when it was made from the kept record, which
+     *   then has nothing to add; `stored` once it is in the record's pending list
      */
     _queue(entry) {
         const at = ({ ended }) => Number(labyrinthRunStamp(ended.key));
@@ -770,9 +790,10 @@ class LabyrinthRunLedger {
         const add = (stored) => {
             const { open, held, pending } = splitRecord(stored);
             let list = pending;
-            for (const { ended, takenIn } of due) list = foldEnding(list, withHeld(ended, held, takenIn)) ?? list;
+            const whole = ({ ended, takenIn, going }) => withHeld(ended, held, takenIn, going);
+            for (const entry of due) list = foldEnding(list, whole(entry)) ?? list;
             const find = (key) => list.find((run) => sameStamp(run.key, key));
-            runs = due.map(({ ended, takenIn }) => find(ended.key) ?? withHeld(ended, held, takenIn));
+            runs = due.map((entry) => find(entry.ended.key) ?? whole(entry));
             cut = [...pending, ...runs].filter((run) => !find(run.key));
             const over = held && due.some(({ ended }) => sameStamp(ended.key, held.key));
             return joinRecord(over ? null : open, list);
@@ -835,8 +856,8 @@ class LabyrinthRunLedger {
         entry.busy = true;
         try {
             await this._stash();
-            const { ended, takenIn, owned, fromRecord, stored } = entry;
-            const filed = await this._bank(ended, takenIn, owned, fromRecord || stored);
+            const { ended, takenIn, going, owned, fromRecord, stored } = entry;
+            const filed = await this._bank(ended, takenIn, owned, fromRecord || stored, going);
             // Stored by a later message meanwhile, maybe with floors this try did not have: filed once more, as stored
             if (filed && (stored || !entry.stored)) this.unfiled.delete(entry);
         } catch (error) {
@@ -925,17 +946,20 @@ class LabyrinthRunLedger {
         if (this.kept !== kept) return;
         kept.reading = false;
         if (!read) return;
-        kept.ready = true;
         const { open, held, pending } = splitRecord(read.value);
+        const { phase, run, lastGoing } = this.state;
+        const same = !!run && sameStamp(run.key, held?.key);
+        // Not known to be going, so maybe a post-run re-send on the restocked pile: a start is not to be set against that
+        // (`withHeld`). Asked again on the next sighting, which says so when the run is still on
+        kept.ready = !(same && isStartOnly(open) && !lastGoing);
         for (const ended of pending) {
             if ([...this.unfiled].some((entry) => sameStamp(entry.ended.key, ended.key))) continue;
             this.recorded.add(ended.key);
             this._queue({ ended, takenIn: true, stored: true, owned: kept.owned });
         }
-        const { phase, run } = this.state;
-        if (held) {
-            if (run && sameStamp(run.key, held.key)) {
-                this.state = { ...this.state, run: resumeRun(run, held) };
+        if (held && kept.ready) {
+            if (same) {
+                this.state = { ...this.state, run: resumeRun(run, held, !!lastGoing) };
                 // Supplies came in, or floors went by, with no page open. Kept as it was, the record would have the next
                 // reload trust a fall that hides them
                 if (held.startTrusted === true && !this.state.run.startTrusted) kept.rose = true;
@@ -956,7 +980,7 @@ class LabyrinthRunLedger {
             await this._fileOldest();
             if (this.kept !== kept) return;
         }
-        this._keepRun(kept);
+        if (kept.ready) this._keepRun(kept);
     }
 
     /**
@@ -1035,12 +1059,13 @@ class LabyrinthRunLedger {
      * @param {Object} ended - The ending
      * @param {string} key - The storage key of its character's run in progress
      * @param {boolean} takenIn - See `withHeld`
+     * @param {boolean} [going] - See `withHeld`
      * @returns {Promise<Object|null>} Null when the record could not be read
      */
-    async _withKept(ended, key, takenIn) {
+    async _withKept(ended, key, takenIn, going) {
         const read = await this._readKept(key);
         if (!read) return null;
-        return withHeld(ended, splitRecord(read.value).held, takenIn);
+        return withHeld(ended, splitRecord(read.value).held, takenIn, going);
     }
 
     /**
@@ -1075,11 +1100,12 @@ class LabyrinthRunLedger {
      * @param {boolean} takenIn - See `withHeld`
      * @param {{owner: string|null, ringKey: string, openKey: string}} owned - From `_owned`
      * @param {boolean} [fromRecord] - Whether the ending has all the kept record had of it, so there is nothing to read
+     * @param {boolean} [going] - See `withHeld`
      * @returns {Promise<boolean>} Whether the ring is known to hold the run. A run already in it counts, so a write
      *   whose answer was lost is not filed twice
      */
-    async _bank(ended, takenIn, { owner, ringKey, openKey }, fromRecord = false) {
-        const whole = owner && !fromRecord ? await this._withKept(ended, openKey, takenIn) : ended;
+    async _bank(ended, takenIn, { owner, ringKey, openKey }, fromRecord = false, going = false) {
+        const whole = owner && !fromRecord ? await this._withKept(ended, openKey, takenIn, going) : ended;
         // Unread, the record may hold an earlier start and spend, which the ring's copy will never get. It is untrusted
         // then already: a page that needed it joined past the door, or on floor 1 with a room entered or shown
         const run = whole || ended;

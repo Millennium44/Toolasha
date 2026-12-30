@@ -1145,6 +1145,83 @@ describe('a labyrinth run across a reload', () => {
                 { key: RUN, ...whole(7), floors: { 1: FLOOR } },
             ],
         ],
+        ...[30, 12].map((pile) => [
+            `over with no page open, then re-sent on a pile of ${pile}: only what the re-send says, untrusted`,
+            async () => {
+                world = { ...fresh(RUN), torch: 30 };
+                await load();
+                await use(4);
+                send({ beacon: 8 });
+                await settle();
+                await load(over().labyrinth);
+                world.torch = pile;
+                game.ws.labyrinth_updated({ labyrinth: { ...lab(), isActive: undefined } });
+                await settle();
+                await end();
+            },
+            [{ startTrusted: false, start: { torch: pile }, spent: { torch: 0 }, left: { torch: pile } }],
+        ]),
+        ...[false, true].map((late) => [
+            `still going, though the first message after the reload does not say so${late ? ', before the read' : ''}`,
+            async () => {
+                await begin();
+                await use(4);
+                let open;
+                if (late) disk.gate = new Promise((resolve) => (open = resolve));
+                await load({ ...lab(), isActive: undefined });
+                game.ws.labyrinth_updated({ labyrinth: { ...lab(), isActive: undefined, torchCount: --world.torch } });
+                if (!late) await settle();
+                send({ torch: world.torch - 1 });
+                disk.gate = null;
+                open?.();
+                if (!late) await settle();
+                await end();
+            },
+            [whole(6)],
+        ]),
+        [
+            'still going at the reload, and the next run on before the record was read',
+            async () => {
+                await begin();
+                await use(4);
+                let open;
+                disk.gate = new Promise((resolve) => (open = resolve));
+                await load();
+                world = fresh(NEXT_RUN);
+                send();
+                disk.gate = null;
+                open();
+                await settle();
+                await end();
+            },
+            [
+                { key: NEXT_RUN, ...whole(0) },
+                { key: RUN, ...whole(4), endedByInference: true },
+            ],
+        ],
+        [
+            'seen from the door by two pages that could not read at first: counted once',
+            async () => {
+                disk.failReads = true;
+                await begin();
+                const first = { page, ws: game.ws };
+                await load();
+                const second = game.ws;
+                for (let i = 0; i < 3; i++) {
+                    send({ torch: world.torch - 1, rows: LIT });
+                    first.ws.labyrinth_updated({ labyrinth: lab() });
+                }
+                await settle();
+                disk.failReads = false;
+                first.ws.labyrinth_updated({ labyrinth: lab() });
+                await settle();
+                second.labyrinth_updated({ labyrinth: lab() });
+                await settle();
+                await end();
+                first.page.cleanup();
+            },
+            [whole(3)],
+        ],
         [
             're-sent after its end without saying it is over, on the restocked pile',
             async () => {
