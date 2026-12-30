@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Alchemy history: an All tab and profit per day
+
+The history window has a new first tab, All, that lists your transmute, coinify and decompose runs together with a filter by type. Every table and export there also shows Profit/d beside Profit/h. A tab you picked before is still the one that opens.
+
 ### Missing Mats shops for the cheapest way to craft
 
 When crafting a recipe's lower-tier item or other materials is cheaper than buying them, Missing Mats lists what those need and says what to craft first. With a gold rate set, crafting must also save more than its time is worth. What you already hold counts as paid, and the card counts the same whole units as the list, so some Equipment Watch costs can go up.
