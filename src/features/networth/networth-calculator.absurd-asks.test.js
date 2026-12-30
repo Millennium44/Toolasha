@@ -18,6 +18,7 @@ const game = vi.hoisted(() => ({
     houseRoomDetailMap: {},
     houseRooms: {},
     stored: new Map(),
+    workerPrices: null,
 }));
 
 vi.mock('../../core/config.js', () => ({
@@ -41,6 +42,14 @@ vi.mock('../../core/storage.js', () => ({
             if (next !== undefined) game.stored.set(key, next);
         },
         isRestorePending: () => false,
+    },
+}));
+// Without its worker the batch is worked out on the page: what the worker would have been handed is kept
+vi.mock('../../utils/networth-worker-manager.js', async (importOriginal) => ({
+    ...(await importOriginal()),
+    calculateItemValueBatch: async (_items, priceMap) => {
+        game.workerPrices = priceMap;
+        throw new Error('no worker here');
     },
 }));
 vi.mock('../../core/websocket.js', () => ({
@@ -350,6 +359,55 @@ describe('what an item usually costs, remembered from the market files', () => {
         expect(heldAsk()).toBe(20_000);
     });
 
+    // What follows eight normal hours: [hour, entry], and what the last offer reads as
+    const rare = (from, to, [ask, paid], every) =>
+        Array.from({ length: to - from + 1 }, (_, i) => [from + i, [ask, 700, ...((i + 1) % every ? [] : [paid, 6])]]);
+    test.each([
+        ['a real rise is believed from its first sales, 12 hours in', rare(8, 19, [20_000, 20_000], 12), 20_000],
+        [
+            'one dear sale after two silent days',
+            [
+                [56, [9000, 700, 9000, 9]],
+                [57, [FAKE, 700]],
+            ],
+            3138,
+        ],
+        ['a dip of five hours', [...rare(8, 12, [300, 300], 1), [13, [6000, 20, 6000, 9]]], 6000],
+    ])('%s', async (_name, after, expected) => {
+        for (let i = 0; i < 8; i += 1) await file(hour(i), { [SWORD]: { 0: entry(NORMAL) } });
+        for (const [i, item] of after) await file(hour(i), { [SWORD]: { 0: entry(item) } });
+        expect(heldAsk()).toBe(expected);
+    });
+
+    test('the worker is handed what the page counts, and the game’s own value is held the same way', async () => {
+        const BAG = '/items/bag_of_10_cowbells';
+        game.itemDetailMap[BAG] = { name: 'Bag of 10 Cowbells', isTradable: true };
+        const both = (item) => ({ [SWORD]: { 0: entry(item) }, [BAG]: { 0: entry(item) } });
+        const values = (figure) => ({ [SWORD]: { 0: figure }, [BAG]: { 0: figure } });
+        for (let i = 0; i < 8; i += 1) await file(hour(i), both(NORMAL), values(950));
+        await file(hour(8), both([null, 700, 7.5e6, 206]), values(7.5e6));
+        // A level nobody lists goes to the worker, costed from the plain sword
+        game.characterItems = [
+            { itemHrid: SWORD, enhancementLevel: 1, count: 1, itemLocationHrid: '/item_locations/inventory' },
+        ];
+        const page = () => networthUnitValue(SWORD);
+        await calculateNetworth();
+        expect([page(), game.workerPrices[`${SWORD}:0`]]).toEqual([1000, 1000]);
+
+        game.settings.networth_valueSource = 'officialValue';
+        game.settings.networth_includeCowbells = true;
+        await calculateNetworth();
+        expect([page(), game.workerPrices[`${SWORD}:0`]]).toEqual([1000, 1000]);
+        expect(networthUnitValue('/items/cowbell')).toBe(100);
+
+        // An enhanced piece takes the game's value through a path of its own, which the badges share
+        const LEVEL = 13;
+        game.settings.networth_highEnhancementUseCost = true;
+        for (let i = 9; i < 17; i += 1) await file(hour(i), { [SWORD]: { [LEVEL]: entry(NORMAL) } });
+        await file(hour(17), { [SWORD]: { [LEVEL]: entry(NORMAL) } }, { [SWORD]: { [LEVEL]: 7.5e6 } });
+        expect(await calculateItemValue({ itemHrid: SWORD, enhancementLevel: LEVEL, count: 1 })).toBe(1000);
+    });
+
     test('a file teaches once, whichever tab reads it, and live prices on the test server teach nothing', async () => {
         for (let i = 0; i < 3; i += 1) await file(hour(1), { [SWORD]: { 0: entry(NORMAL) } });
         marketAPI._usualPrices = null;
@@ -357,7 +415,9 @@ describe('what an item usually costs, remembered from the market files', () => {
         marketAPI.liveSourced = true;
         await file(hour(2), { [SWORD]: { 0: entry(NORMAL) } });
         const records = [...game.stored.values()].filter((record) => record.items);
-        expect(records.map((record) => record.items[SWORD][0])).toEqual([[1000, 1]]);
+        expect(records.map((record) => record.items[SWORD][0])).toEqual([
+            [1000, 1, Date.parse('2026-12-29T01:00:00Z') / 3600_000],
+        ]);
     });
 
     test('costs kept from before a new usual price are worked out again', async () => {

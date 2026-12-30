@@ -1183,13 +1183,23 @@ class NetworthHistory {
         return withoutSpikes(withoutHouseSpikes(this.history));
     }
 
+    /**
+     * The history for a reader that sets it against records kept beside it (what prices did each day, the detail
+     * window), which hold a house as it was valued at the time.
+     * @returns {Array} The readings of {@link getHistory}, a house valued far too high for some hours as it was recorded
+     */
+    recordedHistory() {
+        return withoutSpikes(this.history);
+    }
+
     /** @returns {number} How many stored readings {@link getHistory} leaves out */
     hiddenReadings() {
         return this.history.length - this.getHistory().length;
     }
 
     /**
-     * The whole rolling window of item-level detail snapshots, oldest first.
+     * The whole rolling window of item-level detail snapshots, oldest first, as recorded: it goes with
+     * {@link recordedHistory}.
      *
      * Read-only — a copy, not the live array — because the only caller outside
      * this class wants to difference the two ends of the window and has no

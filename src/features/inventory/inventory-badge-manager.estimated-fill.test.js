@@ -33,6 +33,7 @@ vi.mock('../../utils/market-values.js', () => ({
     withAbsurdAsksHeld: (fn) => fn(),
     refreshMarketValues: () => {},
     marketValueFor: () => mocks.value,
+    believableValueFor: () => mocks.value,
     reconcileBook: (ask, bid) => {
         const value = mocks.value;
         return {

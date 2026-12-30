@@ -41,7 +41,7 @@ import { benchParamsFor, usablePath, pathPartial, isCacheableEnhancementCost } f
 import { getItemPrice, getItemPrices } from '../../utils/market-data.js';
 import {
     refreshMarketValues,
-    marketValueFor,
+    believableValueFor,
     reconcileBook,
     marketValuesMissing,
     withAbsurdAsksHeld,
@@ -306,7 +306,7 @@ function resolveNetworthPrices(itemHrid, enhancementLevel, priceCache = null) {
     refreshMarketValues();
     const valueSource = config.getSettingValue('networth_valueSource') || 'orderBook';
     if (valueSource === 'officialValue') {
-        const official = marketValueFor(itemHrid, enhancementLevel, { foreign: marketAPI.liveSourced === true });
+        const official = believableValueFor(itemHrid, enhancementLevel, { foreign: marketAPI.liveSourced === true });
         if (official !== null) {
             return { ask: official, bid: official, average: official };
         }
@@ -705,7 +705,8 @@ function calculateCurrencyValue(itemHrid, creditRates = null, side = null) {
         let bagPrice = 0;
         if (valueSource === 'officialValue') {
             refreshMarketValues();
-            bagPrice = marketValueFor('/items/bag_of_10_cowbells', 0, { foreign: marketAPI.liveSourced === true }) || 0;
+            const foreign = marketAPI.liveSourced === true;
+            bagPrice = believableValueFor('/items/bag_of_10_cowbells', 0, { foreign }) || 0;
         }
         if (bagPrice <= 0) {
             const pricingMode = side || config.getSettingValue('networth_pricingMode') || 'ask';
@@ -1161,7 +1162,10 @@ async function priceMapFor(priceCache, pricingMode) {
     for (const [key, prices] of priceCache.entries()) {
         // "hrid:level" — an hrid carries no colon, so the last one splits it
         const split = key.lastIndexOf(':');
-        const resolved = resolveNetworthPrices(key.slice(0, split), Number(key.slice(split + 1)) || 0, priceCache);
+        // The same answer as on this thread, so inside the same scope
+        const resolved = withAbsurdAsksHeld(() =>
+            resolveNetworthPrices(key.slice(0, split), Number(key.slice(split + 1)) || 0, priceCache)
+        );
 
         if (typeof prices === 'number') {
             priceMap[key] = typeof resolved === 'number' ? resolved : prices;

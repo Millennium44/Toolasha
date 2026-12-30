@@ -574,6 +574,19 @@ function believable(figure, itemHrid, enhancementLevel) {
 }
 
 /**
+ * The game's value of an item as net worth counts it: {@link marketValueFor}, with one that trades at a silly price
+ * lifted read as what the item usually costs while the game's ranges are off. Inside `withAbsurdAsksHeld` only.
+ * @param {string} itemHrid - Item HRID
+ * @param {number} [enhancementLevel=0] - Enhancement level
+ * @param {{foreign?: boolean}} [options] - As {@link marketValueFor} takes them
+ * @returns {number|null}
+ */
+export function believableValueFor(itemHrid, enhancementLevel = 0, options = {}) {
+    const value = marketValueFor(itemHrid, enhancementLevel, options);
+    return rangesOff === true ? believable(value, itemHrid, enhancementLevel) : value;
+}
+
+/**
  * What is known of an item's worth beside its order book: the average paid and the game's value, those there are
  * (inside net worth, each as {@link believable} has it).
  * @param {string} itemHrid - Item HRID

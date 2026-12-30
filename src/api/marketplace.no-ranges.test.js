@@ -132,7 +132,12 @@ describe('getPrice while the ranges are off', () => {
         // The file taught it the milk, and nothing by the fake offers
         const { at, items } = store.get(USUAL);
         expect(at).toBe(api.lastFetchTimestamp);
-        expect(items).toEqual({ ...stored.items, [MILK]: { 0: [84, 1] }, [BRUSH]: { 0: [480_000_000, 1] } });
+        const hour = Math.round(at / 3_600_000);
+        expect(items).toEqual({
+            ...stored.items,
+            [MILK]: { 0: [84, 1, hour] },
+            [BRUSH]: { 0: [480_000_000, 1, hour] },
+        });
 
         failStorage = true;
         api = await loadPage();

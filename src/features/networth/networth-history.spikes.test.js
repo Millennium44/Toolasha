@@ -122,6 +122,8 @@ describe('a house valued far too high for some hours', () => {
             nonExcluded: LIVE[2][1] - 5 - over,
         });
         expect(Math.max(...read.map((point) => point.total))).toBeLessThan(19_800_000_000);
+        // The gold panel sets it against day records that hold the house as it was
+        expect(networthHistory.recordedHistory()).toBe(stored);
         // Every point is still there, and storage holds them as they were
         expect(networthHistory.hiddenReadings()).toBe(0);
         expect(JSON.stringify(networthHistory.history)).toBe(before);

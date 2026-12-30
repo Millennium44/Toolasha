@@ -9,9 +9,11 @@
  *   paid, the game's value and the best buy offer) teaches anything. A fake one teaches nothing however long it stands,
  *   and neither does an offer that nothing speaks for, or an hour without one.
  * - It is used once {@link SETTLED_AFTER} files agreed on it. Until then it starts over at an offer far from it.
- * - After that it moves at most {@link RISE_PER_HOUR} up and {@link FALL_PER_HOUR} down an hour, so offers raised step
- *   by step, or trades that lift the average for a few hours, barely move it. A lasting rise of 20 times counts in full
- *   after about 7 hours, one of 100 times after about a day.
+ * - After that it moves at most {@link STEP_PER_HOUR} an hour, up or down, so offers raised step by step, or trades that
+ *   lift the average for a few hours, barely move it, and a price that dipped for some hours is not forgotten. A lasting
+ *   rise of 20 times counts in full after about 7 hours, one of 100 times after about a day.
+ * - The hours are the item's own, since a file last taught it: one that sells twice a day follows a real rise as fast as
+ *   a busy one, but no single file moves it by more than {@link MAX_HOURS} hours' worth.
  */
 
 /** Further than this from what is known, an offer is no price. The same factor as net worth's rule in market-values.js */
@@ -20,10 +22,12 @@ const ABSURD_FACTOR = 10;
 /** How many files have to agree before the price is used */
 export const SETTLED_AFTER = 6;
 
-const RISE_PER_HOUR = 1.1;
-const FALL_PER_HOUR = 0.75;
+const STEP_PER_HOUR = 1.1;
 
-/** Files missed while the game was closed count for no more than this */
+/**
+ * The most hours one file can count for: 3.1 times the price. Half a day is how often a slow item sells. A whole day
+ * would be 9.8 times, so one fake after a long silence would lift the price by about as much as makes an offer absurd.
+ */
 const MAX_HOURS = 12;
 
 const above0 = (price) => (price > 0 ? price : 0);
@@ -33,29 +37,30 @@ const short = (price) => Number(price.toPrecision(4));
 
 /**
  * What one item's remembered price becomes after a market file.
- * @param {[number, number]|undefined} held - `[price, files that agreed]`, or undefined when nothing is remembered
+ * @param {[number, number, number]|undefined} held - `[price, files that agreed, the hour it was last taught]`, or
+ *   undefined when nothing is remembered
  * @param {{ask?: number|null, bid?: number|null, paid?: number|null, value?: number|null}} seen - The file's offers and
  *   its average paid (null when too few traded), and the game's value
- * @param {number} hours - Since the file before
- * @returns {[number, number]|undefined} `held` itself when the file teaches nothing
+ * @param {number} hour - The file's, counted from the epoch
+ * @returns {[number, number, number]|undefined} `held` itself when the file teaches nothing
  */
-export function nextUsualPrice(held, { ask, bid, paid, value }, hours) {
+export function nextUsualPrice(held, { ask, bid, paid, value }, hour) {
     const known = Math.max(above0(bid), above0(paid), above0(value));
     if (!(ask > 0) || !known || ask > known * ABSURD_FACTOR || known > ask * ABSURD_FACTOR) return held;
-    if (!held) return [short(ask), 1];
-    const [price, files] = held;
+    if (!held) return [short(ask), 1, hour];
+    const [price, files, taught = hour - 1] = held;
     if (files < SETTLED_AFTER) {
         const agrees = ask <= price * ABSURD_FACTOR && price <= ask * ABSURD_FACTOR;
-        return [short(ask), agrees ? files + 1 : 1];
+        return [short(ask), agrees ? files + 1 : 1, hour];
     }
-    const steps = Math.min(Math.max(hours, 0), MAX_HOURS);
-    return [short(Math.min(Math.max(ask, price * FALL_PER_HOUR ** steps), price * RISE_PER_HOUR ** steps)), files];
+    const reach = STEP_PER_HOUR ** Math.min(Math.max(hour - taught, 0), MAX_HOURS);
+    return [short(Math.min(Math.max(ask, price / reach), price * reach)), files, hour];
 }
 
 /**
  * The stored record after a market file.
  *
- * `{at, items: {[itemHrid]: {[level]: [price, files]}}}`, `at` being the file's own time: a file already learned from,
+ * `{at, items: {[itemHrid]: {[level]: [price, files, hour]}}}`, `at` being the file's own time: a file already learned from,
  * by this tab or another, changes nothing.
  * @param {*} record - As stored, or anything else for none
  * @param {Object} marketData - The file's `{[itemHrid]: {[level]: {a, b, p, v}}}`
@@ -67,7 +72,7 @@ export function nextUsualPrice(held, { ask, bid, paid, value }, hours) {
 export function learnUsualPrices(record, marketData, at, knownOf) {
     const known = Number.isFinite(record?.at) && record.items && typeof record.items === 'object';
     if (known && record.at >= at) return record;
-    const hours = known ? (at - record.at) / 3_600_000 : 0;
+    const hour = Math.round(at / 3_600_000);
     // Items the file leaves out keep their price
     const items = known ? { ...record.items } : {};
     for (const [itemHrid, levels] of Object.entries(marketData || {})) {
@@ -75,7 +80,7 @@ export function learnUsualPrices(record, marketData, at, knownOf) {
             if (!(entry?.a > 0)) continue;
             const held = items[itemHrid]?.[level];
             const seen = { ask: entry.a, bid: entry.b, ...knownOf(itemHrid, Number(level), entry) };
-            const next = nextUsualPrice(held, seen, hours);
+            const next = nextUsualPrice(held, seen, hour);
             if (next !== held) items[itemHrid] = { ...items[itemHrid], [level]: next };
         }
     }
