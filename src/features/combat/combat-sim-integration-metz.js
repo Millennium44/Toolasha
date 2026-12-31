@@ -3,6 +3,7 @@
 import config from '../../core/config.js';
 import { createTimerRegistry } from '../../utils/timer-registry.js';
 import { constructMetzTeamExport } from './combat-sim-export-metz.js';
+import { requestFreshBattle } from './combat-sim-export.js';
 
 const timerRegistry = createTimerRegistry();
 const BUTTON_ID = 'toolasha-metz-import-button';
@@ -154,6 +155,14 @@ async function importIntoMetz(button) {
             return;
         }
         const warnings = [];
+        button.disabled = true;
+        button.textContent = 'Waiting for the game tab...';
+        try {
+            await requestFreshBattle(expectedCharacterId);
+        } finally {
+            button.disabled = false;
+            button.textContent = DEFAULT_LABEL;
+        }
         const team = await constructMetzTeamExport(expectedCharacterId, { warnings });
         showProfileWarnings(button, team ? warnings : []);
         if (!team) {

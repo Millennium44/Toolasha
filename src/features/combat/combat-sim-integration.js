@@ -6,7 +6,12 @@
  * Automatically fills character/party data from game into simulator
  */
 
-import { constructExportObject, checkBridgeStamp, getLastBridgeIssue } from './combat-sim-export.js';
+import {
+    constructExportObject,
+    checkBridgeStamp,
+    getLastBridgeIssue,
+    requestFreshBattle,
+} from './combat-sim-export.js';
 import config from '../../core/config.js';
 import { setReactInputValue } from '../../utils/react-input.js';
 import { createTimerRegistry } from '../../utils/timer-registry.js';
@@ -164,6 +169,15 @@ function injectImportButton(exportButton) {
 async function importDataToSimulator(button) {
     try {
         // Get export data from storage
+        const label = button.innerHTML;
+        button.disabled = true;
+        button.textContent = 'Waiting for the game tab...';
+        try {
+            await requestFreshBattle();
+        } finally {
+            button.disabled = false;
+            button.innerHTML = label;
+        }
         const exportData = await constructExportObject();
 
         if (!exportData) {

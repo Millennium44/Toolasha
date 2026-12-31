@@ -12,6 +12,7 @@ import { gmGetValue, gmSetValue, gmDeleteValue } from '../utils/gm-traffic.js';
 import {
     BATTLE_BRIDGE_INDEX_KEY,
     BATTLE_BRIDGE_KEY,
+    BATTLE_BRIDGE_REQUEST_KEY,
     MAX_BATTLE_BRIDGE_CHARACTERS,
     battleBridgeKeyFor,
 } from '../utils/battle-bridge-keys.js';
@@ -253,15 +254,15 @@ const MAX_COUNTED_TYPES = 300;
 const MAX_CLIENT_DATA_RETRIES = 60;
 
 /**
- * Least time between two GM-storage writes of a character's bridged battle.
+ * Least time between two GM-storage writes of a character's bridged battle, for a userscript manager with
+ * no `GM_addValueChangeListener` only.
  *
- * `new_battle` arrives at the start of every fight — every few seconds while
- * farming — and each `GM_setValue` is a message to the userscript manager's
- * background process, which stores the value and pushes it to every other tab
- * running the script. Only an external simulator page ever reads the key, so it
- * is written at most once per interval (the newest battle wins, trailing), and
- * immediately when this tab opens a simulator (see {@link
- * WebSocketHook#flushBattleBridge}).
+ * `new_battle` arrives at the start of every fight, and every `GM_setValue` rewrites the script's whole
+ * value record (tens of MB, held twice by the browser until it collects garbage). So the battle is not
+ * written periodically where a simulator page can ask for it: it is written when this tab opens a
+ * simulator (see {@link WebSocketHook#flushBattleBridge}), when an import asks
+ * ({@link WebSocketHook#watchBattleRequests}), and when the page closes or changes character. Without a
+ * listener nothing can ask, so there the newest battle is still written once per interval.
  */
 const BATTLE_BRIDGE_MIN_INTERVAL_MS = 60 * 1000;
 
@@ -318,6 +319,8 @@ class WebSocketHook {
         this.battleBridgeTimer = null;
         /** When a battle was last written to GM storage (ms) */
         this.lastBattleBridgeWriteAt = 0;
+        /** Whether {@link WebSocketHook#watchBattleRequests} has registered */
+        this.battleRequestsWatched = false;
         /** The foreign-hook diagnostic is said once, not per message */
         this.notedForeignHookFailure = false;
         /**
@@ -1105,6 +1108,11 @@ class WebSocketHook {
                 } catch {
                     /* ignore — meta write below falls back to the last known bridge character */
                 }
+                // Changing character: this tab will not be asked for the old one's battle again
+                const held = this.latestBattleBridge?.owner?.characterId;
+                if (bridgeOwner && held != null && String(held) !== String(bridgeOwner.characterId)) {
+                    if (this.canAnswerBattleRequests()) this.writeNewestBattle();
+                }
                 setTimeout(() => {
                     try {
                         gmSetValue('toolasha_init_character_data', message);
@@ -1121,8 +1129,8 @@ class WebSocketHook {
                 // releaseClientDataText).
                 this.pendingClientData = { message, fingerprint: null };
             } else if (hasGM && messageType === 'new_battle') {
-                // Throttled, not per fight — see BATTLE_BRIDGE_MIN_INTERVAL_MS. The owner is
-                // captured now: a trailing write can land after a character switch.
+                // Held, not written per fight — see BATTLE_BRIDGE_MIN_INTERVAL_MS. The owner is
+                // captured now: a later write can land after a character switch.
                 this.queueBattleBridgeWrite(message, {
                     characterId: this.bridgeCharacterId,
                     characterName: this.bridgeCharacterName,
@@ -1407,8 +1415,9 @@ class WebSocketHook {
     }
 
     /**
-     * Hold the newest `new_battle` for the GM bridge, writing it now if the last write is at
-     * least {@link BATTLE_BRIDGE_MIN_INTERVAL_MS} old and otherwise when that much time has passed.
+     * Hold the newest `new_battle` for the GM bridge. Nothing is written here where a simulator page can
+     * ask for it; otherwise it is written now if the last write is at least
+     * {@link BATTLE_BRIDGE_MIN_INTERVAL_MS} old, and else when that much time has passed.
      * @param {string} message - Raw new_battle message JSON
      * @param {{characterId: string|number|null, characterName: string|null}} owner - Character it belongs to
      * @returns {void}
@@ -1417,9 +1426,81 @@ class WebSocketHook {
         // Set once, here, as the message arrives; every later write of this battle carries it unchanged
         this.pendingBattleBridge = { message, owner, receivedAt: Date.now() };
         this.latestBattleBridge = this.pendingBattleBridge;
+        if (this.canAnswerBattleRequests()) {
+            this.watchBattleRequests();
+            return;
+        }
         if (this.battleBridgeTimer !== null) return;
         const wait = Math.max(0, this.lastBattleBridgeWriteAt + BATTLE_BRIDGE_MIN_INTERVAL_MS - Date.now());
         this.battleBridgeTimer = setTimeout(() => this.flushBattleBridge(), wait);
+    }
+
+    /**
+     * Whether this tab can hear a simulator page asking for its battle.
+     * @returns {boolean}
+     * @private
+     */
+    canAnswerBattleRequests() {
+        return typeof GM_addValueChangeListener === 'function';
+    }
+
+    /**
+     * Listen, once, for a simulator page's import asking for the newest battle, and write it at page close
+     * for an import made after this tab is gone. Registered by the first battle, so only game tabs do.
+     * @returns {void}
+     * @private
+     */
+    watchBattleRequests() {
+        if (this.battleRequestsWatched) return;
+        this.battleRequestsWatched = true;
+        try {
+            GM_addValueChangeListener(BATTLE_BRIDGE_REQUEST_KEY, (_key, _old, value, remote) => {
+                if (!remote) return;
+                try {
+                    const asked = JSON.parse(value || 'null')?.characterId;
+                    // Only the tab playing that character: its own current one, not one it switched away from
+                    if (asked == null || String(asked) !== String(this.bridgeCharacterId)) return;
+                    if (String(this.latestBattleBridge?.owner?.characterId) !== String(asked)) return;
+                    this.writeNewestBattle({ answer: true });
+                } catch (error) {
+                    console.error('[WebSocket] Battle request failed:', error);
+                }
+            });
+        } catch (error) {
+            console.error('[WebSocket] Battle request listener failed:', error);
+        }
+        storage.onBeforeTeardown?.(() => this.writeNewestBattle());
+    }
+
+    /**
+     * Write this tab's newest battle to its character's slot, unless the slot already holds it or one
+     * received later (another tab of the same character, which this one must not replace).
+     * @param {{answer?: boolean}} [options] - `answer`: an import is waiting, so a slot left alone has its
+     *     stamp's `writtenAt` renewed, which tells the simulator page it need not wait longer
+     * @returns {boolean} True if the slot or its stamp was written
+     * @private
+     */
+    writeNewestBattle({ answer = false } = {}) {
+        const newest = this.latestBattleBridge;
+        const characterId = newest?.owner?.characterId;
+        if (characterId == null || typeof GM_setValue === 'undefined') return false;
+        const key = battleBridgeKeyFor(characterId);
+        try {
+            if (typeof GM_getValue !== 'undefined') {
+                const stored = JSON.parse(gmGetValue(`${key}_meta`, null) || 'null');
+                if (stored?.battleReceivedAt >= newest.receivedAt && gmGetValue(key, null)) {
+                    if (answer) gmSetValue(`${key}_meta`, JSON.stringify({ ...stored, writtenAt: Date.now() }));
+                    return answer;
+                }
+            }
+            if (!this.writeBattleSlot(key, newest)) return false;
+            this.recordBattleBridgeCharacter(characterId);
+        } catch (error) {
+            console.error('[WebSocket] Battle bridge write failed:', error);
+            return false;
+        }
+        if (this.pendingBattleBridge === newest) this.pendingBattleBridge = null;
+        return true;
     }
 
     /**
@@ -1461,7 +1542,10 @@ class WebSocketHook {
             // Keep the battle (unless a newer one replaced it) and retry after the interval; a forced
             // write of the already-written latest battle is held as pending so the retry still has it
             if (!this.pendingBattleBridge) this.pendingBattleBridge = pending;
-            this.battleBridgeTimer = setTimeout(() => this.flushBattleBridge(), BATTLE_BRIDGE_MIN_INTERVAL_MS);
+            // Where an import can ask, it is the retry: a timer would rewrite the store on its own
+            if (!this.canAnswerBattleRequests()) {
+                this.battleBridgeTimer = setTimeout(() => this.flushBattleBridge(), BATTLE_BRIDGE_MIN_INTERVAL_MS);
+            }
             return false;
         }
         if (this.pendingBattleBridge === pending) this.pendingBattleBridge = null;

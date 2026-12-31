@@ -28,6 +28,7 @@
 // @grant        GM_getValue
 // @grant        GM_setValue
 // @grant        GM_deleteValue
+// @grant        GM_addValueChangeListener
 // @grant        GM_registerMenuCommand
 // @grant        unsafeWindow
 // @require      https://cdn.jsdelivr.net/npm/chart.js@4.6.1/dist/chart.umd.js
