@@ -4470,6 +4470,7 @@ class GuildCreditValue {
         // Invalidate any Missing Mats Marketplace click still polling for the
         // marketplace tablist — see `_switchGeneration`'s docstring.
         this._switchGeneration++;
+        this._shrineModal = null;
         this.autofillManager.cleanup();
         this.unregisterObservers.forEach((fn) => fn());
         this.unregisterObservers = [];
