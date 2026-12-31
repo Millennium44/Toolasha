@@ -26,7 +26,7 @@ let lastLine = '';
  * @param {Object} plan - From `buildCraftPlan`
  * @returns {Array<Object>}
  */
-const walkableSteps = (plan) => plan.steps.filter((step) => step.queueable > 0);
+export const walkableSteps = (plan) => plan.steps.filter((step) => step.queueable > 0);
 
 const itemName = (itemHrid) => dataManager.getInitClientData()?.itemDetailMap?.[itemHrid]?.name || 'Unknown item';
 

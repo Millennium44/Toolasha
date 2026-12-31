@@ -33,7 +33,7 @@ vi.mock('../../utils/efficiency.js', async (importOriginal) => ({
 }));
 
 const { buildCraftPlan, defaultShrinePays, readCraftPlanState } = await import('./craft-plan.js');
-const { gatherCount, gatherSteps } = await import('./craft-planner-gather.js');
+const { gatherCount, gatherSteps, gatherYield } = await import('./craft-planner-gather.js');
 const { default: config } = await import('../../core/config.js');
 const { default: storage } = await import('../../core/storage.js');
 const { addTarget, lowerStart, markDone, mergeCraftTargets, shownTargets } = await import('./craft-targets-store.js');
@@ -824,6 +824,32 @@ describe('gathering steps', () => {
         ],
     ])('counts %s', (_name, table, need, odds, count) => {
         expect(gatherCount({ dropTable: [table] }, item('log'), need, odds)).toBe(count);
+    });
+
+    // The unit: what the walk types is what the queued row is credited with
+    it('is credited by the plan with what it was counted for', () => {
+        game.gameData = GAME;
+        game.inventory = [];
+        game.actions = [];
+        game.efficiency = {
+            actionTime: 6,
+            efficiencyMultiplier: 2.5,
+            totalGathering: 0.3,
+            processingBonus: 0.15,
+        };
+        const state = readCraftPlanState();
+        const [row] = buildCraftPlan([more('log', 500)], state).gather;
+        const action = GAME.actionDetailMap[row.actionHrid];
+        const count = gatherCount(action, row.itemHrid, row.short, row.odds);
+        game.actions = [
+            { id: 1, ordinal: 0, actionHrid: row.actionHrid, hasMaxCount: true, maxCount: count, currentCount: 0 },
+        ];
+
+        const coming = readCraftPlanState().coming.get(row.itemHrid);
+
+        expect(row.odds).toEqual({ gathering: 0.3, abundance: 0, processing: 0.15, repeats: 2.5 });
+        expect(coming).toBeGreaterThanOrEqual(500);
+        expect(coming).toBe(gatherYield(action, row.itemHrid, count, row.odds));
     });
 
     it('makes one step of an action, counted for the item that needs most', () => {
