@@ -135,6 +135,48 @@ describe('where the form goes', () => {
     });
 });
 
+describe('the post button row', () => {
+    /** The game's row, last in the form; happy-dom has no layout, so its box is stubbed */
+    const addButtonRow = (below = 0) => {
+        const row = document.createElement('div');
+        row.className = 'MarketplacePanel_postButtonContainer__a';
+        row.innerHTML = '<button class="Button_button__a Button_success__a"></button>';
+        row.getBoundingClientRect = () => rect(600, 32 + below);
+        row.firstChild.getBoundingClientRect = () => rect(600, 32);
+        document.querySelector('[class*="MarketplacePanel_modalContent"]').appendChild(row);
+        return row;
+    };
+
+    // name, window, form height, keyboard's visible height, pixels under the button, expected bottom ('' = not pinned)
+    it.each([
+        ['capped: pinned', 800, 700, null, 0, '0px'],
+        ['a line under the button stays below the edge', 800, 700, null, 20, '-20px'],
+        ['the whole form fits', 1010, 500, null, 0, ''],
+        ['keyboard leaves too little room', 800, 700, 450, 0, ''],
+    ])('%s', async (_name, height, form, visible, below, bottom) => {
+        windowHeight = height;
+        formHeight = form;
+        vi.stubGlobal('visualViewport', visible && Object.assign(new EventTarget(), { height: visible, offsetTop: 0 }));
+        drawMarket();
+        const row = addButtonRow(below);
+        await open();
+        expect(row.style.bottom).toBe(bottom);
+        expect(row.style.position).toBe(bottom && 'sticky');
+
+        orderFormPlacement.disable();
+        expect(row.getAttribute('style')).toBeFalsy();
+        vi.unstubAllGlobals();
+    });
+
+    it('changes nothing in a capped form with no such row', async () => {
+        formHeight = 700;
+        drawMarket();
+        await open();
+        const form = document.querySelector('[class*="MarketplacePanel_modalContent"]');
+        expect(form.querySelector('[style]')).toBeNull();
+    });
+});
+
 describe('while the form is open', () => {
     it('places a form opened later, with Draggable Modals never on', async () => {
         orderFormPlacement.initialize();

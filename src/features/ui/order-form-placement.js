@@ -2,7 +2,8 @@
  * Order Form Placement
  * Opens the marketplace order forms (both listing forms, Buy Now, Sell Now) just under the first row of the
  * order book behind them, so the best prices stay readable, and holds that top edge while the form is open.
- * A form that does not fit there opens above the row, or is capped and scrolls (see placeOrderForm).
+ * A form that does not fit there opens above the row, or is capped and scrolls (see placeOrderForm). While it
+ * scrolls, the game's post button is held at its bottom edge (see pinButtonRow).
  *
  * DOM structure (read from the game's bundle and stylesheet, the same in the full page and its popup):
  *   MarketplacePanel_marketListings
@@ -12,6 +13,7 @@
  *       Modal_modal                  centered by the game; the transform goes here (grid, max-height 96%)
  *         Modal_modalContent         the game's own scroller (overflow auto); the height cap goes here
  *           MarketplacePanel_modalContent
+ *             ...MarketplacePanel_postButtonContainer > button (post, Buy Now or Sell Now)
  *
  * The game centers the form, so its top depends on its own height and the window's. The side and the top are
  * chosen once, when the form opens; the offset is worked out from them on every change. Forms are found by the
@@ -36,6 +38,9 @@ const MIN_ROOM = 340;
 const RECHECK_MS = [150, 600];
 /** A form left where the game puts it */
 const GAME_PLACE = { side: null };
+/** The most the pinned button row may cover, and the least of the form that must stay for the rest */
+const MAX_PINNED = 60;
+const MIN_SCROLLING = 200;
 
 const FORM_CLASS = 'MarketplacePanel_modalContent';
 const FORM_SELECTOR = `[class*="${FORM_CLASS}"]`;
@@ -82,6 +87,28 @@ function capHeight(content, height) {
     content.style.boxSizing = capped ? 'border-box' : '';
     content.style.maxHeight = capped ? `${height}px` : '';
     content.style.overflowY = capped ? 'auto' : '';
+}
+
+/**
+ * Put the styles that hold the button row on, or take every one of them off.
+ * @param {HTMLElement} row - MarketplacePanel_postButtonContainer
+ * @param {number|null} below - Pixels of the row under the button, left below the edge; null removes
+ */
+function styleButtonRow(row, below) {
+    const on = below !== null;
+    const styles = {
+        position: 'sticky',
+        bottom: `${on && below ? -below : 0}px`,
+        zIndex: '1',
+        alignSelf: 'stretch',
+        display: 'flex',
+        flexDirection: 'column',
+        alignItems: 'center',
+        background: 'var(--color-midnight-900)',
+        // The line on top, and the form's own color over the scroller's padding under the row
+        boxShadow: '0 -1px 0 var(--color-midnight-600), 0 8px 0 var(--color-midnight-900)',
+    };
+    for (const [name, value] of Object.entries(styles)) row.style[name] = on ? value : '';
 }
 
 /**
@@ -161,6 +188,8 @@ class OrderFormPlacement {
 
         this.unregisterObserver = domObserver.onClass('OrderFormPlacement', FORM_CLASS, (form) => this.adopt(form));
         window.addEventListener('resize', this.onResize);
+        // The on-screen keyboard changes only this one; it decides whether the button row is held
+        window.visualViewport?.addEventListener('resize', this.onResize);
         // Switched on with a form already open
         document.querySelectorAll(FORM_SELECTOR).forEach((form) => this.adopt(form));
     }
@@ -195,6 +224,8 @@ class OrderFormPlacement {
             dragging: false,
             sizes: null,
             stopWatching: null,
+            // The button row held at the bottom of the scrolling form
+            pinned: null,
             timers: RECHECK_MS.map((ms) => setTimeout(() => this.schedule(), ms)),
         };
         this.forms.set(box, state);
@@ -206,12 +237,10 @@ class OrderFormPlacement {
             state.sizes.observe(box);
             state.sizes.observe(panel);
         }
-        // The book arriving or being redrawn. Changes inside the form itself are the size observer's.
+        // The book arriving or being redrawn, and lines added inside a capped form, which changes no size
         state.stopWatching = createMutationWatcher(
             panel,
-            (mutations) => {
-                if (mutations.some((mutation) => !container.contains(mutation.target))) this.schedule();
-            },
+            () => this.schedule(),
             { childList: true, subtree: true },
             'OrderFormPlacement'
         );
@@ -225,8 +254,41 @@ class OrderFormPlacement {
         this.frame = requestAnimationFrame(() => {
             this.frame = null;
             this.releaseClosed();
-            for (const [box, state] of this.forms) this.apply(box, state);
+            for (const [box, state] of this.forms) {
+                this.apply(box, state);
+                this.pinButtonRow(state);
+            }
         });
+    }
+
+    /**
+     * While a form is taller than the room it has, hold the game's post button at its bottom edge. Only styles
+     * on the game's own row: the rows above, and any below, scroll as before.
+     * @param {Object} state - The form's state
+     */
+    pinButtonRow(state) {
+        const { content } = state;
+        const row = content.querySelector('[class*="MarketplacePanel_postButtonContainer"]');
+        const button = row?.querySelector('button[class*="Button_success"]') || row?.querySelector('button');
+        if (state.pinned && state.pinned !== row) styleButtonRow(state.pinned, null);
+        state.pinned = null;
+        if (!row) return;
+
+        let below = null;
+        if (button && content.scrollHeight - content.clientHeight > 1) {
+            const rowRect = row.getBoundingClientRect();
+            const under = Math.max(0, rowRect.bottom - button.getBoundingClientRect().bottom);
+            const covered = rowRect.height - under;
+            // What the on-screen keyboard hides does not count as room
+            const view = window.visualViewport;
+            const visible = Math.min(
+                content.clientHeight,
+                view ? view.offsetTop + view.height - content.getBoundingClientRect().top : Infinity
+            );
+            if (covered <= MAX_PINNED && visible - covered >= MIN_SCROLLING) below = under;
+        }
+        styleButtonRow(row, below);
+        if (below !== null) state.pinned = row;
     }
 
     /**
@@ -370,12 +432,15 @@ class OrderFormPlacement {
         box.removeEventListener('pointerdown', this.onTouch, true);
         box.removeEventListener('keydown', this.onTouch, true);
         capHeight(state.content, null);
+        if (state.pinned) styleButtonRow(state.pinned, null);
+        state.pinned = null;
     }
 
     disable() {
         this.unregisterObserver?.();
         this.unregisterObserver = null;
         window.removeEventListener('resize', this.onResize);
+        window.visualViewport?.removeEventListener('resize', this.onResize);
         if (this.frame !== null) cancelAnimationFrame(this.frame);
         this.frame = null;
         this.initialized = false;
