@@ -82,7 +82,7 @@ export function heldCounts(hrid, inventory = dataManager.getInventory?.() || [])
  * @param {Array<string>} entries - The tab's own `items`
  * @param {Array} [inventory] - Defaults to the data manager's
  * @returns {{items: Array<{hrid: string, name: string, held: number, actions: string[]}>, skipped: Array<{hrid: string, name: string,
- *   reason: string}>}}
+ *   reason: string, code?: 'missing'}>}} `code: 'missing'`: no copy of any level is in the inventory
  */
 export function classifyTransmuteEntries(entries, inventory = dataManager.getInventory?.() || []) {
     const items = [];
@@ -108,11 +108,8 @@ export function classifyTransmuteEntries(entries, inventory = dataManager.getInv
         }
         const { plain, enhanced } = heldCounts(hrid, inventory);
         if (plain <= 0) {
-            skipped.push({
-                hrid,
-                name,
-                reason: enhanced > 0 ? 'only enhanced copies are held' : 'not in the inventory',
-            });
+            if (enhanced > 0) skipped.push({ hrid, name, reason: 'only enhanced copies are held' });
+            else skipped.push({ hrid, name, reason: 'not in the inventory', code: 'missing' });
             continue;
         }
         items.push({ hrid, name, held: plain, actions });

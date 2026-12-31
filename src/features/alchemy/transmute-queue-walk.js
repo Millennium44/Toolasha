@@ -345,6 +345,9 @@ function restyle(button, variant) {
     button.dataset.variant = variant;
 }
 
+/** The queue line of a step or a pause @param {{used: number, total: number}|null} slots */
+const slotsText = (slots) => (slots ? `Queue slots: ${slots.used} of ${slots.total} used` : 'Queue slots: unknown');
+
 class TransmuteQueueWalk {
     constructor() {
         this.active = false;
@@ -367,6 +370,8 @@ class TransmuteQueueWalk {
         this.steps = [];
         this.index = 0;
         this.skipped = [];
+        /** Whether the names of the items not in the inventory are unfolded */
+        this.missingOpen = false;
         this.queued = [];
         this.queuedBefore = new Set();
         this.armed = null;
@@ -1629,12 +1634,12 @@ class TransmuteQueueWalk {
                 this.steps[this.index].status === 'queued' ? GAME_COLORS.good : GAME_COLORS.textDim
             );
             line(`Next, step ${this.index + 2} of ${this.steps.length}: ${next.name}`, 'step');
-            const slots = this._slots();
-            line(slots ? `queue slots: ${slots.used} of ${slots.total} used` : 'queue slots: unknown', 'slots');
+            line(slotsText(this._slots()), 'slots');
         } else if (step) {
             const total = this.steps.length;
             line(`Step ${this.index + 1} of ${total}: ${step.name} ×${formatWithSeparator(step.held)}`, 'step');
             line(`${actionLabel(step.action)} · ∞ · catalyst: ${step.catalyst?.label || 'none'}`, 'setup');
+            line(slotsText(this._slots()), 'slots');
             if (step.movedAfter?.length) {
                 const verb = step.movedAfter.length > 1 ? 'need' : 'needs';
                 const who = shortList(step.movedAfter);
@@ -1701,8 +1706,6 @@ class TransmuteQueueWalk {
                 again.addEventListener('click', () => this.reopen());
                 lines.push(again);
             }
-            const slots = this._slots();
-            line(slots ? `queue slots: ${slots.used} of ${slots.total} used` : 'queue slots: unknown', 'slots');
         } else if (this.message) {
             line(this.message, 'status');
         }
@@ -1712,9 +1715,6 @@ class TransmuteQueueWalk {
                 'queued',
                 GAME_COLORS.good
             );
-        }
-        for (const item of this.skipped) {
-            line(`Skipped ${item.name}: ${item.reason}`, 'skipped', GAME_COLORS.textDim);
         }
         // Folded: the title line (above) and the one-line summary of the step, or of how the walk ended
         const shown = this.collapsed ? lines.filter((el) => el.dataset.role === 'step') : lines;
@@ -1771,6 +1771,44 @@ class TransmuteQueueWalk {
         for (const button of buttons.querySelectorAll('button')) {
             if (this.collapsed && button.dataset.role !== 'stop') button.hidden = true;
         }
+        this._renderSkipped(panel);
+    }
+
+    /**
+     * What the walk left out, under the buttons so that nothing here moves them: a line each, then the items not in
+     * the inventory folded into one. The fold button is built once, so a redraw keeps the keyboard focus on it.
+     * @param {HTMLElement} panel
+     * @private
+     */
+    _renderSkipped(panel) {
+        const footer = panel.querySelector('[data-role="footer"]');
+        const list = this.collapsed ? [] : this.skipped;
+        const missing = list.filter((item) => item.code === 'missing');
+        footer.style.display = list.length ? 'block' : 'none';
+        footer.querySelector('[data-role="skipped-lines"]').replaceChildren(
+            ...list
+                .filter((item) => item.code !== 'missing')
+                .map((item) => {
+                    const el = document.createElement('div');
+                    el.dataset.role = 'skipped';
+                    el.textContent = `Skipped ${item.name}: ${item.reason}`;
+                    el.style.color = GAME_COLORS.textDim;
+                    return el;
+                })
+        );
+        const fold = footer.querySelector('[data-role="missing-toggle"]');
+        const names = footer.querySelector('[data-role="missing-names"]');
+        const open = this.missingOpen && missing.length > 0;
+        const items = missing.length === 1 ? '1 item' : `${missing.length} items`;
+        fold.hidden = !missing.length;
+        fold.textContent = missing.length ? `${open ? '▾' : '▸'} ${items} not in your inventory` : '';
+        fold.setAttribute('aria-expanded', String(open));
+        names.hidden = !open;
+        names.textContent = open ? missing.map((item) => item.name).join(', ') : '';
+        if (!list.length) return;
+        // A long list scrolls in the room left under the buttons instead of running off the screen
+        const room = (window.innerHeight || 0) - footer.getBoundingClientRect().top - 16;
+        footer.style.maxHeight = `${Math.max(64, Math.round(room))}px`;
     }
 
     /** The given order is a choice only in a walk that was started with one. @private */
@@ -1892,6 +1930,7 @@ class TransmuteQueueWalk {
         add('Skip', 'skip', 'quiet', () => this.skip());
         add('Stop', 'stop', 'quiet', () => this.stop());
         panel.appendChild(buttons);
+        panel.appendChild(this._buildSkippedFooter());
         markToolashaSurface(panel, 'panel');
         document.body.appendChild(panel);
         // Centered under the header at first; left/top in pixels so a drag moves it from where it is drawn
@@ -1917,6 +1956,30 @@ class TransmuteQueueWalk {
             unregisterFloatingPanel(panel);
         };
         return panel;
+    }
+
+    /** @private */
+    _buildSkippedFooter() {
+        const footer = document.createElement('div');
+        footer.dataset.role = 'footer';
+        Object.assign(footer.style, { display: 'none', overflowY: 'auto' });
+        const lines = document.createElement('div');
+        lines.dataset.role = 'skipped-lines';
+        const fold = document.createElement('button');
+        fold.type = 'button';
+        fold.dataset.role = 'missing-toggle';
+        styleGameButton(fold, 'quiet', true);
+        if (hasCoarsePointer()) fold.style.minHeight = '32px';
+        fold.addEventListener('click', () => {
+            this.missingOpen = !this.missingOpen;
+            this._render();
+        });
+        const names = document.createElement('div');
+        names.dataset.role = 'missing-names';
+        // Takes the panel's width without adding to it: a wider panel could unwrap lines above and move the buttons
+        Object.assign(names.style, { width: '0', minWidth: '100%', marginTop: '4px', color: GAME_COLORS.textDim });
+        footer.append(lines, fold, names);
+        return footer;
     }
 
     /** @private */

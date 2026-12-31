@@ -440,7 +440,7 @@ describe('the walk', () => {
         await startWalk();
         expect(text()).toContain('Step 1 of 2: Crystal Shard ×20');
         expect(text()).toContain('Transmute · ∞ · catalyst: Prime Catalyst (best)');
-        expect(text()).toContain('queue slots: 1 of 3 used');
+        expect(text()).toContain('Queue slots: 1 of 3 used');
         expect(document.querySelector('[class*="maxActionCountInput"] input').value).toBe('∞');
 
         press('queue');
@@ -910,7 +910,7 @@ describe('the walk', () => {
     test('an unreadable queue header reads unknown, never full', async () => {
         drawPanel('Queue');
         await startWalk();
-        expect(text()).toContain('queue slots: unknown');
+        expect(text()).toContain('Queue slots: unknown');
         expect(walk.active).toBe(true);
     });
     test('a charm-like item queues Coinify: its tab, its catalyst, its row', async () => {
@@ -1075,7 +1075,7 @@ describe('the walk', () => {
         state.characterData = { characterInfo: { actionQueueCap: 611 } };
         state.actions = [{ id: 1, actionHrid: '/actions/combat/fly', partyID: 0 }];
         await startWalk([CRYSTAL]);
-        expect(text()).toContain('queue slots: 1 of 611 used');
+        expect(text()).toContain('Queue slots: 1 of 611 used');
     });
 
     test('a party row is not counted, and a missing cap falls back to the header, then unknown', async () => {
@@ -1085,15 +1085,15 @@ describe('the walk', () => {
             { id: 2, actionHrid: '/actions/combat/fly', partyID: 0 },
         ];
         await startWalk([CRYSTAL]);
-        expect(text()).toContain('queue slots: 1 of 5 used');
+        expect(text()).toContain('Queue slots: 1 of 5 used');
         walk.reset();
         state.characterData = { characterInfo: {} };
         await startWalk([CRYSTAL]);
-        expect(text()).toContain('queue slots: 1 of 3 used');
+        expect(text()).toContain('Queue slots: 1 of 3 used');
         walk.reset();
         drawPanel('Queue');
         await startWalk([CRYSTAL]);
-        expect(text()).toContain('queue slots: unknown');
+        expect(text()).toContain('Queue slots: unknown');
     });
 
     test('a full queue by the character data ends the walk', async () => {
@@ -1442,6 +1442,53 @@ describe('the walk', () => {
             expect(navigate).toHaveBeenCalledWith(CRYSTAL, 'transmute');
             expect(text()).toContain('Opening Alchemy');
         });
+    });
+
+    const MILK = '/items/milk';
+    test.each([
+        ['none missing', [CRYSTAL, CHEESE], [], null, ['Cheese: has no alchemy action']],
+        ['one missing', [CRYSTAL, GEM], [GEM], '▸ 1 item not in your inventory', []],
+        [
+            'several missing among other reasons',
+            [CRYSTAL, GEM, MILK, CHEESE],
+            [GEM, MILK],
+            '▸ 2 items not in your inventory',
+            ['Cheese: has no alchemy action'],
+        ],
+    ])('items not in the inventory fold into one line: %s', async (_label, entries, gone, folded, lines) => {
+        state.details[MILK] = { ...state.details[GEM], name: 'Milk' };
+        state.inventory = state.inventory.filter((item) => !gone.includes(item.itemHrid));
+        await startWalk(entries);
+        const fold = walkPanel().querySelector('[data-role="missing-toggle"]');
+        expect(fold.hidden ? null : fold.textContent).toBe(folded);
+        expect([...walkPanel().querySelectorAll('[data-role="skipped"]')].map((el) => el.textContent)).toEqual(
+            lines.map((line) => `Skipped ${line}`)
+        );
+        expect(text()).not.toContain('Star Gem');
+    });
+
+    test('the fold opens under the buttons, stays open over a redraw and starts closed in a new walk', async () => {
+        state.inventory = [stack(CRYSTAL, 20), stack(PRIME, 4)];
+        await startWalk();
+        const fold = () => walkPanel().querySelector('[data-role="missing-toggle"]');
+        const button = fold();
+        button.click();
+        state.inventory = [stack(CRYSTAL, 19), stack(PRIME, 4)];
+        emitDm('items_updated');
+        expect(fold()).toBe(button);
+        expect(button.getAttribute('aria-expanded')).toBe('true');
+        expect(text()).toContain('Star Gem');
+        const buttons = walkPanel().querySelector('[data-role="buttons"]');
+        expect(buttons.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+        press('collapse');
+        expect(text()).not.toContain('not in your inventory');
+        press('collapse');
+        button.click();
+        expect(text()).not.toContain('Star Gem');
+        button.click();
+        walk.reset();
+        await startWalk();
+        expect(fold().getAttribute('aria-expanded')).toBe('false');
     });
 
     describe('folding the panel', () => {
