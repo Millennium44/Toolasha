@@ -3,7 +3,8 @@
  * lists of `craft-plan.js` for all of them from one bag. No prices.
  *
  * Nothing runs while the window is closed or folded. While it is open the lists are rebuilt at once on a queue,
- * level, gear or tea change and at most every two seconds on a bag change, leaving the add form alone.
+ * level, gear or tea change and at most every two seconds on a bag change, leaving the add form alone. While a row's
+ * number is being typed, and while a press is down, every redraw waits.
  */
 
 import config from '../../core/config.js';
@@ -46,9 +47,13 @@ import {
     moveTarget,
     newTarget,
     removeTarget,
+    setAmount,
+    setPaused,
     setPick,
     shownTargets,
     unenhancedHeld,
+    withAmount,
+    withPause,
     withPick,
 } from './craft-targets-store.js';
 
@@ -88,6 +93,9 @@ const QUIET = 'rgba(232, 236, 245, 0.5)';
 
 const amount = (value) => (value < 100000 ? formatWithSeparator(value) : formatKMB(value));
 
+/** How many of the things left out of the total are named */
+const NAMED_UNCOUNTED = 3;
+
 /** Two units under a day too ("23h 32m"), as the longer times have */
 function duration(seconds) {
     const whole = Math.round(seconds);
@@ -100,6 +108,57 @@ function itemsNamed(text) {
     return Object.entries(dataManager.getInitClientData().itemDetailMap).filter(
         ([hrid, item]) => hrid !== '/items/coin' && item.name.toLowerCase().includes(text)
     );
+}
+
+/** The number a row can change: an item's count, else the level */
+const amountKey = (target) => (target.type === 'item' ? 'count' : 'targetLevel');
+
+/** A target's name, without what it asks for */
+function targetName(target) {
+    const gameData = dataManager.getInitClientData();
+    if (target.type === 'item') return gameData.itemDetailMap[target.itemHrid]?.name || 'Unknown item';
+    if (target.type === 'shrine') {
+        const buff = gameData.guildBuffDetailMap?.[target.buffHrid];
+        return buff ? shrineName(buff) : 'Unknown shrine';
+    }
+    return gameData.houseRoomDetailMap?.[target.roomHrid]?.name || 'Unknown house room';
+}
+
+/**
+ * Why a typed number cannot be the target's new one, or null
+ * @param {Object} target
+ * @param {string} text - As the field holds it
+ * @param {Array<Object>} others - The other targets
+ */
+function amountProblem(target, text, others) {
+    const value = Number(text);
+    if (!text || !Number.isSafeInteger(value) || value < 1) return 'Enter a whole number of at least 1.';
+    if (target.type === 'item') return null;
+    const gameData = dataManager.getInitClientData();
+    let current;
+    let most;
+    if (target.type === 'shrine') {
+        const buff = gameData.guildBuffDetailMap?.[target.buffHrid];
+        if (!buff) return 'This shrine is not in the game data.';
+        const blocked = shrineBlock(target.buffHrid);
+        if (blocked) return blocked;
+        current = shrineLevel(target.buffHrid);
+        most = shrineCap(gameData, buff);
+    } else {
+        const room = gameData.houseRoomDetailMap?.[target.roomHrid];
+        if (!room) return 'This house room is not in the game data.';
+        current = dataManager.getHouseRoomLevel(target.roomHrid) || 0;
+        most = Math.max(0, ...Object.keys(room.upgradeCostsMap || {}).map(Number));
+    }
+    if (current >= most) return `${targetName(target)} is already at its top level.`;
+    if (!(value > current && value <= most)) return `Enter a level from ${current + 1} to ${most}.`;
+    // The store's duplicate rule: refused when the change is what makes another row ask for it already, or matches one
+    const ask = (targetLevel) => ({ ...target, targetLevel });
+    const same = others.find(
+        (other) =>
+            asksSame(other, ask(value)) && (other.targetLevel === value || !asksSame(other, ask(target.targetLevel)))
+    );
+    return same ? `Another row already plans level ${same.targetLevel}.` : null;
 }
 
 /** The game's window holding an action page, if one is open */
@@ -236,7 +295,7 @@ const craftPlanner = {
         listen('guild_shrine_levels_updated', () => {
             if (this.message === GUILD_UNLOADED) {
                 this.message = null;
-                this.panel?.render();
+                this._render();
             }
             this._touch(0);
         });
@@ -303,6 +362,10 @@ const craftPlanner = {
         this.addOpen = false;
         this.targetsOpen = false;
         this.stale = false;
+        /** A redraw of the whole window is waiting, not of the lists alone */
+        this.full = false;
+        /** Why a row's last typed number was refused: `{id, text}` */
+        this.rowProblem = null;
         this.reread = false;
         this.pressing = false;
         this.lastBuilt = 0;
@@ -349,9 +412,14 @@ const craftPlanner = {
             return;
         }
         if (!this._visible() || !this.planEl?.isConnected) return;
-        // An open choice list would close under the player
-        if (document.activeElement?.tagName === 'SELECT' && this.planEl.contains(document.activeElement)) {
+        // An open choice list would close under the player, and a number being typed would be lost
+        const tag = document.activeElement?.tagName;
+        if ((tag === 'SELECT' && this.planEl.contains(document.activeElement)) || this._typing()) {
             this.stale = true;
+            return;
+        }
+        if (this.full) {
+            this.panel.render();
             return;
         }
         const body = this.planEl.parentElement;
@@ -362,6 +430,22 @@ const craftPlanner = {
         this.planEl = next;
         body.scrollTop = top;
         if (focused) next.querySelector(`[data-craft-key="${focused}"]`)?.focus({ preventScroll: true });
+    },
+
+    /** Whether a row's number field has the focus */
+    _typing() {
+        const active = document.activeElement;
+        return Boolean(active?.dataset?.craftAmount && this.planEl?.contains(active));
+    },
+
+    /** Redraw the whole window, or keep it waiting while a number is typed or a press is down */
+    _render() {
+        if (this.pressing || this._typing()) {
+            this.full = true;
+            this.stale = true;
+            return;
+        }
+        this.panel?.render();
     },
 
     _onWrite({ storeName, keys, origin } = {}) {
@@ -423,7 +507,7 @@ const craftPlanner = {
                 ? 'Not saved: storage could not be written. The target stays here until this page closes.'
                 : 'Not saved: storage could not be written. Nothing was changed.';
         }
-        this.panel?.render();
+        this._render();
     },
 
     /**
@@ -486,8 +570,10 @@ const craftPlanner = {
         const found = saved();
         this.shownId = found?.id || null;
         // Its count or level is left as it was, which the press would otherwise not show
-        if (found && found.id !== addedId)
-            this.notice = `Already planned: ${this._askText(found)}. To change it, remove it and add it again.`;
+        if (found && found.id !== addedId) {
+            const paused = found.pause?.on ? ' It is paused: tick it to count it again.' : '';
+            this.notice = `Already planned: ${this._askText(found)}. To change it, edit the number in its row.${paused}`;
+        }
         this.targetsOpen = true;
         this.panel.render();
         this.panel.panel
@@ -525,11 +611,15 @@ const craftPlanner = {
         if (!(await changeCraftTargets(who, edit))) this._unsaved(who).set(target.id, target);
     },
 
-    /** Save a pick; a target not saved yet keeps it with itself */
-    _pick(id, creditHrid, pick) {
+    /** Save a change to one target; a target not saved yet keeps it with itself */
+    _editTarget(id, changed, edit) {
         const unsaved = this._unsaved(this.owner);
-        if (unsaved.has(id)) unsaved.set(id, withPick(unsaved.get(id), creditHrid, pick));
-        this._change(setPick(id, creditHrid, pick));
+        if (unsaved.has(id)) unsaved.set(id, changed(unsaved.get(id)));
+        this._change(edit);
+    },
+
+    _pick(id, creditHrid, pick) {
+        this._editTarget(id, (target) => withPick(target, creditHrid, pick), setPick(id, creditHrid, pick));
     },
 
     /** Saved "more" targets of the item that are met, whether or not they are marked yet */
@@ -546,17 +636,12 @@ const craftPlanner = {
     },
 
     _askText(target) {
-        const gameData = dataManager.getInitClientData();
+        const name = targetName(target);
         if (target.type === 'item') {
-            const name = gameData.itemDetailMap[target.itemHrid]?.name || 'Unknown item';
             return `${name}, ${target.mode === 'have' ? `have ${amount(target.count)}` : `${amount(target.count)} more`}`;
         }
-        if (target.type === 'shrine') {
-            const buff = gameData.guildBuffDetailMap?.[target.buffHrid];
-            return `${buff ? shrineName(buff) : 'Unknown shrine'}, level ${target.targetLevel}`;
-        }
-        const room = gameData.houseRoomDetailMap?.[target.roomHrid];
-        return `${room?.name || 'Unknown house room'} level ${target.targetLevel}`;
+        if (target.type === 'shrine') return `${name}, level ${target.targetLevel}`;
+        return `${name} level ${target.targetLevel}`;
     },
 
     /** The walk button's press: walk what the saved targets can queue now */
@@ -710,6 +795,7 @@ const craftPlanner = {
             return;
         }
 
+        this.full = false;
         if (!isMobileMode() || this.addOpen) body.appendChild(this._buildForm());
         else {
             body.appendChild(
@@ -745,6 +831,10 @@ const craftPlanner = {
         const suggestions = el('div', { display: 'flex', flexDirection: 'column', gap: '2px' });
         suggestions.dataset.craftSuggestions = 'true';
         const problem = el('div', { color: QUIET });
+        // A redraw under a press on one of these buttons would swallow it
+        box.addEventListener('pointerdown', (event) => {
+            if (event.target.closest('button')) this.pressing = true;
+        });
 
         const kind = field('select', 'kind');
         kind.append(option('Item', 'item'), option('House room', 'house'), option('Shrine', 'shrine'));
@@ -966,13 +1056,58 @@ const craftPlanner = {
         } catch (error) {
             console.error('[CraftPlanner] The plan could not be worked out:', error);
         }
+        const time = plan?.ready && this._buildTime(targets, plan);
+        if (time) box.appendChild(time);
         box.appendChild(this._buildTargets(targets, plan));
         if (!plan) box.appendChild(panelNote('The lists could not be worked out.'));
         else if (!plan.ready) box.appendChild(panelNote('Waiting for game data...'));
-        else {
+        else if (targets.every((target) => target.pause?.on)) {
+            box.appendChild(panelNote('All targets are paused.'));
+            this._settle(targets, plan);
+        } else {
             this._buildLists(box, plan);
             box.appendChild(this._buildWalkBar(plan));
             this._settle(targets, plan);
+        }
+        return box;
+    },
+
+    /**
+     * The total of the unqueued work, and what has no time.
+     * @returns {HTMLElement|null} Null with nothing to say
+     */
+    _buildTime(targets, plan) {
+        const time = plan.time;
+        if (!time) return null;
+        const gameData = dataManager.getInitClientData();
+        const names = [
+            ...time.uncounted.map((hrid) => gameData.itemDetailMap[hrid]?.name || hrid.split('/').pop()),
+            ...plan.unknown.map((entry) => targetName(targets[entry.index])),
+            ...plan.targets.flatMap((entry) =>
+                (entry.shrine?.colors || [])
+                    .filter((color) => !color.item)
+                    .map((color) => `${creditColor(color.creditHrid)} credits`)
+            ),
+        ];
+        const uncounted = [...new Set(names)];
+        const parts = [
+            ['gather', time.gather],
+            ['craft', time.craft],
+        ].filter(([, seconds]) => seconds !== null);
+        if (!parts.length && !uncounted.length) return null;
+        const box = el('div', { display: 'flex', flexDirection: 'column', gap: '1px' });
+        box.dataset.craftTime = 'true';
+        if (parts.length) {
+            const total = parts.reduce((sum, [, seconds]) => sum + seconds, 0);
+            const queued = time.queued ? ' + what is queued' : '';
+            box.appendChild(el('div', { fontWeight: '600' }, `TIME LEFT: ${duration(total)}${queued}`));
+            const split = parts.map(([label, seconds]) => `${label} ${duration(seconds)}`).join(' · ');
+            box.appendChild(el('div', { color: QUIET }, split));
+        }
+        if (uncounted.length) {
+            const more = uncounted.length - NAMED_UNCOUNTED;
+            const shown = uncounted.slice(0, NAMED_UNCOUNTED).join(', ');
+            box.appendChild(el('div', { color: QUIET }, `not counted: ${shown}${more > 0 ? `, +${more} more` : ''}`));
         }
         return box;
     },
@@ -993,7 +1128,9 @@ const craftPlanner = {
             if (entry.lower !== undefined && target.start > entry.lower) {
                 lows.set(target.id, { start: entry.lower, startAt: target.startAt });
             }
-            if (entry.reached !== undefined && !this.marking.has(target.id)) marks.push([target.id, entry.reached]);
+            if (entry.reached !== undefined && !this.marking.has(target.id)) {
+                marks.push([target.id, entry.reached, target.count]);
+            }
         }
         const wait = this.lowSavedAt + LOW_SAVE_MS - Date.now();
         if (marks.length || (lows.size && wait <= 0)) this._flushLows(marks);
@@ -1003,7 +1140,7 @@ const craftPlanner = {
     /**
      * Save the lower starts kept for the window's character, and any done marks, in one write. The write is asked for
      * before anything is awaited, so a closing page still makes it.
-     * @param {Array<[string, number]>} [marks] - Target id and the count held that met it
+     * @param {Array<[string, number, number]>} [marks] - Target id, the count held that met it and the count it asked
      */
     async _flushLows(marks = []) {
         const who = this.owner;
@@ -1020,7 +1157,7 @@ const craftPlanner = {
         const record = await changeCraftTargets(
             who,
             ...carried.map(([id, low]) => lowerStart(id, low.start, low.startAt)),
-            ...marks.map(([id, reached]) => markDone(id, reached))
+            ...marks.map(([id, reached, count]) => markDone(id, reached, count))
         );
         for (const [id] of marks) this.marking.delete(id);
         // A failed write changes nothing: the lower starts stay here, and the next build marks again
@@ -1055,31 +1192,32 @@ const craftPlanner = {
             const row = el('div', { display: 'flex', flexWrap: 'wrap', gap: '4px', alignItems: 'center' });
             row.dataset.craftTarget = target.id;
             if (target.id === this.shownId) row.style.outline = `1px solid ${GAME_COLORS.text}`;
+            const paused = Boolean(target.pause?.on);
+            row.appendChild(this._tick(target));
             row.appendChild(el('span', { color: QUIET }, `${index + 1}.`));
-            let label;
+            const done = plan?.targets[index]?.done ? '✓ ' : '';
+            let before = `${done}${targetName(target)}, `;
+            let after = '';
             if (target.type === 'item') {
-                const name = gameData.itemDetailMap[target.itemHrid]?.name || 'Unknown item';
                 row.appendChild(this._icon(target.itemHrid));
-                const asked = target.mode === 'have' ? `have ${amount(target.count)}` : `${amount(target.count)} more`;
-                label = `${plan?.targets[index]?.done ? '✓ ' : ''}${name}, ${asked}`;
+                if (target.mode === 'have') before += 'have ';
+                else after = ' more';
             } else if (target.type === 'shrine') {
-                const buff = gameData.guildBuffDetailMap?.[target.buffHrid];
-                const name = buff ? shrineName(buff) : 'Unknown shrine';
-                const current = shrineLevel(target.buffHrid);
-                label = plan?.targets[index]?.done
-                    ? `✓ ${name}, level ${target.targetLevel}`
-                    : `${name}, level ${current ?? '?'} to ${target.targetLevel}`;
+                before += done ? 'level ' : `level ${shrineLevel(target.buffHrid) ?? '?'} to `;
             } else {
                 const room = gameData.houseRoomDetailMap?.[target.roomHrid];
-                const name = room?.name || 'Unknown house room';
-                const current = dataManager.getHouseRoomLevel(target.roomHrid) || 0;
                 row.appendChild(this._icon(room?.skillHrid, this.skillsUrl));
-                label = plan?.targets[index]?.done
-                    ? `✓ ${name}, level ${target.targetLevel}`
-                    : `${name}, level ${current} to ${target.targetLevel}`;
+                before += done ? 'level ' : `level ${dataManager.getHouseRoomLevel(target.roomHrid) || 0} to `;
             }
-            const text = `${label}${target.unsaved ? ' (not saved)' : ''}`;
-            row.appendChild(el('span', { flex: '1 1 120px' }, text));
+            after += `${paused ? ' · paused' : ''}${target.unsaved ? ' (not saved)' : ''}`;
+            const text = el('span', { flex: '1 1 120px' });
+            text.dataset.craftLabel = 'true';
+            text.append(before, this._amountField(target), after);
+            if (paused) {
+                Object.assign(text.style, { color: QUIET, opacity: '0.7' });
+                for (const node of row.children) node.style.opacity = node.tagName === 'LABEL' ? '1' : '0.5';
+            }
+            row.appendChild(text);
             const up = button('▲', () => this._change(moveTarget(target.id, -1)), {
                 key: `up-${target.id}`,
                 title: 'Move up',
@@ -1104,6 +1242,11 @@ const craftPlanner = {
                 const text = unknown.plain ? unknown.reason : `Unknown: ${unknown.reason}`;
                 row.appendChild(el('span', { flex: '1 0 100%', color: QUIET }, text));
             }
+            const problem = el('span', { flex: '1 0 100%', color: '#f87171' });
+            problem.dataset.craftProblem = target.id;
+            if (this.rowProblem?.id === target.id) problem.textContent = this.rowProblem.text;
+            row.appendChild(problem);
+            if (!problem.textContent) problem.style.display = 'none';
             const shrine = plan?.targets[index]?.shrine;
             for (const color of shrine?.colors || []) row.appendChild(this._pickRow(target, color));
             if (Number.isFinite(shrine?.built)) {
@@ -1113,6 +1256,88 @@ const craftPlanner = {
             list.appendChild(row);
         });
         return list;
+    },
+
+    /** The box in front of a row: ticked is counted, unticked paused */
+    _tick(target) {
+        const touch = hasCoarsePointer() || isMobileMode();
+        const holder = el('label', {
+            display: 'inline-flex',
+            flex: '0 0 auto',
+            alignItems: 'center',
+            justifyContent: 'center',
+            minWidth: touch ? '32px' : '16px',
+            minHeight: touch ? '32px' : '16px',
+        });
+        const box = el('input', touch ? { width: '18px', height: '18px' } : {});
+        box.type = 'checkbox';
+        box.checked = !target.pause?.on;
+        box.title = box.checked ? 'Counted. Untick to pause' : 'Paused. Tick to count it again';
+        box.dataset.craftKey = `on-${target.id}`;
+        box.addEventListener('change', () => {
+            const on = !box.checked;
+            this._editTarget(target.id, (entry) => withPause(entry, on), setPaused(target.id, on));
+        });
+        holder.appendChild(box);
+        return holder;
+    },
+
+    /** A row's number: saved on Enter or on leaving the field, Escape puts the old one back */
+    _amountField(target) {
+        const input = field('input', `amount-${target.id}`, { width: '56px' });
+        input.type = 'number';
+        input.min = '1';
+        input.step = '1';
+        input.defaultValue = String(target[amountKey(target)]);
+        input.title = target.type === 'item' ? 'How many' : 'Target level';
+        input.dataset.craftKey = `amount-${target.id}`;
+        input.dataset.craftAmount = target.id;
+        const owner = this.owner;
+        input.addEventListener('focus', () => {
+            if (this.rowProblem?.id !== target.id) return;
+            this.rowProblem = null;
+            const line = input.closest('[data-craft-target]')?.querySelector('[data-craft-problem]');
+            if (line) line.style.display = 'none';
+        });
+        input.addEventListener('keydown', (event) => {
+            if (event.key !== 'Enter' && event.key !== 'Escape') return;
+            if (event.key === 'Escape') input.value = input.defaultValue;
+            event.preventDefault();
+            input.blur();
+        });
+        input.addEventListener('blur', () => {
+            // The whole window losing focus leaves the field where it is, half typed
+            if (!input.isConnected || document.activeElement === input) return;
+            if (owner !== this.owner || owner !== dataManager.getCurrentCharacterId()) return;
+            this._commitAmount(target, input);
+            // A press that took the focus redraws once it ends
+            if (this.stale && !this.pressing) this._touch(0);
+        });
+        return input;
+    },
+
+    _commitAmount(target, input) {
+        const text = input.value.trim();
+        // Untouched: nothing is written, so a change made elsewhere meanwhile stands
+        if (text === input.defaultValue) return;
+        const others = this._targets().filter((other) => other.id !== target.id);
+        const problem = amountProblem(target, text, others);
+        if (problem) {
+            input.value = input.defaultValue;
+            this.rowProblem = { id: target.id, text: problem };
+            const line = input.closest('[data-craft-target]')?.querySelector('[data-craft-problem]');
+            if (line) {
+                line.textContent = problem;
+                line.style.display = '';
+            }
+            return;
+        }
+        const value = Number(text);
+        this.rowProblem = null;
+        input.value = String(value);
+        if (input.value === input.defaultValue) return;
+        input.defaultValue = input.value;
+        this._editTarget(target.id, (entry) => withAmount(entry, value), setAmount(target.id, value));
     },
 
     /** "Purple credits: [item]" under a shrine target, for a color it still owes */
@@ -1255,6 +1480,10 @@ const craftPlanner = {
                 else if (step.behind) state = 'queued behind an endless action';
                 else if (step.startable > 0) state = some('start', step.startable);
                 else if (step.queueable > 0) state = some('queue', step.queueable);
+                let time = '';
+                if (!step.level && step.crafts > 0 && step.seconds !== undefined) {
+                    time = step.seconds === null ? 'time unknown' : duration(step.seconds);
+                }
                 line(
                     list,
                     step.itemHrid,
@@ -1262,6 +1491,7 @@ const craftPlanner = {
                     [
                         ...onTheWay(step),
                         state,
+                        time,
                         step.levelUnknown ? 'level unknown' : '',
                         step.artisanUnknown ? 'Artisan unknown, counted without it' : '',
                     ],

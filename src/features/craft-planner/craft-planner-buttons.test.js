@@ -190,7 +190,7 @@ describe('a press on what is saved already', () => {
         await settle();
 
         expect(targets()).toHaveLength(1);
-        expect(note()).toBe('Already planned: Lumber, 3 more. To change it, remove it and add it again.');
+        expect(note()).toBe('Already planned: Lumber, 3 more. To change it, edit the number in its row.');
         craftPlanner.panel.panel.querySelector('[data-craft-target]').click();
         expect(note()).toBeUndefined();
     });

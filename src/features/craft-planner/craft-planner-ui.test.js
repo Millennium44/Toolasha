@@ -131,6 +131,8 @@ const {
     mergeCraftTargets,
     moveTarget,
     removeTarget,
+    setAmount,
+    setPaused,
     setPick,
     shownTargets,
 } = await import('./craft-targets-store.js');
@@ -149,7 +151,13 @@ const ids = (list) => shownTargets(list).map((entry) => entry.id);
 const emptyPlan = () => ({ ready: true, targets: [], gather: [], steps: [], other: [], unknown: [], endless: [] });
 const row = (extra = {}) => ({ itemHrid: '/items/log', need: 10, have: 4, coming: 0, short: 6, ...extra });
 
-const body = () => document.body.textContent;
+/** The page's text, with each row's number field read as its number */
+const body = () => {
+    const copy = document.body.cloneNode(true);
+    const shown = document.querySelectorAll('[data-craft-amount]');
+    copy.querySelectorAll('[data-craft-amount]').forEach((node, index) => node.replaceWith(shown[index].value));
+    return copy.textContent;
+};
 const settle = () => vi.advanceTimersByTimeAsync(0);
 const press = (label) => [...document.querySelectorAll('button')].find((node) => node.textContent === label).click();
 async function open() {
@@ -218,6 +226,72 @@ describe('saved targets', () => {
         for (const merged of [mergeCraftTargets(moved, other), mergeCraftTargets(other, moved)]) {
             expect(merged.targets.s.pays).toEqual({ blue: 'silk', red: 'tokens' });
         }
+    });
+
+    /** The merge of a build that knows neither `edit` nor `pause`: the copy moved last, field by field */
+    const oldMerge = (a, b) => {
+        const copies = [a, b].sort(
+            (x, y) => (x.posAt || 0) - (y.posAt || 0) || JSON.stringify(x).localeCompare(JSON.stringify(y))
+        );
+        return Object.assign({}, ...copies);
+    };
+
+    it.each([
+        ['the edit first', true],
+        ['the pause first', false],
+    ])('keeps an edit and a pause made apart, with %s, through an older build too', (_name, editFirst) => {
+        const base = record(addTarget(fresh('a', 5)));
+        const edited = structuredClone(base);
+        const paused = structuredClone(base);
+        const steps = [() => setAmount('a', 15)(edited), () => setPaused('a', true)(paused)];
+        for (const step of editFirst ? steps : steps.reverse()) {
+            vi.advanceTimersByTime(10);
+            step();
+        }
+        const throughOld = structuredClone(base);
+        throughOld.targets.a = oldMerge(oldMerge(base.targets.a, edited.targets.a), paused.targets.a);
+
+        for (const [x, y] of [
+            [edited, paused],
+            [paused, edited],
+            [throughOld, mergeCraftTargets(edited, paused)],
+        ]) {
+            const merged = mergeCraftTargets(x, y).targets.a;
+            expect(merged).toMatchObject({ count: 15, start: 5, pause: { on: true } });
+            expect(merged.startAt).toBe(base.targets.a.startAt);
+        }
+    });
+
+    it('opens a done target raised past what met it, and marks no paused or raised one', () => {
+        const list = record(addTarget(fresh('a', 5)));
+        const done = structuredClone(list);
+        // An older build's mark says no count: it stands for the count of its own copy
+        Object.assign(done.targets.a, { doneAt: Date.now(), reached: 10 });
+        setAmount('a', 15)(list);
+
+        expect(mergeCraftTargets(list, done).targets.a.doneAt).toBeUndefined();
+        expect(mergeCraftTargets(done, list).targets.a.doneAt).toBeUndefined();
+        markDone('a', 10, 5)(list);
+        setPaused('a', true)(list);
+        markDone('a', 20, 15)(list);
+        expect(list.targets.a.doneAt).toBeUndefined();
+
+        setPaused('a', false)(list);
+        markDone('a', 20, 15)(list);
+        setAmount('a', 3)(list);
+        expect(mergeCraftTargets(list, null).targets.a).toMatchObject({ count: 3, reached: 20 });
+    });
+
+    it('keeps a restored count and pause over newer ones in the gist', () => {
+        const backup = record(addTarget(target('a')));
+        const gist = structuredClone(backup);
+        setAmount('a', 9)(gist);
+        setPaused('a', true)(gist);
+
+        vi.advanceTimersByTime(1000);
+        const restored = restampRestoredRecord('craftPlannerTargets_c1', backup);
+
+        expect(mergeCraftTargets(restored, gist).targets.a).toMatchObject({ count: 5, pause: { on: false } });
     });
 
     it('moves a target over what is stored, per character', async () => {
@@ -789,6 +863,99 @@ describe('the window', () => {
         expect(body()).toContain(text);
         expect(stored()).toEqual([]);
         Object.assign(game, { characterData: { guild: { id: 1 } }, buffsKnown: true, buffLevel: 0 });
+    });
+
+    const amountField = () => document.querySelector('[data-craft-amount]');
+    const type = (value, key = 'Enter') => {
+        const input = amountField();
+        input.focus();
+        input.value = value;
+        input.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+    };
+    const garden = { id: 'h', type: 'house', roomHrid: '/house_rooms/garden', targetLevel: 1, addedAt: 1 };
+    const item = target('a', { mode: 'more', start: 2 });
+
+    it.each([
+        ['a new count', [item], '15', 'Enter', 15, ''],
+        ['Escape', [item], '15', 'Escape', 5, ''],
+        ['nothing typed', [item], '', 'Enter', 5, 'at least 1'],
+        ['zero', [item], '0', 'Enter', 5, 'at least 1'],
+        ['a negative', [item], '-3', 'Enter', 5, 'at least 1'],
+        ['a fraction', [item], '1.5', 'Enter', 5, 'at least 1'],
+        ['an unsafe integer', [item], '9007199254740993', 'Enter', 5, 'at least 1'],
+        ['a level over the top', [garden], '3', 'Enter', 1, 'Enter a level from 1 to 2.'],
+        ['a level another row has', [garden, { ...garden, id: 'i', targetLevel: 2 }], '2', 'Enter', 1, 'Another row'],
+    ])('edits a row number: %s', async (_case, saved, value, key, kept, problem) => {
+        save(...saved);
+        await open();
+
+        type(value, key);
+        await settle();
+
+        const [first] = stored();
+        expect(first.count ?? first.targetLevel).toBe(kept);
+        expect(first.start).toBe(saved[0].start);
+        expect(amountField().value).toBe(String(kept));
+        expect(game.writes).toBe(kept === (saved[0].count ?? saved[0].targetLevel) ? 0 : 1);
+        if (problem) expect(body()).toContain(problem);
+    });
+
+    it('leaves a number being typed through a bag change and another save, then saves it', async () => {
+        save(item, target('b', { itemHrid: '/items/lumber', addedAt: 2 }));
+        await open();
+        const input = amountField();
+        input.focus();
+        input.value = '1';
+
+        game.handlers.get('items_updated')();
+        await craftPlanner._change(setPaused('b', true));
+        await vi.advanceTimersByTimeAsync(5000);
+
+        expect(input.isConnected && document.activeElement === input).toBe(true);
+        expect(input.value).toBe('1');
+        expect(stored()[0].count).toBe(5);
+
+        input.value = '12';
+        input.blur();
+        await vi.advanceTimersByTimeAsync(5000);
+        expect(stored()[0].count).toBe(12);
+        expect(body()).toContain('Lumber, 5 more · paused');
+    });
+
+    it('pauses a row by its tick, and says when all are', async () => {
+        save(item);
+        await open();
+
+        document.querySelector('[data-craft-target] input[type="checkbox"]').click();
+        await settle();
+
+        expect(stored()[0].pause.on).toBe(true);
+        expect(body()).toContain('Log, 5 more · paused');
+        expect(body()).toContain('All targets are paused.');
+        expect(body()).not.toContain('Nothing to gather');
+
+        document.querySelector('[data-craft-target] input[type="checkbox"]').click();
+        await settle();
+        expect(stored()[0]).toMatchObject({ start: 2, pause: { on: false } });
+    });
+
+    it('totals the time left and names what it leaves out', async () => {
+        save(target('a'));
+        game.plan = () => ({
+            ...emptyPlan(),
+            time: {
+                gather: 84720.4,
+                craft: 16200,
+                uncounted: ['/items/log', '/items/coin', '/items/silk', '/items/lumber'],
+                queued: true,
+            },
+        });
+
+        await open();
+
+        expect(body()).toContain('TIME LEFT: 1 day 4h + what is queued');
+        expect(body()).toContain('gather 23h 32m · craft 4h 30m');
+        expect(body()).toContain('not counted: Log, Coin, Silk, +1 more');
     });
 
     it('never shows one character the targets of another', async () => {
