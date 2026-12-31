@@ -2556,6 +2556,15 @@ function registerFeatures() {
             liveStop: true,
         },
         {
+            key: 'orderFormTopRow',
+            name: 'Order Form Placement',
+            category: 'UI',
+            module: UI.orderFormPlacement,
+            async: false,
+            setting: 'orderFormTopRow',
+            liveStop: true,
+        },
+        {
             key: 'altClickNavigation',
             name: 'Alt+Click Navigation',
             category: 'Navigation',

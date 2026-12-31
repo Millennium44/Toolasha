@@ -5091,6 +5091,13 @@ export const settingsGroups = {
                 default: true,
                 help: 'Makes game popup modals draggable. Position is remembered per modal type across sessions. Double-click the dotted bar at the top of a modal to put that modal type back in the center.',
             },
+            orderFormTopRow: {
+                id: 'orderFormTopRow',
+                label: 'Order forms: keep the top row of prices visible',
+                type: 'checkbox',
+                default: true,
+                help: 'Opens marketplace buy and sell forms below the first row of the order book, or above it, scrolling inside the form when space is short. A form you drag stays put until you close it, and only its sideways place is remembered.',
+            },
             formatting_useKMBFormat: {
                 id: 'formatting_useKMBFormat',
                 label: 'Number format mode',
