@@ -44,6 +44,7 @@ function walkStep({ itemHrid, actionHrid, queueable }) {
         actions: queueable,
         verifyCount: true,
         upgradeItemHrid: action.upgradeItemHrid || null,
+        perCraft,
         label:
             perCraft > 1
                 ? `craft ${name}, count ${count} (makes ${formatWithSeparator(queueable * perCraft)})`
@@ -60,8 +61,9 @@ function planWithout(targets, visited) {
     return buildCraftPlan(targets, undefined, { skip });
 }
 
-const queuedName = ({ queuedCount, itemName: name }) =>
-    `${queuedCount === null ? '∞' : formatWithSeparator(queuedCount)} ${name}`;
+/** What a queued step will make, as `30 Torch` */
+const queuedName = ({ queuedCount, itemName: name, perCraft }) =>
+    `${queuedCount === null ? '∞' : formatWithSeparator(queuedCount * perCraft)} ${name}`;
 
 /** The crafts the walk did not finish, each with what it waits for. Skipped ones are named apart */
 function stillWaiting(targets, steps) {
