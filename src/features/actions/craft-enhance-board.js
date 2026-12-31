@@ -1312,7 +1312,8 @@ class CraftEnhanceBoard {
     requestVolumes(visible) {
         const ticked = this.ticked;
         visible.forEach((row, index) => {
-            const open = this.opened.has(row.actionHrid);
+            // A marked row too: its level is only the marked one once its volumes are known
+            const open = this.opened.has(row.actionHrid) || this.hasMarks('craft', row.actionHrid);
             if (!open && index >= VOLUME_ROWS) return;
             // +0 may be the better sale; a closed row whose +0 has no figure has nothing to compare
             // A +0 that looks cheaper to buy is only called so once it is known to trade, so it is looked up too
@@ -1529,7 +1530,7 @@ class CraftEnhanceBoard {
             arranged.slice(0, MAX_ROWS).forEach((row, index) => {
                 const { itemHrid } = row;
                 const open = this.opened.has(itemHrid);
-                const asked = open || index < VOLUME_ROWS;
+                const asked = open || index < VOLUME_ROWS || this.hasMarks('decompose', itemHrid);
                 // The +0 piece, whatever level it goes to, and what it is made of when it can be made
                 if (asked) {
                     for (const hrid of [itemHrid, ...(row.craftBuys ?? []).map((buy) => buy.itemHrid)]) {
@@ -1569,6 +1570,15 @@ class CraftEnhanceBoard {
         }
         if (hidden.size > 0) wrap.appendChild(this.drawHidden([...hidden], DECOMPOSE_HIDDEN_VIEW, view.rows));
         this.drawClearMarks(wrap);
+    }
+
+    /**
+     * @param {string} view - The table
+     * @param {string} id - The row
+     * @returns {boolean} Whether any level of the row is marked
+     */
+    hasMarks(view, id) {
+        return this.prefs.marks().some((key) => key.startsWith(`${view}|${id}|`));
     }
 
     /**

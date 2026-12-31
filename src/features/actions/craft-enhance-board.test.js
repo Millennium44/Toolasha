@@ -342,6 +342,18 @@ describe('marking a row by hand', () => {
         expect(rowOf('sword').classList.contains('mwi-ce-lit')).toBe(true);
         expect(rowOf('robe').classList.contains('mwi-ce-lit')).toBe(false);
 
+        // At another level the row is not the one marked
+        board.disable();
+        state.rows = [row('sword', { others: [level({ level: 7, profitPerHour: 900000 })] })];
+        state.stored.craftEnhance_levels_c1 = { levels: [7], target: 5 };
+        await opened();
+        expect(shownLevel('sword')).toBe('+7');
+        expect(rowOf('sword').classList.contains('mwi-ce-lit')).toBe(false);
+        expect($('[data-ce-marks-clear="1"]').title).toContain('not lit here');
+
+        board.disable();
+        delete state.stored.craftEnhance_levels_c1;
+        await opened();
         press('[data-ce-marks-clear="1"]');
         expect(rowOf('sword').classList.contains('mwi-ce-lit')).toBe(false);
         expect($('[data-ce-marks-clear]')).toBeNull();

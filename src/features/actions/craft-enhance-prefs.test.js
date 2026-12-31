@@ -189,9 +189,17 @@ describe('the marked rows', () => {
 
     test.each([
         {
-            name: 'a press before the read is refused and leaves what is saved',
+            name: 'a press while the record is unread is refused, and a later read brings what is saved',
             saved: [A5],
-            act: async () => expect(prefs.setMark(A7, true)).toBe(false),
+            act: async () => {
+                state.unreadable.add(`${MARKS}c1`);
+                await prefs.load();
+                expect([prefs.canTick(), prefs.canMark()]).toEqual([true, false]);
+                expect(prefs.setMark(A7, true)).toBe(false);
+                state.unreadable.clear();
+                await prefs.load();
+                expect(prefs.marks()).toEqual([A5]);
+            },
             stored: [A5],
         },
         {
