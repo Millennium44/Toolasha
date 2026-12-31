@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
     geometry: [],
     /** itemHrid -> the gathering action that drops it */
     gathering: new Map(),
+    clientData: null,
 }));
 
 vi.mock('../../core/config.js', () => ({
@@ -38,7 +39,7 @@ vi.mock('../../core/data-manager.js', () => ({
         on: (event, handler) => mocks.dmHandlers.set(event, handler),
         off: (event) => mocks.dmHandlers.delete(event),
         getCurrentActions: () => mocks.currentActions,
-        getInitClientData: () => null,
+        getInitClientData: () => mocks.clientData,
     },
 }));
 
@@ -154,6 +155,7 @@ beforeEach(() => {
     mocks.navigateSucceeds = true;
     mocks.currentActions = [];
     mocks.gathering = new Map();
+    mocks.clientData = null;
     document.body.innerHTML = '';
     craftingPlanWalk.isInitialized = false;
     craftingPlanWalk.unregisterHandlers = [];
@@ -1046,5 +1048,40 @@ describe('a material step with Iron Cow Mode on', () => {
         expect(mocks.navigatedMarket).toEqual(market);
         expect(mocks.navigatedActions).toEqual(actions);
         expect(stripText()).toContain(text);
+    });
+});
+
+describe('a craft that upgrades an item not yet in the bag', () => {
+    beforeEach(() => {
+        mocks.clientData = {
+            actionDetailMap: {
+                '/actions/cheese_boots': { outputItems: [{ itemHrid: '/items/cheese_boots', count: 1 }] },
+                '/actions/azure_boots': { upgradeItemHrid: '/items/cheese_boots' },
+            },
+        };
+    });
+
+    test('waits after Next, then opens by itself when the item arrives', () => {
+        craftingPlanWalk.start(
+            buildWalkSteps(
+                craft('/items/azure_boots', 'Azure Boots', 1, '/actions/azure_boots', 1, [
+                    craft('/items/cheese_boots', 'Cheese Boots', 1, '/actions/cheese_boots', 1),
+                ])
+            )
+        );
+        mocks.currentActions = [{ id: 'q1', actionHrid: '/actions/cheese_boots' }];
+        mocks.wsHandlers.get('actions_updated')({ endCharacterActions: mocks.currentActions });
+
+        strip().querySelector('[data-role="next"]').click();
+
+        expect(stripText()).toContain('Waiting for 1 cheese_boots, still being made');
+        expect(mocks.navigatedActions).toEqual(['/actions/cheese_boots']);
+
+        mocks.currentActions = [];
+        mocks.inventory.set('/items/cheese_boots', 1);
+        mocks.dmHandlers.get('items_updated')();
+
+        expect(mocks.navigatedActions).toEqual(['/actions/cheese_boots', '/actions/azure_boots']);
+        expect(stripText()).toContain('Step 2 of 2: craft 1 Azure Boots');
     });
 });
