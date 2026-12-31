@@ -1241,6 +1241,23 @@ describe('the loadout selection is remembered', () => {
         expect(editor.getSelectedLoadoutName()).toBe(worn);
     });
 
+    it.each([
+        { reset: 'resetToSelf', saved: null, stored: null },
+        { reset: 'resetToParty', saved: null, stored: null },
+        { reset: 'resetToSelf', saved: 'Tank', stored: '' },
+        { reset: 'resetToParty', saved: 'Tank', stored: '' },
+    ])('$reset over a saved pick of $saved stores $stored', async ({ reset, saved, stored }) => {
+        bridge.snapshots = [named('Tank')];
+        settings.values.delete('simEditorLoadoutName');
+        if (saved !== null) settings.values.set('simEditorLoadoutName', saved);
+        const { editor } = await openEditor();
+
+        await editor[reset]();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+
+        expect(settings.values.get('simEditorLoadoutName') ?? null).toBe(stored);
+    });
+
     test('picking one stores it, and the next opening applies it', async () => {
         bridge.snapshots = [{ name: 'Bruteforce', actionTypeHrid: '/action_types/combat' }];
         const first = await openEditor();

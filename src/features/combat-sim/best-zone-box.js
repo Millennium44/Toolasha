@@ -262,8 +262,9 @@ export class BestZoneBox {
         if (state.note) line(state.note, WARN);
 
         const more = button('More in Seek', () => {
-            if (this.host.showSeekRows(state.itemHrid, result.rows, state.name, result.gear.name)) this.close();
-            else this._note(state, 'The Combat Simulator could not be opened.');
+            const why = this.host.showSeekRows(state.itemHrid, result.rows, state.name, result.gear.name);
+            if (why) this._note(state, why);
+            else this.close();
         });
         more.dataset.bestZone = 'more';
         more.style.alignSelf = 'flex-end';

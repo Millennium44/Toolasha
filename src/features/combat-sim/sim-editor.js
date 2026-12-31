@@ -1089,6 +1089,23 @@ export class SimEditor {
     }
 
     /**
+     * Persist the selection a reset left behind, but only over a pick already saved: a reset is not a pick, and a
+     * saved '' on a character that never picked would read as Current Gear and shut the default loadout setting out.
+     * @private
+     */
+    async _saveLoadoutReset() {
+        if (!this._remembersLoadout()) return;
+        const owner = dataManager.getCurrentCharacterId?.() ?? null;
+        try {
+            const saved = await readScoped(LOADOUT_MEMORY_KEY, 'settings', null);
+            if (saved === null || (dataManager.getCurrentCharacterId?.() ?? null) !== owner) return;
+            await this._saveLoadoutMemory();
+        } catch (error) {
+            console.error('[SimEditor] Failed to save the loadout selection:', error);
+        }
+    }
+
+    /**
      * Re-apply the loadout this character last simmed with.
      *
      * Goes through `applyLoadoutByName` rather than reaching into the DTO, so a
@@ -2343,7 +2360,7 @@ export class SimEditor {
         this._notifyRosterReloaded();
 
         this.renderEditor();
-        this._saveLoadoutMemory();
+        this._saveLoadoutReset();
         return true;
     }
 
@@ -2388,7 +2405,7 @@ export class SimEditor {
         ) {
             this._adoptPartyLoadoutAndZone({ withZone: fromButton });
         }
-        this._saveLoadoutMemory();
+        this._saveLoadoutReset();
     }
 
     /**

@@ -9476,11 +9476,13 @@ class CombatSimUI {
      * @param {Array<Object>} rows
      * @param {string} itemName
      * @param {string} gearName - What the rows were simulated in
-     * @returns {boolean} False when the panel could not be opened on this item
+     * @returns {string} Why the rows are not in the table; '' when they are
      */
     showSeekRows(itemHrid, rows, itemName, gearName) {
-        if (!this.openSeek(itemHrid)) return false;
-        if (this.isRunning || this._runStarting || !rows.length) return true;
+        // The table belongs to the run in progress
+        if (this.isRunning || this._runStarting) return 'A simulation is running. Try again when it finishes.';
+        if (!this.openSeek(itemHrid)) return 'The Combat Simulator could not be opened.';
+        if (!rows.length) return '';
         this._seekResults = rows;
         this._seekSortCol = 'itemsPerHour';
         this._seekSortAsc = false;
@@ -9488,7 +9490,7 @@ class CombatSimUI {
         this._setStatus(
             `Best zone run for ${itemName} (gear: ${gearName}). Seek again to use the Configure tab's build.`
         );
-        return true;
+        return '';
     }
 
     /**

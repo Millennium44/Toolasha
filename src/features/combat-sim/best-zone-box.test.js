@@ -151,6 +151,39 @@ describe('the run', () => {
         expect(document.body.textContent).toContain('Best zone run for Fang');
     });
 
+    test('More in Seek while another run is going keeps the box and says why', async () => {
+        combatSimUI.openBestZone('/items/fang');
+        await flush();
+        combatSimUI.isRunning = true;
+        press('more');
+
+        expect(box().textContent).toContain('A simulation is running');
+        expect(box().textContent).toContain('Alpha T2');
+    });
+
+    test('runs to the end and gives the pool back', async () => {
+        const result = await combatSimUI.runBestZone('/items/fang', () => {});
+
+        expect(result.status).toBe('done');
+        expect(result.rows.map((row) => row.itemsPerHour)).toEqual([40]);
+        expect(combatSimUI.isRunning).toBe(false);
+    });
+
+    test('holds the run lock until cancelled mid-run', async () => {
+        let release;
+        mocks.hold = new Promise((resolve) => (release = resolve));
+        const running = combatSimUI.runBestZone('/items/fang', () => {});
+        await flush();
+        expect(combatSimUI._simStartBlock()?.reason).toContain('A Best zone run is going');
+
+        combatSimUI.cancelBestZone();
+        release();
+
+        expect((await running).status).toBe('cancelled');
+        expect(mocks.cancels).toBe(1);
+        expect(combatSimUI.isRunning).toBe(false);
+    });
+
     test('closing the box cancels it', async () => {
         mocks.hold = new Promise(() => {});
         combatSimUI.openBestZone('/items/fang');
