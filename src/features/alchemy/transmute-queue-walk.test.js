@@ -119,7 +119,10 @@ vi.mock('../market/alchemy-profit-calculator.js', () => ({
         baseSuccessRateFor: (_type, details) => details?.alchemyDetail?.transmuteSuccessRate || 0,
         getUnderLevelPenalty: (itemLevel) => (itemLevel > 100 ? -2 : 0),
         calculateSuccessRateBreakdown: (base, _c, _t, penalty) => ({ total: Math.max(0, base * (1 + penalty)) }),
-        calculateTransmuteAttemptTerms: () => ({ successRate: state.successRate, bulkMultiplier: state.bulk }),
+        calculateTransmuteAttemptTerms: (_hrid, setup) => ({
+            successRate: setup?.actionContext?.rate ?? state.successRate,
+            bulkMultiplier: state.bulk,
+        }),
         calculateCoinifyProfit: () => state.coinifyResult,
         calculateDecomposeProfit: () => state.coinifyResult,
         // The tooltip's own figures; an item with none listed is a plain winning transmute
@@ -131,8 +134,14 @@ vi.mock('./alchemy-action-protection.js', () => ({
     default: { protectedCategoryFor: () => state.protectedCategory },
 }));
 vi.mock('../../utils/action-context.js', () => ({
-    resolveActionContext: () => ({ equipment: new Map([['talisman', 'stub']]), drinks: [] }),
+    // A queued row's saved loadout 5 succeeds less often than the setup new rows are queued with
+    resolveLoadoutContext: (_type, id) => ({
+        equipment: new Map([['talisman', 'stub']]),
+        drinks: [],
+        rate: id === 5 ? 0.2 : undefined,
+    }),
 }));
+vi.mock('../actions/panel-loadout-context.js', () => ({ pickedPanelContext: () => null }));
 vi.mock('../../utils/talisman-bonuses.js', async (importOriginal) => ({
     ...(await importOriginal()),
     talismanStat: (equipment, stat) =>
@@ -1546,6 +1555,19 @@ describe('the walk', () => {
             await start();
             const line = walkPanel().querySelector('[data-role="coming-back"]');
             expect(line.textContent).toBe('Should come back, but you have none to queue: Star Gem');
+        });
+
+        test("a row already queued is counted at its own loadout's rate", async () => {
+            state.inventory = [stack(CRYSTAL, 20), stack(GEM, 50), stack(PRIME, 4)];
+            state.actions = [{ ...row(9, GEM, PRIME), characterLoadoutID: 5 }];
+            await start(2);
+            // 50 gems at 0.2 make 10 crystals, so 30 are transmuted, not 50
+            expect(Math.round(walk.leftAfter)).toBe(17);
+        });
+
+        test('steps the queue has no room for are not counted', async () => {
+            await start(1);
+            expect(text()).toContain('After the last step that fits: about 16 marked left');
         });
 
         test('no further round without a free slot, and one once a slot frees up', async () => {

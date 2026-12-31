@@ -68,7 +68,9 @@ import { parseItemHash } from '../../utils/item-hash.js';
 import { clickThroughReact } from '../../utils/react-click.js';
 import { blockHeldKey } from '../../utils/action-press.js';
 import { readQueueSlots } from '../../utils/queue-slots.js';
-import { resolveActionContext } from '../../utils/action-context.js';
+import { resolveLoadoutContext } from '../../utils/action-context.js';
+import { pickedPanelContext } from '../actions/panel-loadout-context.js';
+import { runningAction } from '../../utils/combat-actions.js';
 import { SKILLING_SPECIAL_STATS, talismanStat } from '../../utils/talisman-bonuses.js';
 import {
     ALCHEMY_ACTION_TYPES,
@@ -317,6 +319,17 @@ const shortList = (names) =>
 /** The order the player chose @returns {'profit'|'tab'} */
 const chosenOrder = () => (config.getSettingValue(ORDER_SETTING, 'profit') === 'tab' ? 'tab' : 'profit');
 
+/**
+ * The gear and teas a row this walk queues will carry: what the alchemy panel's Loadout picker shows, which is what
+ * Add Queue sends, else the skill's default. Never what a running action wears now.
+ * @returns {{equipment: Map, drinks: Array}}
+ */
+function plannedContext() {
+    const type = '/action_types/alchemy';
+    const panel = document.querySelector(ALCHEMY_PANEL_SELECTOR);
+    return pickedPanelContext(panel, type)?.context ?? resolveLoadoutContext(type, null);
+}
+
 /** How many of the items expected back the line under the buttons names */
 const COMING_NAMES = 3;
 
@@ -377,6 +390,8 @@ class TransmuteQueueWalk {
         this.declined = new Set();
         /** Expected marked items left after the last step, null when it cannot be said */
         this.leftAfter = null;
+        /** Whether the queue has no room for every step left, so `leftAfter` is after the last one that fits */
+        this.queueShort = false;
         /** Marked items not held that are expected to come back: hrid to count */
         this.comingBack = new Map();
         this.queued = [];
@@ -493,8 +508,11 @@ class TransmuteQueueWalk {
      * count under the live setup. Null when the calculator cannot say.
      * @private
      */
-    _rate(hrid, action, catalyst, cache) {
-        const id = `${hrid}|${action}|${catalyst}`;
+    _rate(hrid, action, catalyst, cache, row = null) {
+        // A row in the queue runs on its own loadout; one still to be queued on the one it will be queued with
+        const running = row && runningAction(dataManager.getCurrentActions?.() || [])?.id === row.id;
+        const setup = row ? `row:${row.characterLoadoutID}:${Boolean(running)}` : 'planned';
+        const id = `${hrid}|${action}|${catalyst}|${setup}`;
         if (cache.has(id)) return cache.get(id);
         const details = dataManager.getItemDetails?.(hrid);
         let bulk = Number(details?.alchemyDetail?.bulkMultiplier) || 1;
@@ -504,7 +522,10 @@ class TransmuteQueueWalk {
             const key = !catalyst ? 'none' : catalyst === PRIME_CATALYST ? 'prime' : 'typeSpecific';
             let terms = null;
             try {
-                terms = this._attemptTerms(hrid, action, key);
+                const context = row
+                    ? resolveLoadoutContext('/action_types/alchemy', row.characterLoadoutID, { running })
+                    : plannedContext();
+                terms = this._attemptTerms(hrid, action, key, context);
             } catch (error) {
                 console.error('[TransmuteQueueWalk] Expected returns failed:', error);
             }
@@ -532,7 +553,7 @@ class TransmuteQueueWalk {
                 const { itemHrid, level } = parseItemHash(row.primaryItemHash);
                 if (!itemHrid || level > 0) return [];
                 const catalyst = row.secondaryItemHash ? parseItemHash(row.secondaryItemHash).itemHrid : null;
-                const rate = this._rate(itemHrid, types.get(row.actionHrid), catalyst, cache);
+                const rate = this._rate(itemHrid, types.get(row.actionHrid), catalyst, cache, row);
                 const limit = row.hasMaxCount ? Math.max(0, row.maxCount - (row.currentCount || 0)) : undefined;
                 return [{ input: itemHrid, rate, limit }];
             });
@@ -557,7 +578,11 @@ class TransmuteQueueWalk {
      */
     _play(cache) {
         const rows = this._queuedRows(cache);
-        for (const step of this._plannedSteps()) {
+        // The walk ends when the queue is full, so the steps past that never run
+        const planned = this._plannedSteps();
+        const slots = this._slots();
+        this.queueShort = Boolean(slots) && planned.length > slots.free;
+        for (const step of this.queueShort ? planned.slice(0, slots.free) : planned) {
             if (!step.action) this._chooseCatalyst(step);
             const rate = this._rate(step.hrid, step.action, step.catalyst?.pick ?? null, cache);
             rows.push({ input: step.hrid, rate, step });
@@ -1208,20 +1233,21 @@ class TransmuteQueueWalk {
      * @returns {{successRate: number, bulkMultiplier: number}|null}
      * @private
      */
-    _attemptTerms(hrid, action, key) {
+    _attemptTerms(hrid, action, key, actionContext) {
         if (action === 'transmute') {
             return (
                 alchemyProfitCalculator.calculateTransmuteAttemptTerms?.(hrid, {
                     useLiveSetup: true,
                     catalystChoice: key,
+                    actionContext,
                 }) ?? null
             );
         }
         // Coinify and Decompose: the live-setup figure with this catalyst forced, as the panel's own
         const result =
             action === 'coinify'
-                ? alchemyProfitCalculator.calculateCoinifyProfit?.(hrid, 0, true, null, null, key)
-                : alchemyProfitCalculator.calculateDecomposeProfit?.(hrid, 0, true, null, null, key);
+                ? alchemyProfitCalculator.calculateCoinifyProfit?.(hrid, 0, true, null, actionContext, key)
+                : alchemyProfitCalculator.calculateDecomposeProfit?.(hrid, 0, true, null, actionContext, key);
         return result ? { successRate: result.successRate, bulkMultiplier: result.requirementCosts?.[0]?.count } : null;
     }
 
@@ -1235,7 +1261,8 @@ class TransmuteQueueWalk {
     _buyCount(step, key) {
         try {
             const details = dataManager.getItemDetails?.(step.hrid);
-            const terms = this._attemptTerms(step.hrid, step.action, key);
+            const context = plannedContext();
+            const terms = this._attemptTerms(step.hrid, step.action, key, context);
             const bulk = terms?.bulkMultiplier || details?.alchemyDetail?.bulkMultiplier || 1;
             // Only Transmute can hand the item back: Coinify and Decompose consume it for good
             const self =
@@ -1246,7 +1273,7 @@ class TransmuteQueueWalk {
             // (alchemy-profit-calculator.js selfReturnCount). Kept local: the shared self-return helper is not on main.
             const selfReturn = self ? (Number(self.dropRate) || 0) * meanCount(self) * bulk : 0;
             // The setup's Conservation, resolved as the profit calculator resolves it for alchemy
-            const equipment = resolveActionContext('/action_types/alchemy')?.equipment ?? dataManager.getEquipment?.();
+            const equipment = context?.equipment ?? dataManager.getEquipment?.();
             const conservation = talismanStat(equipment, SKILLING_SPECIAL_STATS.conservation) || 0;
             return expectedCatalysts({
                 // A further round runs on what is expected back, not on what is held when it is queued
@@ -2053,7 +2080,8 @@ class TransmuteQueueWalk {
     _leftLine(line) {
         if (this.leftAfter === null) return;
         const count = formatWithSeparator(roundAbout(this.leftAfter));
-        line(`After the last step: about ${count} marked left`, 'left', GAME_COLORS.textDim);
+        const after = this.queueShort ? 'After the last step that fits' : 'After the last step';
+        line(`${after}: about ${count} marked left`, 'left', GAME_COLORS.textDim);
     }
 
     /**
