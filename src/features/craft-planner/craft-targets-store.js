@@ -1,0 +1,133 @@
+/**
+ * The Craft Planner's saved targets: one record per character, `craftPlannerTargets_<characterId>`.
+ *
+ * `{v: 1, targets: {[id]: {id, type, addedAt, pos, posAt, ...}}, removed: {[id]: removedAt}}`
+ *
+ * Every change is one `storage.update` of the edit onto what is stored, so two tabs or devices keep each other's
+ * targets, and a removal is a tombstone so no older copy brings the target back. A target of a type this build does
+ * not know is carried along untouched.
+ */
+
+import storage from '../../core/storage.js';
+import { pruneTombstones, stampAfter, unionTombstones } from '../../utils/deletion-tombstones.js';
+import { registerSyncMerge } from '../../utils/sync-merge-registry.js';
+
+export const CRAFT_TARGETS_KEY = 'craftPlannerTargets';
+const STORE = 'settings';
+const KNOWN_TYPES = new Set(['item', 'house']);
+
+const isRecord = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+/** Whether a stored value can be read, and so safely written over */
+const isReadable = (value) =>
+    value === undefined ||
+    value === null ||
+    (isRecord(value) && (value.targets === undefined || isRecord(value.targets)));
+
+/**
+ * Two copies of one character's targets as one: every target either has, less every one either removed. Of two
+ * copies of a target the one moved last wins, field by field.
+ * @param {Object|null} local
+ * @param {Object|null} incoming
+ * @returns {Object} The record
+ */
+export function mergeCraftTargets(local, incoming) {
+    const a = isRecord(local) ? local : {};
+    const b = isRecord(incoming) ? incoming : {};
+    const removed = pruneTombstones(unionTombstones(a.removed, b.removed));
+    const targets = {};
+    for (const id of [...new Set([...Object.keys(a.targets || {}), ...Object.keys(b.targets || {})])].sort()) {
+        if (removed[id]) continue;
+        const copies = [a.targets?.[id], b.targets?.[id]].filter(isRecord);
+        copies.sort((x, y) => (x.posAt || 0) - (y.posAt || 0) || JSON.stringify(x).localeCompare(JSON.stringify(y)));
+        if (copies.length) targets[id] = Object.assign({}, ...copies);
+    }
+    return { ...a, ...b, v: Math.max(a.v || 1, b.v || 1), targets, removed };
+}
+
+registerSyncMerge({
+    store: STORE,
+    base: CRAFT_TARGETS_KEY,
+    merge: mergeCraftTargets,
+    label: 'Craft Planner targets',
+    // Nothing held in memory is ever written over storage: every write is an edit applied to what is there
+    liveSafe: true,
+});
+
+/**
+ * The targets this build can show, top first.
+ * @param {Object|null} record
+ * @returns {Array<Object>}
+ */
+export function shownTargets(record) {
+    return Object.values(record?.targets || {})
+        .filter((target) => KNOWN_TYPES.has(target?.type))
+        .sort((a, b) => a.pos - b.pos || a.addedAt - b.addedAt || String(a.id).localeCompare(String(b.id)));
+}
+
+/**
+ * A new target, to hand to {@link addTarget}.
+ * @param {Object} fields - `{type: 'item', itemHrid, count}` or `{type: 'house', roomHrid, targetLevel}`
+ * @returns {Object}
+ */
+export function newTarget(fields) {
+    const id = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+    return { ...fields, id, addedAt: stampAfter([]) };
+}
+
+/** Edit: put a target at the bottom of the list */
+export const addTarget = (target) => (record) => {
+    if (record.targets[target.id] || record.removed[target.id]) return;
+    const pos = Math.max(-1, ...Object.values(record.targets).map((entry) => entry?.pos ?? -1)) + 1;
+    record.targets[target.id] = { ...target, pos, posAt: target.addedAt };
+};
+
+/** Edit: remove a target for good */
+export const removeTarget = (id) => (record) => {
+    record.removed[id] = stampAfter([record.targets[id]?.posAt]);
+    delete record.targets[id];
+};
+
+/** Edit: move a target one place up (`step` -1) or down (1) */
+export const moveTarget = (id, step) => (record) => {
+    const list = shownTargets(record);
+    const from = list.findIndex((target) => target.id === id);
+    const to = from + step;
+    if (from < 0 || to < 0 || to >= list.length) return;
+    [list[from], list[to]] = [list[to], list[from]];
+    list.forEach((target, pos) => {
+        if (target.pos !== pos) record.targets[target.id] = { ...target, pos, posAt: stampAfter([target.posAt]) };
+    });
+};
+
+/**
+ * Read a character's targets.
+ * @param {string} characterId
+ * @returns {Promise<Object|null>} The record, empty when nothing is saved; null when it could not be read
+ */
+export async function loadCraftTargets(characterId) {
+    const read = await storage.tryGet(`${CRAFT_TARGETS_KEY}_${characterId}`, STORE);
+    if (!read || (read.found && !isReadable(read.value))) return null;
+    return mergeCraftTargets(read.found ? read.value : null, null);
+}
+
+/**
+ * Apply an edit to what is stored, in one transaction.
+ * @param {string} characterId
+ * @param {...Function} edits - From {@link addTarget}, {@link removeTarget} and {@link moveTarget}
+ * @returns {Promise<Object|null>} The record as stored; null when nothing was saved
+ */
+export async function changeCraftTargets(characterId, ...edits) {
+    let next = null;
+    const result = await storage.update(
+        `${CRAFT_TARGETS_KEY}_${characterId}`,
+        (current) => {
+            next = null;
+            if (!isReadable(current)) return undefined;
+            next = mergeCraftTargets(current, null);
+            for (const edit of edits) edit(next);
+            return next;
+        },
+        STORE
+    );
+    return result ? next : null;
+}

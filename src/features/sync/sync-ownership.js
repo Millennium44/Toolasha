@@ -385,6 +385,7 @@ export const OWNED_KEY_PREFIXES = [
     'treasureTally',
     'treasureSettings',
     'goalPlanner',
+    'craftPlannerTargets_',
     'briefingSnapshot_',
     'briefingAwayDiffSeen_',
     'sessionBriefing',

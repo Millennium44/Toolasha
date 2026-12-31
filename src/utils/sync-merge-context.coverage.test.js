@@ -735,6 +735,12 @@ const FIXTURES = {
         a: [{ id: 'g1', createdAt: EARLIER, itemHrid: '/items/holy_sword', targetLevel: 5 }],
         b: [{ id: 'g2', createdAt: LATER, itemHrid: '/items/milk', count: 100 }],
     },
+    'Craft Planner targets': {
+        store: 'settings',
+        key: `craftPlannerTargets_${CHAR}`,
+        a: { v: 1, targets: { x: { id: 'x', type: 'item', pos: 0, posAt: EARLIER, addedAt: EARLIER } }, removed: {} },
+        b: { v: 1, targets: { y: { id: 'y', type: 'item', pos: 1, posAt: LATER, addedAt: LATER } }, removed: {} },
+    },
     'Skill XP history': {
         store: 'xpHistory',
         key: `xpHistory_${CHAR}`,

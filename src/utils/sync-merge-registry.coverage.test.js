@@ -69,6 +69,7 @@ await import('../features/leaderboard/leaderboard-xp-tracker.js');
 await import('../features/leaderboard/leaderboard-rank-badges.js');
 await import('../features/ui/overlay-layouts.js');
 await import('../features/planner/goal-planner-store.js');
+await import('../features/craft-planner/craft-targets-store.js');
 await import('../features/skills/xp-tracker.js');
 await import('../features/skills/skill-checkpoints.js');
 await import('../features/abilities/ability-checkpoints.js');
@@ -271,6 +272,7 @@ const corpus = [
     { store: 'settings', key: `goalPlannerGoals_${CHAR}`, label: 'Goal planner goals' },
     { store: 'settings', key: 'goalPlannerSnapshot', label: null },
     { store: 'settings', key: 'goalPlannerCombatGear', label: null },
+    { store: 'settings', key: `craftPlannerTargets_${CHAR}`, label: 'Craft Planner targets' },
 
     // utils/inventory-reservations.js — character-scoped. The stem is spelled
     // `inventoryReservationLedger` rather than `inventoryReservations` so the

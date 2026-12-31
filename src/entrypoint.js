@@ -1769,6 +1769,15 @@ function registerFeatures() {
             // registered does not show.
             concurrent: true,
         },
+        {
+            key: 'craftPlanner',
+            name: 'Craft Planner',
+            category: 'General',
+            module: Guild.craftPlanner,
+            async: false,
+            setting: 'craftPlanner',
+            liveStop: true,
+        },
     ];
 
     // Combat Features

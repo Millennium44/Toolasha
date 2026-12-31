@@ -5147,6 +5147,15 @@ export const settingsGroups = {
                     '110, Observatory 8) into ordered steps, each with its own cost and time. Refresh re-prices against ' +
                     'the current market; satisfied steps are struck through.',
             },
+            craftPlanner: {
+                id: 'craftPlanner',
+                label: 'Craft Planner: What to gather and craft for your targets',
+                type: 'checkbox',
+                default: true,
+                help:
+                    'A window (Ctrl+K → Craft Planner) where you save items and house rooms as targets and see what to ' +
+                    'gather, what to craft in order and what else is needed, from your bag and queue. No prices.',
+            },
             ironCowFarm: {
                 // Display name is "Iron Bell Farming"; the setting id is kept as
                 // ironCowFarm since settings persist by id and renaming it would
