@@ -1445,3 +1445,99 @@ describe('the walk bar and the game’s action window', () => {
         expect(document.getElementById('mwi-walk-window-clearance')).toBeNull();
     });
 });
+
+describe('back and forward between steps', () => {
+    const press = (role) => strip().querySelector(`[data-role="${role}"]`).click();
+    const arrow = (role) => strip().querySelector(`[data-role="${role}"]`);
+    let rowId = 0;
+    const queue = (actionHrid) =>
+        mocks.wsHandlers.get('actions_updated')({
+            endCharacterActions: [{ id: ++rowId, actionHrid, hasMaxCount: true, maxCount: 1 }],
+        });
+    /** The game redraws its panel for the opened action */
+    const panel = (actionHrid) => {
+        document.querySelector('[class*="SkillActionDetail_skillActionDetail"]')?.remove();
+        mocks.panelActionHrid = actionHrid;
+        document.body.insertAdjacentHTML(
+            'beforeend',
+            '<div class="SkillActionDetail_skillActionDetail__a"><input value="1" /></div>'
+        );
+        vi.advanceTimersByTime(200);
+        return document.querySelector('input').value;
+    };
+    const three = () => ['/a', '/b', '/c'].map((hrid, at) => ({ ...step(hrid), count: at + 5, actions: at + 5 }));
+
+    test.each([
+        ['skipped', () => press('skip'), 'Step 1 of 3: craft 5 X', '5', 'Queued ✓'],
+        ['queued', () => [queue('/a'), press('next')], 'Step 1 of 3: Queued ✓ craft 5 X', '1', 'Queued ✓'],
+    ])('back to a %s step opens it again', (_case, leave, line, typed, afterPress) => {
+        craftingPlanWalk.start(three());
+        expect(arrow('back').disabled).toBe(true);
+        leave();
+
+        press('back');
+
+        expect(stripText()).toBe(line);
+        expect(mocks.navigatedActions.at(-1)).toBe('/a');
+        expect(panel('/a')).toBe(typed);
+        queue('/a');
+        expect(stripText()).toContain(afterPress);
+    });
+
+    test('a waiting step stays waiting while another is shown, and a row is credited to its own step', () => {
+        const [first, second] = three();
+        craftingPlanWalk.start([{ ...first, upgradeItemHrid: '/items/boot' }, second]);
+        press('forward');
+        mocks.dmHandlers.get('items_updated')();
+        expect(stripText()).toBe('Step 2 of 2: craft 6 X');
+
+        queue('/a');
+        expect(stripText()).toBe('Step 2 of 2: craft 6 X');
+        press('back');
+
+        expect(stripText()).toBe('Step 1 of 2: Queued ✓ craft 5 X');
+        expect(mocks.navigatedActions.at(-1)).toBe('/a');
+    });
+
+    test('forward leaves a step open, and it gets its turn before the walk ends', () => {
+        craftingPlanWalk.start(three());
+        press('forward');
+        press('forward');
+        expect(arrow('forward').disabled).toBe(true);
+        queue('/c');
+        press('next');
+        expect(stripText()).toBe('Step 1 of 3: craft 5 X');
+        press('skip');
+        expect(stripText()).toBe('Step 2 of 3: craft 6 X');
+
+        queue('/b');
+
+        expect(craftingPlanWalk.active).toBe(false);
+        expect(stripText()).toContain('X was skipped');
+        expect(arrow('arrows').style.display).toBe('none');
+    });
+
+    test('quick back and forward types only the shown step’s count, once its own panel is there', () => {
+        craftingPlanWalk.start(three());
+        press('forward');
+        press('back');
+        press('forward');
+
+        expect(panel('/a')).toBe('1');
+        expect(panel('/b')).toBe('6');
+        expect(mocks.filled).toHaveLength(1);
+    });
+
+    test('a walk that plans again keeps what became of earlier steps and recounts an open one', () => {
+        const [first, second] = three();
+        const replan = (visited) =>
+            [{ ...first, count: 2, actions: 2 }, { ...second }].filter((s) => !visited.some((v) => v.key === s.key));
+        craftingPlanWalk.start([first, second], CRAFTING_PLAN_STARTER, { replan });
+        press('skip');
+
+        press('back');
+
+        expect(stripText()).toBe('Step 1 of 2: craft 2 X');
+        expect(panel('/a')).toBe('2');
+    });
+});
