@@ -32,7 +32,7 @@ On Iron Cow characters the Consumables panel has a "Plan these" button. It adds 
 
 ### Best zone for combat drops
 
-Items that drop in combat now have a "Best zone" button in the item menu and on materials the Craft Planner is short of. It lists the three fastest zones for your combat loadout, and Fight opens the combat window with the count filled in.
+Items that drop in combat now have a "Best zone" button in the item menu and on materials the Craft Planner is short of. It lists the three fastest zones for your combat loadout, and Fight opens the combat window there, from the planner with the number of fights filled in.
 
 ### Combat Sim opens in your default loadout
 
