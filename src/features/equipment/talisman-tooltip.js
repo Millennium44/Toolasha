@@ -32,7 +32,7 @@ const STYLE_ID = 'toolasha-talisman-tip-style';
 const STYLES = `
 [class*="Talisman_modifierLine"]:has(> .${SCALED_CLASS}) { flex-wrap: wrap; justify-content: flex-end; }
 [class*="Talisman_modifierLine"]:has(> .${SCALED_CLASS}) > [class*="Talisman_label"] { margin-right: auto; }
-.${SCALED_CLASS} { margin-left: 6px; white-space: nowrap; }
+.${SCALED_CLASS} { display: inline-block; margin-left: 6px; white-space: nowrap; text-align: right; font-variant-numeric: tabular-nums; }
 .${FOOTER_CLASS} { margin-top: 6px; padding-top: 4px; border-top: 1px solid rgba(255, 255, 255, 0.25); text-align: left; }
 .${COST_CLASS} { min-height: 1.4em; line-height: 1.4; }
 .${NOTE_CLASS} { opacity: 0.7; line-height: 1.4; }
@@ -62,6 +62,33 @@ function linesOf(tooltip, talisman) {
         return digits && Number(digits[0]) === talisman.modifiers[i]?.grade;
     });
     return agree ? lines : null;
+}
+
+/**
+ * Put each line's belt value after the game's own value. They share one width, so both sets of values line up in
+ * right-aligned columns; a line with no belt value keeps the room empty. Nothing is added when no line has one.
+ * @param {Element[]} lines
+ * @param {Array<string|null>} texts - By line
+ */
+function alignColumn(lines, texts) {
+    // A character more than the longest, for an arrow wider than a digit
+    const width = `${Math.max(0, ...texts.map((text) => text?.length || 0)) + 1}ch`;
+    const any = texts.some(Boolean);
+    lines.forEach((line, i) => {
+        let added = line.querySelector(`.${SCALED_CLASS}`);
+        if (!any) {
+            added?.remove();
+            return;
+        }
+        if (!added) {
+            added = document.createElement('span');
+            added.className = SCALED_CLASS;
+            line.appendChild(added);
+        }
+        const text = texts[i] || '';
+        if (added.textContent !== text) added.textContent = text;
+        if (added.style.minWidth !== width) added.style.minWidth = width;
+    });
 }
 
 /** "Cost to make: ~1.24B", or "at least" when something in it has no price */
@@ -144,23 +171,12 @@ class TalismanTooltip {
 
         const modifierDetailMap = dataManager.getInitClientData?.()?.talismanModifierDetailMap;
         const power = wornTalismanPower();
-        let scaled = false;
-        lines.forEach((line, i) => {
+        const texts = lines.map((_line, i) => {
             const { hrid, grade } = talisman.modifiers[i];
-            const text = scaledLineText(hrid, grade, power, modifierDetailMap);
-            let added = line.querySelector(`.${SCALED_CLASS}`);
-            if (!text) {
-                added?.remove();
-                return;
-            }
-            scaled = true;
-            if (!added) {
-                added = document.createElement('span');
-                added.className = SCALED_CLASS;
-                line.appendChild(added);
-            }
-            if (added.textContent !== text) added.textContent = text;
+            return scaledLineText(hrid, grade, power, modifierDetailMap);
         });
+        const scaled = texts.some(Boolean);
+        alignColumn(lines, texts);
 
         const signature = [talisman.talismanTypeHrid, ...talisman.modifiers.map((m) => `${m.hrid}:${m.grade}`)].join();
         const ask = signature !== state.signature ? talismanCostToMake() : null;

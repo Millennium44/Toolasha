@@ -156,6 +156,17 @@ describe('talisman tooltip', () => {
         expect(second.querySelector('[class^="toolasha-"]')).toBeNull();
     });
 
+    test('belt values share one width, so the columns line up', () => {
+        const lines = [SPEED, { ...SPEED, grade: 1 }, { hrid: '/talisman_modifiers/unknown', grade: 2 }];
+        game.fiber = fibersFor(chatLink(lines));
+        game.onClass(openTooltip(lines));
+        const spans = [...document.querySelectorAll('.toolasha-talisman-tip-scaled')];
+
+        expect(spans).toHaveLength(3);
+        expect(new Set(spans.map((el) => el.style.minWidth)).size).toBe(1);
+        expect(spans[2].textContent).toBe('');
+    });
+
     test('a redraw by the game keeps one footer, at the end, and asks for the cost once', async () => {
         game.fiber = fibersFor(chatLink([SPEED]));
         const tooltip = openTooltip([SPEED]);
