@@ -32,7 +32,7 @@ A talisman ranking measured in combat no longer says you are on a "T0" zone whil
 
 ### Build score counts talismans
 
-Slotted talismans now count in the combat and skiller build scores, yours and other players'. Each is worth its cores plus the average orb cost to roll grades at least as good, whatever its lines are, so scores are higher than before for anyone wearing them.
+Slotted talismans now count in the combat and skiller build scores, yours and other players'. Each is worth its cores plus the average orb cost to roll grades at least as good, whatever its lines are, so scores are higher than before for anyone wearing them. Hovering a score shows it without talismans, for comparing with older ones.
 
 ### Talisman tooltips show the cost to make
 
