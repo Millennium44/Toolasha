@@ -1,0 +1,661 @@
+/**
+ * The Craft Planner window: saved targets, and the gather, craft and obtain lists of `craft-plan.js` for all of them
+ * from one bag. No prices.
+ *
+ * Nothing runs while the window is closed or folded. While it is open the lists are rebuilt at once on a queue,
+ * level, gear or tea change and at most every two seconds on a bag change, leaving the add form alone.
+ */
+
+import config from '../../core/config.js';
+import dataManager from '../../core/data-manager.js';
+import storage from '../../core/storage.js';
+import assetManifest from '../../utils/asset-manifest.js';
+import { registerCommand, unregisterCommand } from '../../utils/command-registry.js';
+import { formatKMB, formatWithSeparator, timeReadable } from '../../utils/formatters.js';
+import { GAME_COLORS, styleGameButton } from '../../utils/game-look.js';
+import { ensureReservationsLoaded, onReservationsChanged } from '../../utils/inventory-reservations.js';
+import { navigateToAction } from '../../utils/item-navigation.js';
+import { hasCoarsePointer, isMobileMode } from '../../utils/mobile.js';
+import { clampPanelToViewport } from '../../utils/panel-geometry.js';
+import { createPanel, panelNote } from '../../utils/simple-panel.js';
+import { buildCraftPlan } from './craft-plan.js';
+import {
+    addTarget,
+    changeCraftTargets,
+    CRAFT_TARGETS_KEY,
+    loadCraftTargets,
+    moveTarget,
+    newTarget,
+    removeTarget,
+    shownTargets,
+} from './craft-targets-store.js';
+
+export const CRAFT_PLANNER_SETTING = 'craftPlanner';
+const COMMAND_NAME = 'Craft Planner';
+/** How often the lists are rebuilt for bag changes alone */
+const BAG_INTERVAL_MS = 2000;
+/** Changes that move the plan at once: the queue, levels, house rooms, gear and teas */
+const NOW_EVENTS = [
+    'actions_updated',
+    'skills_updated',
+    'house_rooms_updated',
+    'consumables_updated',
+    'buffs_updated',
+    'talismans_updated',
+];
+const SUGGESTIONS = 8;
+const SOURCE_NAMES = {
+    coinShop: 'coin shop',
+    tokenShop: 'token shop',
+    taskShop: 'task shop',
+    labyrinthShop: 'labyrinth shop',
+    chest: 'chests',
+    bonusDrop: 'skilling bonus drops',
+    dungeon: 'dungeons',
+    combat: 'combat',
+};
+const QUIET = 'rgba(232, 236, 245, 0.5)';
+
+const amount = (value) => (value < 100000 ? formatWithSeparator(value) : formatKMB(value));
+
+function el(tag, style = {}, text = '') {
+    const node = document.createElement(tag);
+    Object.assign(node.style, style);
+    if (text) node.textContent = text;
+    return node;
+}
+
+function button(label, onClick, { variant = 'quiet', key = null, title = '' } = {}) {
+    const node = el('button', { flex: '0 0 auto' }, label);
+    node.type = 'button';
+    styleGameButton(node, variant, true);
+    if (hasCoarsePointer() || isMobileMode()) Object.assign(node.style, { minWidth: '32px', minHeight: '32px' });
+    if (key) node.dataset.craftKey = key;
+    if (title) node.title = title;
+    node.addEventListener('click', onClick);
+    return node;
+}
+
+function option(label, value) {
+    const node = el('option', {}, label);
+    node.value = value;
+    return node;
+}
+
+function field(tag, key, style = {}) {
+    const node = el(tag, {
+        background: 'rgba(0, 0, 0, 0.25)',
+        color: GAME_COLORS.text,
+        border: `1px solid ${GAME_COLORS.border}`,
+        borderRadius: '4px',
+        padding: '3px 5px',
+        minHeight: hasCoarsePointer() || isMobileMode() ? '32px' : '24px',
+        minWidth: '0',
+        ...style,
+    });
+    node.dataset.panelControl = `craft-${key}`;
+    return node;
+}
+
+const emptyForm = () => ({ kind: 'item', text: '', itemHrid: null, count: '1', roomHrid: '', level: '' });
+
+const craftPlanner = {
+    panel: null,
+    offs: [],
+    generation: 0,
+    timer: null,
+    timerDue: 0,
+
+    initialize() {
+        if (this.panel || !config.getSetting(CRAFT_PLANNER_SETTING)) return;
+        this._reset();
+        this.spriteUrl = null;
+        this.panel = createPanel({
+            id: 'craftPlanner',
+            title: 'Craft Planner',
+            size: {
+                width: Math.min(440, window.innerWidth - 12),
+                height: Math.min(560, window.innerHeight - 80),
+            },
+            // Redrawn on events only
+            refreshMs: 2 ** 31 - 1,
+            draw: (body, panel) => this._draw(body, panel),
+        });
+        registerCommand({
+            name: COMMAND_NAME,
+            hint: 'What to gather and craft for your targets',
+            run: () => {
+                this.panel?.show();
+                this.panel?.expand();
+                clampPanelToViewport(this.panel?.panel);
+            },
+        });
+
+        const listen = (event, handler) => {
+            dataManager.on(event, handler);
+            this.offs.push(() => dataManager.off(event, handler));
+        };
+        for (const event of NOW_EVENTS) listen(event, () => this._touch(0));
+        listen('items_updated', () => {
+            const gear = dataManager.getBuffStateVersion?.() !== this.builtVersion;
+            this._touch(gear ? 0 : BAG_INTERVAL_MS);
+        });
+        listen('market_listings_updated', () => this._touch(BAG_INTERVAL_MS));
+        listen('character_switched', () => this._reset());
+        this.offs.push(onReservationsChanged(() => this._touch(BAG_INTERVAL_MS)));
+        this.offs.push(storage.onWrite((write) => this._onWrite(write)));
+        const shown = () => {
+            if (!document.hidden && this.stale) this._touch(0);
+        };
+        document.addEventListener('visibilitychange', shown);
+        this.offs.push(() => document.removeEventListener('visibilitychange', shown));
+        this._loadSprite();
+    },
+
+    disable() {
+        unregisterCommand(COMMAND_NAME);
+        for (const off of this.offs) off?.();
+        this.offs = [];
+        this.panel?.destroy();
+        this.panel = null;
+        this._reset();
+    },
+
+    /** Forget everything that belongs to one character */
+    _reset() {
+        this.generation += 1;
+        clearTimeout(this.timer);
+        this.timer = null;
+        this.owner = null;
+        this.record = null;
+        this.loadState = 'none';
+        this.unsaved = new Map();
+        this.message = null;
+        this.form = emptyForm();
+        this.addOpen = false;
+        this.targetsOpen = false;
+        this.stale = false;
+        this.lastBuilt = 0;
+        this.planEl = null;
+    },
+
+    async _loadSprite() {
+        const url = await assetManifest.getSpriteUrl('items');
+        this.spriteUrl = url;
+        if (url) this._touch(0);
+    },
+
+    _visible() {
+        return Boolean(this.panel?.isOpen() && !this.panel.isMinimized());
+    },
+
+    /** Rebuild the lists, no sooner than `interval` after the last build */
+    _touch(interval) {
+        if (!this._visible()) return;
+        const due = Math.max(Date.now(), this.lastBuilt + interval);
+        if (this.timer && this.timerDue <= due) return;
+        clearTimeout(this.timer);
+        this.timerDue = due;
+        this.timer = setTimeout(() => {
+            this.timer = null;
+            this._redrawPlan();
+        }, due - Date.now());
+    },
+
+    /** Replace the lists alone, keeping the form, the scroll position and the focused button */
+    _redrawPlan() {
+        if (document.hidden) {
+            this.stale = true;
+            return;
+        }
+        if (!this._visible() || !this.planEl?.isConnected) return;
+        const body = this.planEl.parentElement;
+        const top = body.scrollTop;
+        const focused = this.planEl.contains(document.activeElement) && document.activeElement.dataset.craftKey;
+        const next = this._buildPlan();
+        this.planEl.replaceWith(next);
+        this.planEl = next;
+        body.scrollTop = top;
+        if (focused) next.querySelector(`[data-craft-key="${focused}"]`)?.focus({ preventScroll: true });
+    },
+
+    _onWrite({ storeName, keys, origin } = {}) {
+        if (origin === 'local' || this.loadState !== 'loaded') return;
+        if (storeName && storeName !== 'settings') return;
+        if (keys && !keys.includes(`${CRAFT_TARGETS_KEY}_${this.owner}`)) return;
+        if (this._visible()) this._load({ quiet: true });
+        else this.loadState = 'none';
+    },
+
+    async _load({ quiet = false } = {}) {
+        const who = this.owner;
+        const generation = this.generation;
+        if (!quiet) this.loadState = 'loading';
+        const record = await loadCraftTargets(who);
+        await ensureReservationsLoaded();
+        if (generation !== this.generation || who !== dataManager.getCurrentCharacterId()) return;
+        if (record === null) {
+            // A reread that fails keeps the list already on screen
+            if (quiet) return;
+            this.loadState = 'unreadable';
+        } else {
+            if (quiet && JSON.stringify(record) === JSON.stringify(this.record)) return;
+            this.record = record;
+            this.loadState = 'loaded';
+        }
+        this.panel?.render();
+    },
+
+    /** Save one edit, along with any target whose save failed before */
+    async _change(edit, added = null) {
+        const who = this.owner;
+        const generation = this.generation;
+        const edits = [...this.unsaved.values()].map(addTarget);
+        const record = await changeCraftTargets(who, ...edits, edit);
+        if (generation !== this.generation || who !== dataManager.getCurrentCharacterId()) return;
+        if (record) {
+            this.record = record;
+            this.unsaved.clear();
+            this.message = null;
+        } else {
+            if (added) this.unsaved.set(added.id, added);
+            this.message = added
+                ? 'Not saved: storage could not be written. The target stays here until this page closes.'
+                : 'Not saved: storage could not be written. Nothing was changed.';
+        }
+        this.panel?.render();
+    },
+
+    _targets() {
+        const unsaved = [...this.unsaved.values()].map((target) => ({ ...target, unsaved: true }));
+        return [...shownTargets(this.record), ...unsaved];
+    },
+
+    _draw(body, panel) {
+        if (hasCoarsePointer() || isMobileMode()) {
+            for (const node of panel?.firstElementChild?.querySelectorAll('button') || []) {
+                Object.assign(node.style, { minWidth: '32px', minHeight: '32px' });
+            }
+        }
+        this.planEl = null;
+        const who = dataManager.getCurrentCharacterId();
+        if (!who || !dataManager.getInitClientData()) {
+            body.appendChild(panelNote('Waiting for game data...'));
+            return;
+        }
+        if (who !== this.owner) {
+            this._reset();
+            this.owner = who;
+        }
+        if (this.loadState === 'none') this._load();
+        if (this.loadState === 'loading') {
+            body.appendChild(panelNote('Loading your targets...'));
+            return;
+        }
+        if (this.loadState === 'unreadable') {
+            body.appendChild(panelNote('Your saved targets could not be read. Nothing was changed.'));
+            body.appendChild(
+                button('Try again', () => {
+                    this.loadState = 'none';
+                    this.panel?.render();
+                })
+            );
+            return;
+        }
+
+        if (!isMobileMode() || this.addOpen) body.appendChild(this._buildForm());
+        else {
+            body.appendChild(
+                button(
+                    '+ Add target',
+                    () => {
+                        this.addOpen = true;
+                        this.panel?.render();
+                    },
+                    { variant: 'primary' }
+                )
+            );
+        }
+        if (this.message) {
+            const note = panelNote(this.message);
+            note.style.color = '#f87171';
+            body.appendChild(note);
+        }
+        this.planEl = this._buildPlan();
+        body.appendChild(this.planEl);
+    },
+
+    _buildForm() {
+        const form = this.form;
+        const gameData = dataManager.getInitClientData();
+        const box = el('div', { display: 'flex', flexDirection: 'column', gap: '4px', flex: '0 0 auto' });
+        const row = el('div', { display: 'flex', flexWrap: 'wrap', gap: '4px', alignItems: 'center' });
+        const suggestions = el('div', { display: 'flex', flexDirection: 'column', gap: '2px' });
+        suggestions.dataset.craftSuggestions = 'true';
+        const problem = el('div', { color: QUIET });
+
+        const kind = field('select', 'kind');
+        kind.append(option('Item', 'item'), option('House room', 'house'));
+        kind.value = form.kind;
+        kind.addEventListener('change', () => {
+            form.kind = kind.value;
+            this.panel?.render();
+        });
+        row.appendChild(kind);
+
+        const submit = () => {
+            const fields = this._readForm();
+            if (typeof fields === 'string') {
+                problem.textContent = fields;
+                return;
+            }
+            const target = newTarget(fields);
+            this.form = { ...emptyForm(), kind: form.kind };
+            this.addOpen = false;
+            this.panel?.render();
+            this._change(addTarget(target), target);
+        };
+        const number = (key, value, onInput) => {
+            const input = field('input', key, { width: '56px' });
+            input.type = 'number';
+            input.min = '1';
+            input.value = value;
+            input.addEventListener('input', () => onInput(input.value));
+            input.addEventListener('keydown', (event) => event.key === 'Enter' && submit());
+            return input;
+        };
+
+        if (form.kind === 'item') {
+            const search = field('input', 'search', { flex: '1 1 140px' });
+            search.type = 'text';
+            search.placeholder = 'search items';
+            search.value = form.text;
+            const suggest = () => this._suggest(suggestions, search);
+            search.addEventListener('input', () => {
+                form.text = search.value;
+                form.itemHrid = null;
+                problem.textContent = '';
+                suggest();
+            });
+            search.addEventListener('keydown', (event) => event.key === 'Enter' && submit());
+            suggest();
+            const count = number('count', form.count, (value) => (form.count = value));
+            count.title = 'How many to make';
+            row.append(search, el('span', { color: QUIET }, 'x'), count);
+        } else {
+            const rooms = Object.entries(gameData.houseRoomDetailMap || {}).sort((a, b) =>
+                a[1].name.localeCompare(b[1].name)
+            );
+            const room = field('select', 'room', { flex: '1 1 140px' });
+            for (const [hrid, detail] of rooms) room.append(option(detail.name, hrid));
+            if (!form.roomHrid) form.roomHrid = rooms[0]?.[0] || '';
+            room.value = form.roomHrid;
+            const next = () => (dataManager.getHouseRoomLevel(form.roomHrid) || 0) + 1;
+            const level = number('level', form.level || String(next()), (value) => (form.level = value));
+            level.title = 'Target level';
+            room.addEventListener('change', () => {
+                form.roomHrid = room.value;
+                form.level = '';
+                level.value = String(next());
+            });
+            row.append(room, el('span', { color: QUIET }, 'level'), level);
+        }
+        row.appendChild(button('Add', submit, { variant: 'primary', key: 'add' }));
+        box.append(row, suggestions, problem);
+        return box;
+    },
+
+    /** The item names matching what is typed, as buttons under the search box */
+    _suggest(box, search) {
+        box.replaceChildren();
+        const text = this.form.text.trim().toLowerCase();
+        if (!text || this.form.itemHrid) return;
+        const items = Object.entries(dataManager.getInitClientData().itemDetailMap)
+            .filter(([hrid, item]) => hrid !== '/items/coin' && item.name.toLowerCase().includes(text))
+            .sort(
+                (a, b) =>
+                    b[1].name.toLowerCase().startsWith(text) - a[1].name.toLowerCase().startsWith(text) ||
+                    a[1].name.localeCompare(b[1].name)
+            )
+            .slice(0, SUGGESTIONS);
+        if (!items.length) box.appendChild(panelNote('No item by that name.'));
+        for (const [hrid, item] of items) {
+            const pick = button(item.name, () => {
+                this.form.itemHrid = hrid;
+                this.form.text = item.name;
+                search.value = item.name;
+                box.replaceChildren();
+            });
+            pick.style.textAlign = 'left';
+            box.appendChild(pick);
+        }
+    },
+
+    /** @returns {Object|string} The target the form describes, or what is wrong with it */
+    _readForm() {
+        const form = this.form;
+        const gameData = dataManager.getInitClientData();
+        if (form.kind === 'item') {
+            const text = form.text.trim().toLowerCase();
+            const itemHrid =
+                form.itemHrid ||
+                Object.keys(gameData.itemDetailMap).find(
+                    (hrid) => gameData.itemDetailMap[hrid].name.toLowerCase() === text
+                );
+            const count = Math.floor(Number(form.count));
+            if (!itemHrid) return 'Pick an item from the list.';
+            if (!(count >= 1)) return 'Enter a count of at least 1.';
+            return { type: 'item', itemHrid, count };
+        }
+        const room = gameData.houseRoomDetailMap?.[form.roomHrid];
+        const current = dataManager.getHouseRoomLevel(form.roomHrid) || 0;
+        const most = Math.max(0, ...Object.keys(room?.upgradeCostsMap || {}).map(Number));
+        const targetLevel = Math.floor(Number(form.level || current + 1));
+        if (!room) return 'Pick a house room.';
+        if (current >= most) return `${room.name} is already at its top level.`;
+        if (!(targetLevel > current && targetLevel <= most)) return `Enter a level from ${current + 1} to ${most}.`;
+        return { type: 'house', roomHrid: form.roomHrid, targetLevel };
+    },
+
+    _buildPlan() {
+        const box = el('div', { display: 'flex', flexDirection: 'column', gap: '7px', flex: '0 0 auto' });
+        this.lastBuilt = Date.now();
+        this.builtVersion = dataManager.getBuffStateVersion?.();
+        this.stale = false;
+        const targets = this._targets();
+        if (!targets.length) {
+            box.appendChild(panelNote('No targets yet. Add an item or a house room above.'));
+            return box;
+        }
+        let plan = null;
+        try {
+            plan = buildCraftPlan(targets);
+        } catch (error) {
+            console.error('[CraftPlanner] The plan could not be worked out:', error);
+        }
+        box.appendChild(this._buildTargets(targets, plan));
+        if (!plan) box.appendChild(panelNote('The lists could not be worked out.'));
+        else if (!plan.ready) box.appendChild(panelNote('Waiting for game data...'));
+        else this._buildLists(box, plan);
+        return box;
+    },
+
+    _buildTargets(targets, plan) {
+        const gameData = dataManager.getInitClientData();
+        const list = el('div', { display: 'flex', flexDirection: 'column', gap: '3px' });
+        if (isMobileMode()) {
+            const label = `${targets.length} target${targets.length === 1 ? '' : 's'} ${this.targetsOpen ? '▾' : '▸'}`;
+            list.appendChild(
+                button(
+                    label,
+                    () => {
+                        this.targetsOpen = !this.targetsOpen;
+                        this._redrawPlan();
+                    },
+                    { key: 'fold' }
+                )
+            );
+            if (!this.targetsOpen) return list;
+        }
+        targets.forEach((target, index) => {
+            const row = el('div', { display: 'flex', flexWrap: 'wrap', gap: '4px', alignItems: 'center' });
+            row.dataset.craftTarget = target.id;
+            let label;
+            if (target.type === 'item') {
+                const name = gameData.itemDetailMap[target.itemHrid]?.name || 'Unknown item';
+                row.appendChild(this._icon(target.itemHrid));
+                label = `${name} x${amount(target.count)}`;
+            } else {
+                const name = gameData.houseRoomDetailMap?.[target.roomHrid]?.name || 'Unknown house room';
+                const current = dataManager.getHouseRoomLevel(target.roomHrid) || 0;
+                label = plan?.targets[index]?.done
+                    ? `✓ ${name} ${target.targetLevel}`
+                    : `${name} ${current} > ${target.targetLevel}`;
+            }
+            const text = `${index + 1} ${label}${target.unsaved ? ' (not saved)' : ''}`;
+            row.appendChild(el('span', { flex: '1 1 120px' }, text));
+            const up = button('^', () => this._change(moveTarget(target.id, -1)), {
+                key: `up-${target.id}`,
+                title: 'Move up',
+            });
+            const down = button('v', () => this._change(moveTarget(target.id, 1)), {
+                key: `down-${target.id}`,
+                title: 'Move down',
+            });
+            up.disabled = index === 0 || Boolean(target.unsaved);
+            down.disabled = index === targets.length - 1 || Boolean(target.unsaved);
+            const remove = button(
+                '✕',
+                () => {
+                    if (this.unsaved.delete(target.id)) this.panel?.render();
+                    else this._change(removeTarget(target.id));
+                },
+                { key: `remove-${target.id}`, title: 'Remove' }
+            );
+            row.append(up, down, remove);
+            const unknown = plan?.unknown.find((entry) => entry.index === index);
+            if (unknown) row.appendChild(el('span', { flex: '1 0 100%', color: QUIET }, `Unknown: ${unknown.reason}`));
+            list.appendChild(row);
+        });
+        return list;
+    },
+
+    _buildLists(box, plan) {
+        const gameData = dataManager.getInitClientData();
+        const nameOf = (hrid) => gameData.itemDetailMap[hrid]?.name || hrid.split('/').pop();
+        const needs = (level) =>
+            `needs ${gameData.skillDetailMap?.[level.skillHrid]?.name || level.skillHrid.split('/').pop()} ${level.level}`;
+        const section = (title) => {
+            const node = el('div', {
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '3px',
+                borderTop: `1px solid ${GAME_COLORS.border}`,
+                paddingTop: '5px',
+            });
+            node.dataset.craftSection = title;
+            node.appendChild(el('div', { fontWeight: '600' }, title));
+            box.appendChild(node);
+            return node;
+        };
+        const line = (parent, itemHrid, main, detail, actionHrid) => {
+            const row = el('div', { display: 'flex', flexWrap: 'wrap', gap: '6px', alignItems: 'center' });
+            row.dataset.craftItem = itemHrid;
+            row.appendChild(this._icon(itemHrid));
+            row.appendChild(el('span', { flex: '1 1 110px' }, main[0]));
+            row.appendChild(el('span', {}, main[1]));
+            // A phone keeps name and have/need on one line, with the rest under it
+            const under = el('span', {
+                color: QUIET,
+                ...(isMobileMode() ? { flex: '1 0 100%' } : { flex: '0 1 auto' }),
+            });
+            under.textContent = detail.filter(Boolean).join(' · ');
+            row.appendChild(under);
+            if (actionHrid) {
+                const go = button('Go', () => {
+                    if (!navigateToAction(actionHrid)) under.textContent = 'could not open this action';
+                });
+                go.dataset.craftKey = `go-${actionHrid}`;
+                row.appendChild(go);
+            }
+            parent.appendChild(row);
+        };
+        const counts = (row) => `${amount(row.have)} / ${amount(row.need)}`;
+        const queued = (row) => (row.coming > 0 ? `+${amount(row.coming)} queued` : '');
+
+        if (plan.gather.length) {
+            const list = section('GATHER (have / need)');
+            for (const row of plan.gather) {
+                let state = 'ok';
+                if (row.short > 0) {
+                    if (row.level) state = needs(row.level);
+                    else {
+                        const time = row.seconds === null ? 'time unknown' : timeReadable(row.seconds, { maxUnits: 2 });
+                        state = row.levelUnknown ? `level unknown · ${time}` : time;
+                    }
+                }
+                const open = row.short > 0 && !row.level ? row.actionHrid : null;
+                line(list, row.itemHrid, [nameOf(row.itemHrid), counts(row)], [queued(row), state], open);
+            }
+        }
+        if (plan.steps.length) {
+            const list = section('CRAFT, in order');
+            plan.steps.forEach((step, index) => {
+                const some = (verb, ready) =>
+                    ready >= step.crafts ? `can ${verb}` : `can ${verb} ${amount(ready)} of ${amount(step.crafts)}`;
+                let state = 'waiting for materials';
+                if (step.level) state = needs(step.level);
+                else if (step.startable > 0) state = some('start', step.startable);
+                else if (step.queueable > 0) state = some('queue', step.queueable);
+                line(
+                    list,
+                    step.itemHrid,
+                    [`${index + 1} ${nameOf(step.itemHrid)}`, `x${amount(step.output)}`],
+                    [
+                        state,
+                        step.levelUnknown ? 'level unknown' : '',
+                        step.artisanUnknown ? 'Artisan unknown, counted without it' : '',
+                    ],
+                    step.level ? null : step.actionHrid
+                );
+            });
+        }
+        if (plan.other.length) {
+            const list = section('ALSO NEEDS');
+            for (const row of plan.other) {
+                const sources = [...new Set(row.sources.map((source) => SOURCE_NAMES[source.type]).filter(Boolean))];
+                let from = sources.length ? `from ${sources.join(', ')}` : '';
+                if (row.sourceUnknown) from = 'source unknown';
+                line(
+                    list,
+                    row.itemHrid,
+                    [nameOf(row.itemHrid), counts(row)],
+                    [queued(row), row.short > 0 ? from : 'ok']
+                );
+            }
+        }
+        if (!plan.gather.length && !plan.steps.length && !plan.other.length && !plan.unknown.length) {
+            box.appendChild(panelNote('Nothing to gather or craft: your bag and queue cover these targets.'));
+        }
+        if (plan.endless.length) {
+            const names = [...new Set(plan.endless.map((hrid) => gameData.actionDetailMap[hrid]?.name || hrid))];
+            box.appendChild(panelNote(`Queued without a count, so not counted: ${names.join(', ')}.`));
+        }
+    },
+
+    _icon(itemHrid) {
+        const holder = el('span', { flex: '0 0 16px', height: '16px', display: 'inline-block' });
+        if (!this.spriteUrl) return holder;
+        const ns = 'http://www.w3.org/2000/svg';
+        const svg = document.createElementNS(ns, 'svg');
+        svg.setAttribute('width', '16');
+        svg.setAttribute('height', '16');
+        const use = document.createElementNS(ns, 'use');
+        use.setAttribute('href', `${this.spriteUrl}#${itemHrid.split('/').pop()}`);
+        svg.appendChild(use);
+        holder.appendChild(svg);
+        return holder;
+    },
+};
+
+export default craftPlanner;

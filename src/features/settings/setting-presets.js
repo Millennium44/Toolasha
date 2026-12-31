@@ -123,6 +123,7 @@ const ESSENTIALS = [
     'market_listingPins',
     'enhanceSim_expectedActionsButton',
     'actionQueue',
+    'craftPlanner',
     'actionQueue_compactRows',
     // Tooltips that describe the item rather than price it
     'showConsumTips',
