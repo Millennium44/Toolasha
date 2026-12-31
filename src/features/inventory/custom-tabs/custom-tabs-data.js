@@ -122,6 +122,9 @@ const OWN_FIELDS = [
     'readBooksButton',
 ];
 
+/** @returns {boolean} Whether this is a rule id a tab can store: lowercase letters and dashes, 1 to 32 */
+export const isRuleId = (id) => typeof id === 'string' && /^[a-z-]{1,32}$/.test(id);
+
 /**
  * When a tab's OWN fields last changed: its name, its color and the order of its children.
  *
@@ -470,13 +473,29 @@ function foldItemList(winner, loser, graves, cleared) {
 }
 
 /**
+ * Which of two copies of a tab has the later word on its rule, by `ruleAt` alone (set and clear both write it); equal
+ * dates, which only a hand-made record or two devices in one millisecond have, are told apart by the rule id.
+ *
+ * The rule is not one of the OWN_FIELDS: a build that does not know it copies those, and their date, from one copy
+ * onto another and leaves the rule behind, so their date says nothing about the rule beside it. `rule` and `ruleAt`
+ * are both unknown to such a build and so never come apart.
+ * @returns {?Object} The copy whose rule stands, or null where the two agree
+ */
+function ruleWinner(a, b) {
+    const [atA, atB] = [Number(a.ruleAt) || 0, Number(b.ruleAt) || 0];
+    const [ruleA, ruleB] = [a.rule ?? '', b.rule ?? ''];
+    if (atA === atB && ruleA === ruleB) return null;
+    return atA > atB || (atA === atB && ruleA > ruleB) ? a : b;
+}
+
+/**
  * Merge two copies of one top-level subtree, tab by tab.
  *
  * Each tab's own fields (name, color) and the order of its children come from
  * the copy whose own fields changed last (`ownStampOf`), the `winner` side on a
  * tie, so a rename made on one device survives a sibling, or a child of the same
  * tab, edited later on the other. Everything else (the open state, bindings)
- * follows the newer copy by `updatedAt`. ITEMS are folded from both copies
+ * follows the newer copy by `updatedAt`, except the rule (`ruleWinner`). ITEMS are folded from both copies
  * (`foldItemList`). CHILDREN are unioned by id: the children in the own-newer
  * copy's order, then any child only the other copy has, appended in its order
  * with its whole subtree. A child only one side has
@@ -556,7 +575,15 @@ function mergeSubtree(winner, loser, graves, cleared) {
             !newerKids || children.length !== newerKids.length || children.some((child, i) => child !== newerKids[i]);
         const keepChildren = !newerKids && children.length === 0;
         const ownMoved = ownNewer !== newer;
+        const ruled = ruleWinner(w, l);
+        const ruleMoved = ruled !== null && ruled !== newer;
+        // The copy without the standing rule is no older, so a build that does not know `rule` would keep its own on
+        // that tie and upload it again for good. 1 ms past it, never by the clock: every device computes the same
+        // record, and the older build takes it whole
+        const outdate = ruled !== null && stampOf(ruled === w ? l : w) >= stampOf(ruled);
         if (
+            !ruleMoved &&
+            !outdate &&
             items === newer.items &&
             (keepChildren || !childrenChanged) &&
             !itemsAtChanged &&
@@ -569,7 +596,15 @@ function mergeSubtree(winner, loser, graves, cleared) {
         if (items !== newer.items) next.items = items;
         if (!keepChildren && childrenChanged) next.children = children;
         if (itemsAtChanged) next.itemsUpdatedAt = olderItemsAt;
-        if (orderMoved) {
+        if (ruleMoved) {
+            for (const field of ['rule', 'ruleAt']) {
+                if (Object.hasOwn(ruled, field)) next[field] = ruled[field];
+                else delete next[field];
+            }
+        }
+        if (outdate) next.updatedAt = stampOf(newer) + 1;
+        // Both dates below count only beside the `updatedAt` they were written with
+        if (orderMoved || outdate) {
             next.itemOrderAt = orderStampOf(orderNewer);
             next.itemOrderBase = stampOf(next);
         }
@@ -579,6 +614,8 @@ function mergeSubtree(winner, loser, graves, cleared) {
                 if (Object.hasOwn(ownNewer, field)) next[field] = ownNewer[field];
                 else delete next[field];
             }
+        }
+        if (ownMoved || outdate) {
             next.ownUpdatedAt = ownStampOf(ownNewer);
             next.ownStampBase = stampOf(next);
         }
@@ -1342,6 +1379,10 @@ export function sanitizeImportedConfig(parsed, now = serverNow()) {
                     itemOrderBase: _orderBase,
                     ...fields
                 } = tab;
+                // Its rule date is another config's too
+                delete fields.ruleAt;
+                if (!isRuleId(fields.rule)) delete fields.rule;
+                else fields.ruleAt = now;
                 return {
                     ...fields,
                     id,
@@ -1812,6 +1853,34 @@ export function setTabSellButton(config, tabId, on) {
         else delete result.tab.sellButton;
         stampTab(c, tabId, serverNow(), { own: true, keepOrder: true });
     }
+    return c;
+}
+
+/**
+ * Fill a tab by a mark (stored as `rule`, the rule's id), or by the items the player picked (no field). The picked
+ * items stay stored either way. A tab with loadout bindings keeps filling from them: it cannot take a rule.
+ * @param {Object} config
+ * @param {string} tabId
+ * @param {string|null} ruleId
+ * @returns {Object} new config
+ */
+export function setTabRule(config, tabId, ruleId) {
+    const c = clone(config);
+    const result = _findNode(c.tabs, tabId);
+    if (!result) return c;
+    // A date kept from elsewhere (an older build's import) can be ahead of this device's: the change goes past it
+    const heldRuleAt = result.tab.ruleAt;
+    if (ruleId) {
+        const bound = Object.keys(result.tab.loadoutBindings ?? {}).length > 0;
+        if (bound || !isRuleId(ruleId)) return c;
+        result.tab.rule = ruleId;
+    } else {
+        if (result.tab.rule === undefined) return c;
+        delete result.tab.rule;
+    }
+    stampTab(c, tabId, serverNow(), { keepOrder: true });
+    // Kept by a clear too, so a copy that still holds the rule is known to be behind (`ruleWinner`)
+    result.tab.ruleAt = stampAfter([heldRuleAt], result.tab.updatedAt);
     return c;
 }
 

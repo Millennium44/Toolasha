@@ -14,6 +14,10 @@ After the normal steps, the Queue alchemy box fills your free queue slots with t
 
 Items you do not have fold into one line under the buttons; press it for the names. The queue slots line sits beside the step.
 
+### Custom inventory tabs that fill themselves
+
+A custom tab can now fill by mark instead of by hand: when a companion script on the page marks items, set the tab's new Fill choice to one of its marks and those items show there while they are marked. The higher tab still wins, and the tab's buttons only touch what it shows.
+
 ### Small fixes on the craft panel, Bulk Sell and the gold panel
 
 - Picking another copy in a craft's upgrade slot, such as a +2 you hold, now updates Missing Mats, the Required and Missing lines and the cost at once.

@@ -1674,6 +1674,18 @@ describe('the walk', () => {
             expect(text()).toContain('After the last step that fits: about 16 marked left');
         });
 
+        test('no further round for an item that has left its tab', async () => {
+            state.settings.inventoryTabs_alchemyQueueRepeat = true;
+            state.characterData = { characterInfo: { actionQueueCap: 8 } };
+            let gone = false;
+            walk.start({ tabName: 'T', entries: [CRYSTAL, GEM], allows: (hrid) => !(gone && hrid === CRYSTAL) });
+            await vi.advanceTimersByTimeAsync(600);
+            expect(extras()).toContain(`${CRYSTAL} 2`);
+            gone = true;
+            press('skip');
+            expect(extras().filter((entry) => entry.startsWith(CRYSTAL))).toEqual([]);
+        });
+
         test('no further round without a free slot, and one once a slot frees up', async () => {
             await start(2);
             expect(extras()).toEqual([]);
@@ -2915,5 +2927,17 @@ describe('real buyers', () => {
         expect(note()).toBeNull();
         walk.reset();
         expect(state.priceListeners.size).toBe(others);
+    });
+});
+
+describe('a walk told what its tab still holds', () => {
+    test('an item that left the tab while its step was up is not queued', async () => {
+        let held = true;
+        walk.start({ tabName: 'Transmute', entries: [CRYSTAL], allows: () => held });
+        await vi.advanceTimersByTimeAsync(600);
+        held = false;
+        press('queue');
+        await vi.advanceTimersByTimeAsync(0);
+        expect(clickThroughReact).not.toHaveBeenCalled();
     });
 });
