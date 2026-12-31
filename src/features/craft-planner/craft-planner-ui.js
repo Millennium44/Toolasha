@@ -286,7 +286,7 @@ const craftPlanner = {
     /** Targets whose done mark is being written */
     marking: new Set(),
     /** Targets a "Plan" press is still saving, by character and what they ask for */
-    adding: new Set(),
+    adding: new Map(),
     /** `planItem` calls still saving, so a second press answers with the first one's target */
     pendingItems: new Map(),
     /** Lower starts not saved yet, by character then target: `{start, startAt}` */
@@ -344,6 +344,7 @@ const craftPlanner = {
         listen('items_updated', () => {
             const gear = dataManager.getBuffStateVersion?.() !== this.builtVersion;
             this._touch(gear ? 0 : BAG_INTERVAL_MS, SETTLE_MS);
+            this._settleSoon();
         });
         listen('market_listings_updated', () => this._touch(BAG_INTERVAL_MS, SETTLE_MS));
         listen('character_switching', () => {
@@ -414,6 +415,9 @@ const craftPlanner = {
         this.lowTimer = null;
         clearTimeout(this.timer);
         this.timer = null;
+        clearTimeout(this.settleTimer);
+        this.settleTimer = null;
+        this.lastSettled = 0;
         this.owner = null;
         this.record = null;
         this.loadState = 'none';
@@ -658,7 +662,7 @@ const craftPlanner = {
                 this.panel.render();
                 return;
             }
-            this.adding.add(key);
+            const release = this._claim(key);
             try {
                 if (ask.type === 'shrine') fields.pays = await this._shrinePays(ask, who);
                 const target = newTarget(fields);
@@ -670,7 +674,7 @@ const craftPlanner = {
                 addedId = target.id;
                 await this._change(addTargetOnce(target, met), target);
             } finally {
-                this.adding.delete(key);
+                release();
             }
             if (stale()) return;
         }
@@ -717,8 +721,6 @@ const craftPlanner = {
         if (!this.panel || !who || !inventory || !asksFor(itemHrid, count)) return null;
         const key = `${who}|item|${itemHrid}`;
         if (this.pendingItems.has(key)) return this.pendingItems.get(key);
-        // A "Plan" press is saving the same
-        if (this.adding.has(key)) return null;
         // What is held now, before anything is waited for
         const start = unenhancedHeld(inventory, { worn: true }).get(itemHrid) || 0;
         const saving = this._saveItem(who, key, { type: 'item', itemHrid, count, mode: 'more', start });
@@ -738,22 +740,33 @@ const craftPlanner = {
         const generation = this.generation;
         const stale = () => generation !== this.generation || who !== dataManager.getCurrentCharacterId();
         await this.loading;
+        // A "Plan" press is saving the same: its target is the answer
+        await this.adding.get(key);
         if (stale() || this.loadState !== 'loaded') return null;
 
         const met = this._metIds(fields);
         const saved = () => this._targets().find((target) => asksSame(target, fields, met));
         const answer = (target, added) => ({ id: target.id, added, count: target.count });
         const found = saved();
-        // One that could not be written is on screen only: nothing is saved
-        if (found) return found.unsaved ? null : answer(found, false);
+        if (found && !found.unsaved) return answer(found, false);
+        // One a "Plan" press could not write is on screen only: written now, if storage takes it
+        if (found) {
+            await this._change(() => {});
+            return this._unsaved(who).has(found.id) ? null : answer(found, true);
+        }
         const target = newTarget(fields);
-        this.adding.add(key);
+        const release = this._claim(key);
         try {
             await this._change(addTargetOnce(target, met), target);
         } finally {
-            this.adding.delete(key);
+            release();
         }
-        if (this._unsaved(who).has(target.id)) return null;
+        // Answered as not saved, so it is not kept to be written later either
+        if (this._unsaved(who).delete(target.id)) {
+            this.message = null;
+            this._render();
+            return null;
+        }
         // Saved for the character who pressed, whoever is shown by now
         if (stale()) return answer(target, true);
         const kept = saved();
@@ -829,20 +842,24 @@ const craftPlanner = {
         if (!this.panel) return { started: false, why: 'off' };
         if (!this._ready()) return { started: false, why: 'not-loaded' };
         // A walk already running is the player's: it is never replaced from outside
-        return craftingPlanWalk.active ? { started: false, why: 'busy' } : null;
+        if (craftingPlanWalk.active) return { started: false, why: 'busy' };
+        return dataManager.getInventory() ? null : { started: false, why: 'not-loaded' };
     },
 
     _walkFor(targets, buys, { onEnd } = {}) {
         if (!walkSteps(targets(), [], null, buys()).length) return { started: false, why: 'nothing' };
         if (!startCraftWalk(targets, buys, { onEnd })) return { started: false, why: 'busy' };
-        this._makeWayForWalk(this.owner);
+        // The walk is running whatever becomes of the window
+        this._answer(() => this._makeWayForWalk(this.owner), null);
         return { started: true, why: null };
     },
 
     /**
      * What a walk of one craft would do now. Changes nothing.
-     * @returns {{steps: number, buy: Array<{itemHrid: string, short: number}>}|null} `steps`: how many the walk could
-     *   queue now. `buy`: what it is short of and cannot gather or make. Null while not loaded
+     * @returns {{steps: number, buy: Array<{itemHrid: string, short: number}>,
+     *   why: 'level'|'endless'|'queued'|null}|null} `steps`: how many the walk could queue now. `buy`: what it is short
+     *   of and cannot gather or make. `why` there is no step, where the plan says: a level too low, an endless row in
+     *   front, or everything queued already. Null while not loaded
      */
     previewItem(itemHrid, count) {
         return this._answer(() => this._previewItem(itemHrid, count), null);
@@ -855,8 +872,17 @@ const craftPlanner = {
         const buys = boughtItems(this.record);
         const plan = buildCraftPlan([target], undefined, { buys });
         if (!plan.ready) return null;
+        const steps = walkSteps([target], [], null, buys).length;
+        const rows = [...plan.steps, ...plan.gather];
+        let why = null;
+        if (!steps) {
+            if (rows.some((row) => row.level)) why = 'level';
+            else if (plan.steps.some((row) => row.behind)) why = 'endless';
+            else if (!plan.steps.length && plan.targets[0]?.covered) why = 'queued';
+        }
         return {
-            steps: walkSteps([target], [], null, buys).length,
+            steps,
+            why,
             buy: [...plan.buy, ...plan.other]
                 .filter((row) => row.short > 0 && row.itemHrid !== '/items/coin')
                 .map(({ itemHrid: hrid, short }) => ({ itemHrid: hrid, short })),
@@ -902,6 +928,19 @@ const craftPlanner = {
 
     _pick(id, creditHrid, pick) {
         this._editTarget(id, (target) => withPick(target, creditHrid, pick), setPick(id, creditHrid, pick));
+    },
+
+    /**
+     * Mark a target as being saved, for a second press to see or wait for.
+     * @returns {() => void} Says the save is over
+     */
+    _claim(key) {
+        let over;
+        this.adding.set(key, new Promise((resolve) => (over = resolve)));
+        return () => {
+            this.adding.delete(key);
+            over();
+        };
     },
 
     /** Saved "more" targets of the item that are met, whether or not they are marked yet */
@@ -1649,9 +1688,49 @@ const craftPlanner = {
         };
     },
 
+    /** A bag change: look at the "more" targets soon, at most every few seconds */
+    _settleSoon() {
+        if (this.settleTimer) return;
+        const wait = Math.max(SETTLE_MS, this.lastSettled + BAG_INTERVAL_MS - Date.now());
+        this.settleTimer = setTimeout(() => {
+            this.settleTimer = null;
+            this._settleUnseen();
+        }, wait);
+    },
+
     /**
-     * Take what this build found about the "more" targets. A met one is saved at once; a lower start is kept here and
-     * saved at most once a minute. Only a window being drawn does this.
+     * With no window on screen to do it, remember what the bag now says about the "more" targets: one met and then
+     * used up would otherwise read as never made. Draws nothing. The targets are read once if they are not held yet.
+     */
+    async _settleUnseen() {
+        const who = dataManager.getCurrentCharacterId();
+        if (!this.panel || !who || !dataManager.getInitClientData()) return;
+        if (this._visible() && !document.hidden) return;
+        try {
+            if (who !== this.owner) {
+                this._reset();
+                this.owner = who;
+            }
+            this.lastSettled = Date.now();
+            if (this.loadState === 'none') {
+                this.loading = this._load();
+                await this.loading;
+                // Left for the window to try again, which says so
+                if (this.loadState === 'unreadable') this.loadState = 'none';
+            }
+            if (who !== this.owner || this.loadState !== 'loaded') return;
+            const targets = this._targets();
+            if (!targets.some((target) => target.mode === 'more' && !target.doneAt && !target.unsaved)) return;
+            const plan = buildCraftPlan(targets, undefined, { buys: boughtItems(this.record) });
+            if (plan.ready) this._settle(targets, plan);
+        } catch (error) {
+            console.error('[CraftPlanner] The bag change could not be taken in:', error);
+        }
+    },
+
+    /**
+     * Take what a plan found about the "more" targets. A met one is saved at once; a lower start is kept here and
+     * saved at most once a minute. A window being drawn does this, and {@link _settleUnseen} when none is.
      */
     _settle(targets, plan) {
         const who = this.owner;

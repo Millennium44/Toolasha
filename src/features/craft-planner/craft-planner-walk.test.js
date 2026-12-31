@@ -70,8 +70,9 @@ vi.mock('../../core/data-manager.js', () => ({
         getHouseRooms: () => new Map(),
         getActionDrinkSlots: () => [],
         getSkills: () => ['crafting', 'woodcutting'].map((name) => ({ skillHrid: `/skills/${name}`, level: 1 })),
-        on: (event, handler) => game.events.set(event, handler),
-        off: (event) => game.events.delete(event),
+        // Every listener of an event, as the game's: the walk must not take the planner's place
+        on: (event, handler) => game.events.set(event, (game.events.get(event) || new Set()).add(handler)),
+        off: (event, handler) => game.events.get(event)?.delete(handler),
     },
 }));
 vi.mock('../../core/config.js', () => ({
@@ -108,6 +109,7 @@ vi.mock('../../core/storage.js', () => ({
         setJSON: async () => true,
         tryGet: async (key) => ({ found: game.stored.has(key), value: structuredClone(game.stored.get(key)) }),
         update: async (key, mutate) => {
+            if (game.writeFails) return { written: false };
             const next = mutate(structuredClone(game.stored.get(key)));
             if (next !== undefined) game.stored.set(key, next);
             return { written: true };
@@ -148,13 +150,14 @@ const strip = () =>
     document.getElementById('mwi-crafting-walk-strip')?.querySelector('[data-role="label"]').textContent;
 const press = (label) => button(label).click();
 const settle = () => vi.advanceTimersByTimeAsync(0);
+const emit = (event, data) => [...(game.events.get(event) || [])].forEach((handler) => handler(data));
 
 /** The player's press on the game's own button: the row lands, data-manager first */
 async function queue(actionHrid, maxCount) {
     const row = { id: game.actions.length + 1, ordinal: game.actions.length, actionHrid };
     Object.assign(row, { hasMaxCount: maxCount !== null, maxCount: maxCount ?? 0, currentCount: 0 });
     game.actions.push(row);
-    game.events.get('actions_updated')?.({ endCharacterActions: [row] });
+    emit('actions_updated', { endCharacterActions: [row] });
     game.socket.get('actions_updated')?.({ endCharacterActions: [row] });
     await settle();
 }
@@ -244,7 +247,7 @@ describe('the hook for another script', () => {
     it.each([
         ['finished', () => [press('Skip'), press('Skip')], 'Nothing queued'],
         ['stopped', () => press('Stop'), ''],
-        ['a character change', () => game.events.get('character_switching')?.(), 'Character switched'],
+        ['a character change', () => emit('character_switching'), 'Character switched'],
         ['the planner switched off', () => craftPlanner.disable(), ''],
         ['another walk', () => craftingPlanWalk.start([{ key: 'x', kind: 'craft', actionHrid: '/a', label: 'x' }]), ''],
     ])('tells the caller once how its walk ended: %s', async (_case, end, line) => {
@@ -308,13 +311,62 @@ describe('the hook for another script', () => {
         ]);
     });
 
+    /** The bag changes, the window closed all along */
+    async function bag(counts) {
+        Object.assign(game, counts);
+        emit('items_updated', {});
+        await vi.advanceTimersByTimeAsync(5000);
+    }
+
+    it.each([
+        ['made and then used', 0, [{ lumber: 4 }, { lumber: 0 }]],
+        ['made after the copies held at the add were used', 10, [{ lumber: 0 }, { lumber: 4 }]],
+    ])('remembers a target done with the window closed: %s', async (_case, held, changes) => {
+        game.stored.set('craftPlannerTargets_c1', undefined);
+        game.lumber = held;
+        craftPlanner.initialize();
+        await settle();
+        craftPlanner.panel.hide();
+        const { id } = await hook.planItem(lumber, 4);
+
+        for (const change of changes) await bag(change);
+
+        expect(saved()[0].doneAt).toBeDefined();
+        expect(hook.targetsState([id])[0].done).toBe(true);
+        expect(hook.walkTargets([id])).toEqual({ started: false, why: 'nothing' });
+    });
+
+    it('saves on the next call after a write that failed, and keeps nothing for later meanwhile', async () => {
+        game.stored.set('craftPlannerTargets_c1', undefined);
+        craftPlanner.initialize();
+
+        game.writeFails = true;
+        expect(await hook.planItem(lumber, 4)).toBeNull();
+        game.writeFails = false;
+
+        expect(await hook.planItem(lumber, 4)).toMatchObject({ added: true });
+        expect(saved()).toHaveLength(1);
+    });
+
+    it('waits for the Plan press saving the same item and answers its target', async () => {
+        game.stored.set('craftPlannerTargets_c1', undefined);
+        craftPlanner.initialize();
+
+        const pressed = craftPlanner.planTarget({ type: 'item', itemHrid: lumber, count: 4 });
+        const asked = hook.planItem(lumber, 4);
+        await pressed;
+
+        expect(await asked).toEqual({ id: saved()[0].id, added: false, count: 4 });
+        expect(saved()).toHaveLength(1);
+    });
+
     it('says why nothing is walked, and previews without changing anything', async () => {
         expect(hook.walkItem(lumber, 4)).toEqual({ started: false, why: 'off' });
         await open();
         const before = record();
 
         game.logs = 0;
-        expect(hook.previewItem(lumber, 4)).toEqual({ steps: 2, buy: [] });
+        expect(hook.previewItem(lumber, 4)).toEqual({ steps: 2, why: null, buy: [] });
         game.logs = 16;
         expect(hook.walkItem(lumber, 4)).toEqual({ started: true, why: null });
         expect(hook.walkItem(lumber, 4)).toEqual({ started: false, why: 'busy' });
