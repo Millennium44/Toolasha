@@ -6,10 +6,20 @@
  * The harness is the one `sim-editor.test.js` uses, cut down to a party of three.
  */
 
-import { describe, test, expect, beforeEach, vi } from 'vitest';
+import { describe, test, it, expect, beforeEach, vi } from 'vitest';
 import { resetSpriteSheetCache } from '../../utils/overlay-format.js';
 
-const game = vi.hoisted(() => ({ charId: 'me', members: [], missing: [], builds: [], nextRoster: null, loadouts: [] }));
+const game = vi.hoisted(() => ({
+    charId: 'me',
+    members: [],
+    missing: [],
+    builds: [],
+    nextRoster: null,
+    loadouts: [],
+    late: null,
+    saved: {},
+    hold: null,
+}));
 
 vi.mock('../../core/data-manager.js', () => ({
     default: {
@@ -55,7 +65,10 @@ vi.mock('../combat/loadout-snapshot.js', () => ({
     default: { getAllSnapshots: () => [], resolveEquipment: () => [] },
 }));
 vi.mock('../../utils/character-key.js', () => ({
-    readScoped: async (base, store, fallback = null) => fallback,
+    readScoped: async (base, store, fallback = null) => {
+        await game.hold;
+        return game.saved[base] ?? fallback;
+    },
     writeScoped: async () => true,
 }));
 vi.mock('../../utils/bundle-bridge.js', async (importOriginal) => ({
@@ -67,6 +80,7 @@ vi.mock('../../utils/bundle-bridge.js', async (importOriginal) => ({
         getAllSnapshots: () => game.loadouts,
         getSnapshotById: () => null,
         resolveEquipment: () => [],
+        ...game.late,
     }),
 }));
 vi.mock('../../utils/view-loadout.js', () => ({
@@ -152,6 +166,9 @@ beforeEach(() => {
     game.missing = [];
     game.builds = [];
     game.loadouts = [];
+    game.late = null;
+    game.saved = {};
+    game.hold = null;
 });
 
 describe('open with only you', () => {
@@ -239,6 +256,39 @@ describe('open with only you', () => {
         expect(names(editor)).toEqual(['Milkman', 'Partner', 'Third']);
         expect(editor.getSelectedLoadoutName()).toBe('Tank');
         expect(editor.getEditedDTOs().player1.equipment).toHaveProperty('/equipment_types/main_hand');
+    });
+
+    it.each([
+        { restore: "the setting's loadout, loaded late", saved: {} },
+        { restore: 'the remembered pick', saved: { simEditorLoadoutName: 'Tank' } },
+    ])("$restore goes on this character while a party member's tab is open", async ({ saved }) => {
+        const tank = { name: 'Tank', actionTypeHrid: '/action_types/combat' };
+        const spy = vi
+            .spyOn(config, 'getSettingValue')
+            .mockImplementation((key, fallback) => (key === 'combatSim_defaultLoadout' ? 'Tank' : fallback));
+        let loaded;
+        const wait = new Promise((resolve) => (loaded = resolve));
+        game.late = { snapshotsReady: false, whenReady: () => wait };
+        const { el, editor } = await open({ setting: false });
+        const late = !saved.simEditorLoadoutName;
+        let restoring;
+        if (!late) {
+            game.saved = saved;
+            game.loadouts = [tank];
+            game.hold = wait;
+            restoring = editor._restoreLoadoutMemory();
+        }
+
+        el.querySelector('[data-edit-tab="player2"]').click();
+        game.loadouts = [tank];
+        loaded(true);
+        await restoring;
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        spy.mockRestore();
+
+        expect(editor.getEditedDTOs().player1.equipment).toHaveProperty('/equipment_types/main_hand');
+        expect(editor.getEditedDTOs().player2.equipment).toEqual({});
+        expect(editor.getActiveEditPlayer()).toBe('player2');
     });
 
     test('a new editor (page reload, character switch) starts with only you again', async () => {

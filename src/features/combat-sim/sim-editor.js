@@ -1138,9 +1138,28 @@ export class SimEditor {
             // By id first, so the second of two same-named loadouts comes back as itself; by name when there is
             // no id (memory from an older build) or the id no longer names a loadout of that name
             const byId = typeof savedId === 'string' && savedId ? this._snapshotById(savedId) : null;
-            this.applyLoadoutByName(byId && byId.name === saved ? byId : saved);
+            this._onOwnTab(() => this.applyLoadoutByName(byId && byId.name === saved ? byId : saved));
         } catch (error) {
             console.error('[SimEditor] Failed to restore the loadout selection:', error);
+        }
+    }
+
+    /**
+     * Run a loadout apply on this character's own player, whatever tab is shown: the restores wait on reads, and a
+     * party member's tab opened meanwhile is where an apply would otherwise land.
+     * @private
+     * @param {() => boolean} apply
+     * @returns {boolean} What `apply` returns
+     */
+    _onOwnTab(apply) {
+        const shown = this._activeEditPlayer;
+        if (!this._selfHrid || shown === this._selfHrid) return apply();
+        this._activeEditPlayer = this._selfHrid;
+        try {
+            return apply();
+        } finally {
+            this._activeEditPlayer = shown;
+            this.renderEditor();
         }
     }
 
@@ -1155,7 +1174,7 @@ export class SimEditor {
         const store = loadoutSnapshot() || bundledLoadoutSnapshot;
         const putOn = () => {
             const snap = savedCombatLoadout(store.getAllSnapshots?.(), name);
-            return Boolean(snap) && this.applyLoadoutByName(snap, { remember: false });
+            return Boolean(snap) && this._onOwnTab(() => this.applyLoadoutByName(snap, { remember: false }));
         };
         if (!putOn() && store.snapshotsReady === false && store.whenReady) this._applyWhenLoaded(store, putOn);
     }

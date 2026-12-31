@@ -9266,26 +9266,14 @@ class CombatSimUI {
                 const runsPerHour = (runs || 0) / simHours;
                 const deathsPerHour = (simResult.deaths?.[playerHrid] || 0) / simHours;
 
-                let profitPerHour = 0;
-                let costPerHour = 0;
-                try {
-                    const revenue = calculateSimRevenue(simResult, gameData, playerHrid, simHours, {
-                        ...(saleTaxRate != null ? { saleTaxRate } : {}),
-                    });
-                    profitPerHour = revenue.netPerHour;
-                    costPerHour = revenue.costPerHour;
-                } catch {
-                    // Revenue may not be available
-                }
-
-                const costPerDrop = itemsPerHour > 0 ? costPerHour / itemsPerHour : 0;
+                // Kept with the row so rows shown again later can be priced again
+                const priced = { simResult, gameData, playerHrid, simHours, saleTaxRate };
 
                 return {
                     zone,
                     itemsPerHour,
-                    profitPerHour,
-                    costPerHour,
-                    costPerDrop,
+                    ...this._priceSeekRow(priced, itemsPerHour),
+                    priced,
                     isDungeon,
                     runsPerHour,
                     deathsPerHour,
@@ -9294,6 +9282,27 @@ class CombatSimUI {
             .filter(Boolean);
 
         return { entries, results, soloed, leftOut };
+    }
+
+    /**
+     * A Seek row's money figures at the current pricing
+     * @returns {{profitPerHour: number, costPerHour: number, costPerDrop: number}}
+     * @private
+     */
+    _priceSeekRow({ simResult, gameData, playerHrid, simHours, saleTaxRate }, itemsPerHour) {
+        let profitPerHour = 0;
+        let costPerHour = 0;
+        try {
+            const revenue = calculateSimRevenue(simResult, gameData, playerHrid, simHours, {
+                ...(saleTaxRate != null ? { saleTaxRate } : {}),
+            });
+            profitPerHour = revenue.netPerHour;
+            costPerHour = revenue.costPerHour;
+        } catch {
+            // Revenue may not be available
+        }
+        const costPerDrop = itemsPerHour > 0 ? costPerHour / itemsPerHour : 0;
+        return { profitPerHour, costPerHour, costPerDrop };
     }
 
     /**
@@ -9483,10 +9492,11 @@ class CombatSimUI {
         if (this.isRunning || this._runStarting) return 'A simulation is running. Try again when it finishes.';
         if (!this.openSeek(itemHrid)) return 'The Combat Simulator could not be opened.';
         if (!rows.length) return '';
-        this._seekResults = rows;
+        // The box may have kept these since before a price or pricing setting changed
+        this._seekResults = rows.map((row) => ({ ...row, ...this._priceSeekRow(row.priced, row.itemsPerHour) }));
         this._seekSortCol = 'itemsPerHour';
         this._seekSortAsc = false;
-        this._displaySeekResults(rows, itemName, itemHrid);
+        this._displaySeekResults(this._seekResults, itemName, itemHrid);
         this._setStatus(
             `Best zone run for ${itemName} (gear: ${gearName}). Seek again to use the Configure tab's build.`
         );

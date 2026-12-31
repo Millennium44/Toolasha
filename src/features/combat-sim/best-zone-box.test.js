@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
     sweeps: 0,
     hold: null,
     cancels: 0,
+    net: 0,
     opened: [],
 }));
 
@@ -24,7 +25,7 @@ vi.mock('./combat-sim-adapter.js', async (importOriginal) => ({
     getCommunityBuffs: () => [],
     getZonesThatDropItem: () => [{ zoneHrid: '/actions/combat/a', difficultyTier: 2, name: 'Alpha' }],
     calculateExpectedDrops: (sim) => new Map([['/items/fang', sim.items]]),
-    calculateSimRevenue: () => ({ netPerHour: 0, costPerHour: 0 }),
+    calculateSimRevenue: () => ({ netPerHour: mocks.net, costPerHour: mocks.net }),
 }));
 vi.mock('./all-zones-runner.js', async (importOriginal) => ({
     ...(await importOriginal()),
@@ -65,7 +66,7 @@ function menuFor(item) {
 }
 
 beforeEach(() => {
-    Object.assign(mocks, { sims: [sim()], sweeps: 0, hold: null, cancels: 0, opened: [] });
+    Object.assign(mocks, { sims: [sim()], sweeps: 0, hold: null, cancels: 0, opened: [], net: 0 });
     mocks.gameData = { actionDetailMap: {}, combatMonsterDetailMap: {}, itemDetailMap: {} };
     vi.spyOn(config, 'getSetting').mockReturnValue(true);
     vi.spyOn(loadoutSnapshot, 'whenReady').mockResolvedValue(true);
@@ -144,8 +145,11 @@ describe('the run', () => {
         combatSimUI.buildPanel();
         combatSimUI.openBestZone('/items/fang');
         await flush();
+        // Prices move while the box is up
+        mocks.net = 80;
         press('more');
 
+        expect(combatSimUI._seekResults[0]).toMatchObject({ profitPerHour: 80, costPerHour: 80, costPerDrop: 2 });
         expect(box()).toBeNull();
         expect(mocks.sweeps).toBe(1);
         expect(document.body.textContent).toContain('Best zone run for Fang');
