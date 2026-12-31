@@ -319,6 +319,9 @@ const KNOWN_SAFE = {
     'src/features/ironcow/ironcow-queue-walk.js#craftingPlanWalk':
         'Same shape: `startQueueWalk()` hands the shared walk one batch of steps to run, and `start()` ' +
         're-subscribes for itself; the lifecycle stays with `crafting-plan/index.js`.',
+    'src/features/craft-planner/craft-planner-walk.js#craftingPlanWalk':
+        'Same shape: `startCraftWalk()` hands the shared walk its steps, the walk ends itself on `character_switching`, ' +
+        'and the planner’s `disable()` ends its own walk through `stopCraftWalk()`.',
     'src/features/house/house-panel-observer.js#houseCostCalculator':
         'A pure costing helper in `utils/`: its `initialize()` only warms market data behind a `marketReady` ' +
         'flag, and it has no teardown to call because it registers nothing and holds no character state.',

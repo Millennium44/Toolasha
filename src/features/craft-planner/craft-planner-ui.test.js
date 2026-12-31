@@ -532,6 +532,14 @@ describe('the window', () => {
         ['an unreadable record', () => (game.unreadable = true), 'could not be read'],
         ['nothing left to do', () => save(target('a')), 'Nothing to gather or craft'],
         [
+            'only done targets',
+            () => {
+                save(target('a'));
+                game.plan = () => ({ ...emptyPlan(), targets: [{ index: 0, done: true }] });
+            },
+            'All targets are done.',
+        ],
+        [
             'a game that is not loaded',
             () => {
                 save(target('a'));

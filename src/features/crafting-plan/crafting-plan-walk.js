@@ -24,6 +24,10 @@
  * the named item is in the slot: a count typed against the wrong item is a count
  * the player did not ask for, and the press that follows it is theirs.
  *
+ * The arrows on the bar go back and forward between the steps. A step shown again is opened as it was the first
+ * time, except one that is already queued, which types no count. A row that arrives is credited to its own step,
+ * shown or not, and the walk ends only when no step is left open.
+ *
  * The walk lives in memory only: a reload ends it, a character switch ends it,
  * and Stop ends it. Nothing about it is written anywhere.
  */
@@ -39,7 +43,7 @@ import { readAlchemyTabType } from '../alchemy/alchemy-tabs.js';
 import { hasCoarsePointer, isMobileMode } from '../../utils/mobile.js';
 import { makeDraggable } from '../../utils/floating-panel.js';
 import { clampPanelToViewport, clearPosition, restoreGeometry, saveGeometry } from '../../utils/panel-geometry.js';
-import { registerFloatingPanel, unregisterFloatingPanel } from '../../utils/panel-z-index.js';
+import { bringPanelToFront, registerFloatingPanel, unregisterFloatingPanel } from '../../utils/panel-z-index.js';
 import { navigateToMarketplace } from '../../utils/marketplace-tabs.js';
 import { cannotBuy } from '../../utils/ironcow-valuation.js';
 import { leafSource } from './leaf-source.js';
@@ -440,6 +444,23 @@ function queuedMore(step) {
     return perAction > 1 ? `${verb}${step.itemName}, count ${count}` : `${verb}${count} × ${step.itemName}`;
 }
 
+/** Still to be queued or skipped */
+const isOpen = (step) => !step.done && !step.skipped && !step.passed;
+
+/** What a walk leaves on its steps; a walk of the same objects starts without any of it */
+const WALK_FLAGS = [
+    'lead',
+    'done',
+    'skipped',
+    'passed',
+    'visited',
+    'unopenable',
+    'gatherQueued',
+    'alreadyQueued',
+    'nothingNow',
+    'unseenWarn',
+];
+
 /** Human wording for one step, e.g. `craft 40 Rough Leather`. */
 function stepLabel(step) {
     const verb = step.kind === 'craft' ? 'craft' : step.getVerb?.toLowerCase() || 'buy';
@@ -450,6 +471,10 @@ function stepLabel(step) {
     const warn = step.warn ? ` ⚠ ${step.warn}` : '';
     // A step that has been queued has nothing left to press: it says so, and keeps any warning in view
     if (step.done) return `${step.kind === 'craft' ? 'Queued' : 'Done'} ✓ ${queuedMore(step) || base}${warn}`;
+    if (step.nothingNow) {
+        return `${step.gather ? 'gather' : verb} ${step.itemName}: nothing more of it can be queued now${warn}`;
+    }
+    if (step.alreadyQueued) return `${base}, already queued${warn}`;
     // The count box, said truthfully for the steps that type one: "filled" only when the box was read back showing it
     const countNote =
         step.verifyCount && step.actions > 0
@@ -491,6 +516,8 @@ class CraftingPlanWalk {
         /** @type {Array<Object>} */
         this.steps = [];
         this.index = 0;
+        /** The farthest step shown so far: every step up to it has been visited */
+        this.reached = 0;
         this.active = false;
         /** What the inventory must reach before a buy step is satisfied */
         this.buyTarget = 0;
@@ -536,8 +563,9 @@ class CraftingPlanWalk {
      * navigates anywhere for it — early enough that a caller can reserve the
      * step's materials against the inventory ledger before the player is put in
      * front of the button that spends them. Set it to a function immediately
-     * before {@link start}; it is never called twice for the same visit to a
-     * step, and a throw from it is logged and does not stop the walk.
+     * before {@link start}; it is called once each time a step is shown (again
+     * when an arrow goes back to it), so it has to be safe to repeat, and a
+     * throw from it is logged and does not stop the walk.
      *
      * Owned by ONE walk. The walk is a singleton three surfaces share and the
      * third of them — the ironcow queue walk — installs no hook at all, so a
@@ -651,8 +679,8 @@ class CraftingPlanWalk {
         this._stepHook = hook;
         this._stepHookFresh = false;
         this.starter = starter;
-        // A line left on a step by an earlier walk of the same array is not this walk's
-        for (const step of steps) delete step.lead;
+        // What an earlier walk of the same array left on its steps is not this walk's
+        for (const step of steps) for (const flag of WALK_FLAGS) delete step[flag];
         this.steps = steps;
         this.finalNote = finalNote;
         this.replan = replan;
@@ -686,14 +714,58 @@ class CraftingPlanWalk {
         return `${queued}${lead}${warn ? ` ⚠ ${warn}` : ''}${this.finalNote ? ` ${this.finalNote}` : ''}`;
     }
 
-    /** Leave this step undone and move to the next. */
+    /** Leave this step undone and move to the next one still open. */
     skip() {
         if (!this.active) return;
         const step = this.currentStep();
         // Left undone on purpose: said at the end, because it is not queued. A gather already queued is
         const queued = step?.sourceActionHrid && this._queuedIdsFor(step.sourceActionHrid).size > 0;
-        if (step && !step.done && !queued) step.skipped = true;
+        if (step && !step.done) {
+            if (queued) step.passed = true;
+            else step.skipped = true;
+        }
         this._advance();
+    }
+
+    /** Show the step before this one, leaving this one as it is. */
+    back() {
+        this._go(-1);
+    }
+
+    /** Show the step after this one, leaving this one as it is. */
+    forward() {
+        this._go(1);
+    }
+
+    /**
+     * The nearest step in one direction that has anything to open.
+     * @param {number} direction - -1 or 1
+     * @returns {number} Its index, or -1
+     * @private
+     */
+    _neighbor(direction) {
+        for (let at = this.index + direction; at >= 0 && at < this.steps.length; at += direction) {
+            if (!this.steps[at].unopenable) return at;
+        }
+        return -1;
+    }
+
+    /** @private */
+    _go(direction) {
+        if (!this.active) return;
+        const to = this._neighbor(direction);
+        if (to < 0) return;
+        this._leave();
+        this.index = to;
+        this._runStep();
+    }
+
+    /** Drop whatever was still looking at or typing into the shown step's panel. @private */
+    _leave() {
+        this.timerRegistry.clearAll();
+        this._alchemyTickNow = null;
+        this._fillCleanup?.();
+        this._fillCleanup = null;
     }
 
     /**
@@ -716,6 +788,7 @@ class CraftingPlanWalk {
         this.starter = null;
         this.steps = [];
         this.index = 0;
+        this.reached = 0;
         this.buyTarget = 0;
         this.queuedBefore = new Set();
         this._alchemyTickNow = null;
@@ -753,14 +826,22 @@ class CraftingPlanWalk {
             return;
         }
 
-        // A step starts unfinished and unwarned, whatever a previous walk of the same object left behind
-        step.done = false;
-        step.warn = '';
-        step.queuedCount = undefined;
+        const first = !step.visited;
+        step.visited = true;
+        this.reached = Math.max(this.reached, this.index);
+        if (first) {
+            // A step starts unfinished and unwarned, whatever a previous walk of the same object left behind
+            step.done = false;
+            step.warn = '';
+            step.queuedCount = undefined;
+            step.getVerb = undefined;
+            step.sourceActionHrid = null;
+        }
+        // A step's count may rest on one left open behind it, so it is asked for again then, as on a second showing
+        const leftOpen = this.steps.some((other) => other !== step && other.visited && isOpen(other));
+        if (!step.done && (!first || leftOpen)) this._recount(step);
         step.waiting = false;
         step.ready = false;
-        step.getVerb = undefined;
-        step.sourceActionHrid = null;
 
         // The seam: everything that must happen before the player is put in
         // front of this step's button happens here, once, ahead of the
@@ -773,22 +854,85 @@ class CraftingPlanWalk {
 
         if (step.kind === 'buy') {
             // Measured before navigating: the target is what the player holds now
-            // plus what this step buys, so a partial fill does not advance early
-            this.buyTarget = getInventoryCount(step.itemHrid) + step.count;
+            // plus what this step buys, so a partial fill does not advance early.
+            // Shown again it only comes down, when the stock was spent meanwhile
+            const target = getInventoryCount(step.itemHrid) + step.count;
+            if (first) step.buyTarget = target;
+            else if (!step.done) step.buyTarget = Math.min(step.buyTarget, target);
+            this.buyTarget = step.buyTarget;
             this.queuedBefore = new Set();
-            if (!cannotBuy()) navigateToMarketplace(step.itemHrid);
+            if (!first) this._reopenSource(step);
+            else if (!cannotBuy()) navigateToMarketplace(step.itemHrid);
             else if (!this._openSource(step)) return;
         } else {
             // Snapshotted before the player can press anything: only an action
             // id this step did not start with is their press on this step
-            this.queuedBefore = this._queuedIdsFor(step.actionHrid, step.requiresItemHrid);
+            if (first) step.queuedBefore = this._queuedIdsFor(step.actionHrid, step.requiresItemHrid);
+            this.queuedBefore = step.queuedBefore;
+            // A queued step types nothing, so that nobody queues it a second time by habit
+            if (step.done || step.nothingNow) this._openWithoutCount(step);
             // Nothing is opened or typed while the upgrade item is not in the bag: a press then queues nothing
-            if (!upgradeHeld(step)) step.waiting = true;
+            else if (!upgradeHeld(step)) step.waiting = true;
             else if (!this._openCraft(step)) return;
         }
 
         this._armIdleTimeout();
         this._render();
+    }
+
+    /**
+     * An open step takes its count from the plan as it is now, when the walk has one to ask: shown again, or first
+     * shown with another left open.
+     * @param {Object} step
+     * @private
+     */
+    _recount(step) {
+        if (!this.replan) return;
+        let fresh = null;
+        try {
+            const others = this.steps.slice(0, this.reached + 1).filter((other) => other !== step);
+            fresh = this.replan(others).find((other) => other.key === step.key);
+        } catch (error) {
+            console.error('[CraftingPlanWalk] The step could not be worked out again:', error);
+        }
+        // An old count is not offered
+        step.nothingNow = !fresh;
+        if (!fresh) return;
+        // A gathering step's items go with its count: its label and the end line are worded from them
+        const { count, actions, label, perCraft, upgradeItemHrid, itemName, gather } = fresh;
+        Object.assign(step, { count, actions, label, perCraft, upgradeItemHrid, itemName, gather });
+    }
+
+    /**
+     * Open a step's action, and its alchemy item when one is held, typing nothing. A failure leaves the panel as
+     * it is: nothing has to be pressed there.
+     * @param {Object} step
+     * @private
+     */
+    _openWithoutCount(step) {
+        if (step.requiresItemHrid && step.alchemyType && getInventoryCount(step.requiresItemHrid) > 0) {
+            if (navigateToAlchemyItem(step.requiresItemHrid, step.alchemyType).opened) {
+                this._selectTab(step);
+                return;
+            }
+        }
+        navigateToAction(step.actionHrid);
+    }
+
+    /**
+     * A material step shown again: the same place, with no count for one already queued or done.
+     * @param {Object} step
+     * @private
+     */
+    _reopenSource(step) {
+        if (!step.sourceActionHrid) {
+            if (!cannotBuy()) navigateToMarketplace(step.itemHrid);
+            return;
+        }
+        const added = [...this._queuedIdsFor(step.sourceActionHrid)].some((id) => !step.sourceQueuedBefore.has(id));
+        step.alreadyQueued = Boolean(step.gatherQueued || added);
+        navigateToAction(step.sourceActionHrid);
+        if (!step.done && !step.alreadyQueued) this._prefillSoon(step);
     }
 
     /**
@@ -836,6 +980,7 @@ class CraftingPlanWalk {
         step.where = source.where;
         if (source.actionHrid && navigateToAction(source.actionHrid)) {
             step.sourceActionHrid = source.actionHrid;
+            step.sourceQueuedBefore = this._queuedIdsFor(source.actionHrid);
             step.actions = gatherActions(source.actionHrid, step.itemHrid, step.count);
             this._prefillSoon(step);
             return true;
@@ -843,6 +988,7 @@ class CraftingPlanWalk {
         const from = source.where ? ` (${source.where})` : '';
         const line = `Skipped ${step.itemName}: get it yourself${from}.`;
         step.skipped = true;
+        step.unopenable = true;
         const next = this.steps[this.index + 1];
         if (next) next.lead = [step.lead, line].filter(Boolean).join(' ');
         else this.finalNote = [step.lead, line, this.finalNote].filter(Boolean).join(' ');
@@ -1070,6 +1216,9 @@ class CraftingPlanWalk {
      * itself, unpressed and uncrafted. Only an id the step did not start with
      * is the player's press.
      *
+     * The shown step is asked first, then the other steps already visited: the answer to a press can arrive after
+     * the player has moved on to another step. Each row is credited once.
+     *
      * @param {Object} data - The `actions_updated` payload
      * @private
      */
@@ -1078,47 +1227,96 @@ class CraftingPlanWalk {
         // A gather step's line follows its queued row (one with no count says so)
         // And a standing warning follows the whole queue
         if (this.standing || (step?.sourceActionHrid && !step.done)) this._render();
-        if (!step || step.kind !== 'craft' || step.done) return;
+        if (!step) return;
         const rows = data?.endCharacterActions;
         if (!Array.isArray(rows)) return;
-        const isThisStep = (row) =>
+
+        const others = this.steps.slice(0, this.reached + 1).filter((other) => other !== step && other.visited);
+        for (const gather of [step, ...others].filter((other) => other.sourceActionHrid)) {
+            const added = (row) =>
+                row?.actionHrid === gather.sourceActionHrid && !gather.sourceQueuedBefore?.has(row.id);
+            if (rows.some(added)) gather.gatherQueued = true;
+        }
+
+        const crafts = [step, ...others.filter(isOpen), ...others.filter((other) => !isOpen(other))];
+        let credited = false;
+        for (const craft of crafts) {
+            if (craft.kind !== 'craft' || craft.unopenable) continue;
+            const before = craft === step ? this.queuedBefore : craft.queuedBefore;
+            const added = rows.find((row) => this._isRowFor(craft, row, before));
+            if (!added) continue;
+            // One row is one step's: no step visited so far takes it again
+            for (const other of [step, ...others]) other.queuedBefore?.add(added.id);
+            this.queuedBefore.add(added.id);
+            if (craft === step) credited = true;
+            this._creditRow(craft, added);
+            if (!this.active) return;
+        }
+        if (!credited && step.kind === 'craft' && !step.done) this._noteOtherRows(step, rows);
+    }
+
+    /**
+     * Whether a queued row is a press on this step.
+     * @private
+     */
+    _isRowFor(step, row, queuedBefore) {
+        return (
             row?.actionHrid === step.actionHrid &&
-            !this.queuedBefore.has(row.id) &&
+            !queuedBefore?.has(row.id) &&
             // With only an enhanced copy held, a row for any other copy is one the game will not run
             (!step.needsPick || this._usesHeldCopy(step, row)) &&
             // One alchemy action covers every item in the game, so the action
             // alone does not say this step was the one pressed.
-            (!step.requiresItemHrid || parseItemHash(row.primaryItemHash).itemHrid === step.requiresItemHrid);
-        const added = rows.find(isThisStep);
-        if (!added) {
-            // What the queue will make may have changed
-            if (step.waiting) this._render();
-            const unheld = rows.find(
-                (row) =>
-                    step.needsPick &&
-                    row?.actionHrid === step.actionHrid &&
-                    !this.queuedBefore.has(row.id) &&
-                    !this._usesHeldCopy(step, row)
-            );
-            if (unheld) {
-                step.unheldWarn = `That row uses no ${upgradeName(step)} you hold; remove it and pick yours`;
-                step.warn = step.unheldWarn;
-                this._render();
-            }
-            // A row for this action but another item is not this step's press; say what happened
-            const other = rows.find(
-                (row) =>
-                    row?.actionHrid === step.actionHrid &&
-                    !this.queuedBefore.has(row.id) &&
-                    step.requiresItemHrid &&
-                    row.primaryItemHash
-            );
-            if (other) {
-                const { itemHrid: hrid } = parseItemHash(other.primaryItemHash);
-                const name = (hrid && dataManager.getItemDetails?.(hrid)?.name) || 'another item';
-                step.warn = `${name} was queued instead of ${step.itemName}; it does not count for this step`;
-                this._render();
-            }
+            (!step.requiresItemHrid || parseItemHash(row.primaryItemHash).itemHrid === step.requiresItemHrid)
+        );
+    }
+
+    /**
+     * Say what a row that did not count for the shown step was.
+     * @private
+     */
+    _noteOtherRows(step, rows) {
+        // What the queue will make may have changed
+        if (step.waiting) this._render();
+        const unheld = rows.find(
+            (row) =>
+                step.needsPick &&
+                row?.actionHrid === step.actionHrid &&
+                !this.queuedBefore.has(row.id) &&
+                !this._usesHeldCopy(step, row)
+        );
+        if (unheld) {
+            step.unheldWarn = `That row uses no ${upgradeName(step)} you hold; remove it and pick yours`;
+            step.warn = step.unheldWarn;
+            this._render();
+        }
+        // A row for this action but another item is not this step's press; say what happened
+        const other = rows.find(
+            (row) =>
+                row?.actionHrid === step.actionHrid &&
+                !this.queuedBefore.has(row.id) &&
+                step.requiresItemHrid &&
+                row.primaryItemHash
+        );
+        if (other) {
+            const { itemHrid: hrid } = parseItemHash(other.primaryItemHash);
+            const name = (hrid && dataManager.getItemDetails?.(hrid)?.name) || 'another item';
+            step.warn = `${name} was queued instead of ${step.itemName}; it does not count for this step`;
+            this._render();
+        }
+    }
+
+    /**
+     * Take a new row as this step's: the step is done, or one already done has more queued.
+     * @param {Object} step
+     * @param {Object} added - The row
+     * @private
+     */
+    _creditRow(step, added) {
+        const kept = added.hasMaxCount ? Number(added.maxCount) : null;
+        if (step.done) {
+            step.queuedCount = kept === null || step.queuedCount === null ? null : (step.queuedCount || 0) + kept;
+            this._render();
             return;
         }
         // The row that counts is here: the warning about the one that did not is over
@@ -1132,20 +1330,19 @@ class CraftingPlanWalk {
                     `It was queued with a count of ${formatWithSeparator(Number(added.maxCount))} instead of ` +
                     'Repeat ∞, so it will stop short. Walk it again to queue the rest';
             }
-        } else if (step.verifyCount) {
-            const stored = added.hasMaxCount ? Number(added.maxCount) : null;
+        } else if (step.verifyCount && !step.nothingNow) {
             // More than was typed is the player's own figure; the Queued line says it
             const typed = formatWithSeparator(step.count);
-            if (stored === null) {
-                step.warn = `The game queued it with no count instead of the ${typed} typed, so it will not stop by itself`;
-            } else if (stored < step.count) {
-                step.warn =
-                    `The game queued ${formatWithSeparator(stored)} instead of the ${typed} typed, so the ` +
-                    'queue is short. Walk it again to queue the rest';
+            if (kept === null) {
+                step.warn = `Queued with no count, not the ${typed} filled in, so it will not stop by itself.`;
+            } else if (kept < step.count) {
+                const queued = formatWithSeparator(kept);
+                step.warn = `${queued} queued, not the ${typed} filled in, so later steps may run short.`;
             }
         }
         // What the server kept, for a caller's end line: null for a row with no count
-        step.queuedCount = added.hasMaxCount ? Number(added.maxCount) : null;
+        step.queuedCount = kept;
+        step.nothingNow = false;
         this._finishStep(step);
     }
 
@@ -1160,25 +1357,36 @@ class CraftingPlanWalk {
 
     /**
      * A step has been queued (or bought). The walk does NOT move on: the next step opens, selects and fills only
-     * when the player presses Next, so one press of theirs is one thing the game does. The last step ends the
-     * walk in a Done state. Any count warning stays on the finished step rather than being lost.
-     * @param {Object} step
+     * when the player presses Next, so one press of theirs is one thing the game does. With no step left open the
+     * walk ends in a Done state. Any count warning stays on the finished step rather than being lost.
+     * @param {Object} step - The shown one, or another whose row or item has arrived
      * @private
      */
     _finishStep(step) {
+        const shown = step === this.currentStep();
         step.done = true;
-        this.timerRegistry.clearAll();
-        this._alchemyTickNow = null;
-        this._fillCleanup?.();
-        this._fillCleanup = null;
-        this._clearHighlight();
+        step.skipped = false;
+        if (shown) {
+            this._leave();
+            this._clearHighlight();
+        } else if (step.warn) {
+            step.unseenWarn = true;
+        }
         this._replanRest();
-        if (this.index >= this.steps.length - 1) {
-            this.stop(this._endMessage(step.warn));
+        // A skipped step being looked at again is open until the player moves on
+        const open = (other, at) => isOpen(other) || (!shown && at === this.index && !other.done);
+        if (!this.steps.some(open)) {
+            this.stop(this._endMessage(this._endWarn(step)));
             return;
         }
-        this._armIdleTimeout();
+        if (shown) this._armIdleTimeout();
         this._render();
+    }
+
+    /** The warnings the end line keeps: the last step's, and those of steps credited while not shown. @private */
+    _endWarn(last) {
+        const unseen = this.steps.filter((step) => step !== last && step.unseenWarn).map((step) => step.warn);
+        return [last?.done ? last.warn : '', ...unseen].filter(Boolean).join(' ⚠ ');
     }
 
     /**
@@ -1209,6 +1417,14 @@ class CraftingPlanWalk {
      */
     _onItemsUpdated() {
         const step = this.currentStep();
+        if (!step) return;
+        // A purchase made for a step the player has moved on from still counts for it
+        for (const other of this.steps.slice(0, this.reached + 1)) {
+            if (other === step || other.kind !== 'buy' || other.done) continue;
+            if (!(getInventoryCount(other.itemHrid) >= other.buyTarget)) continue;
+            this._finishStep(other);
+            if (!this.active) return;
+        }
         if (step?.alchemyType && step.itemAbsent) this._alchemyTickNow?.();
         // The upgrade item has arrived: the step says so and offers Next. Only that press opens the craft
         if (step?.waiting && !step.done) {
@@ -1227,36 +1443,42 @@ class CraftingPlanWalk {
         this._finishStep(step);
     }
 
-    /** @private */
+    /**
+     * Go to the next step still open: the first after this one, else the first before it. With none the walk ends.
+     * @private
+     */
     _advance() {
-        this.timerRegistry.clearAll();
-        this._fillCleanup?.();
-        this._fillCleanup = null;
+        this._leave();
         this._replanRest();
-        this.index += 1;
-        if (this.index >= this.steps.length) {
+        const left = this.steps[this.index];
+        let next = this.steps.findIndex((step, at) => at > this.index && isOpen(step));
+        if (next < 0) next = this.steps.findIndex((step, at) => at < this.index && isOpen(step));
+        if (next < 0) {
             // A step queued short keeps its warning in the end line
-            const last = this.steps[this.index - 1];
-            this.stop(this._endMessage(last?.done ? last.warn : ''));
+            this.stop(this._endMessage(this._endWarn(left)));
             return;
         }
+        this.index = next;
         this._runStep();
     }
 
     /**
-     * Replace the steps after the current one with the caller's fresh ones, when it gave a way to make them. A
+     * Replace the steps not yet visited with the caller's fresh ones, when it gave a way to make them. A
      * failure leaves none: an old count is not offered.
      * @private
      */
     _replanRest() {
         if (!this.replan) return;
+        const visited = this.steps.slice(0, this.reached + 1);
         let rest = [];
         try {
-            rest = this.replan(this.steps.slice(0, this.index + 1));
+            const listed = new Set(visited.map((step) => step.key));
+            // One action is never two steps
+            rest = this.replan(visited).filter((step) => !listed.has(step.key));
         } catch (error) {
             console.error('[CraftingPlanWalk] The remaining steps could not be worked out:', error);
         }
-        this.steps.splice(this.index + 1, Infinity, ...rest);
+        this.steps.splice(this.reached + 1, Infinity, ...rest);
     }
 
     /**
@@ -1267,7 +1489,9 @@ class CraftingPlanWalk {
         this.timerRegistry.scheduleTimeout(() => {
             // A long craft is not a player who walked away: the walk waits for the queue before counting again
             const current = this.steps[this.index];
-            const waitingOnQueue = current?.waiting && waitingLine(current).startsWith('Waiting');
+            const waitingOnQueue = [current, ...this.steps.slice(0, this.reached + 1)].some(
+                (step) => step?.waiting && !step.done && waitingLine(step).startsWith('Waiting')
+            );
             if (waitingOnQueue || this._hasStepQueued()) this._armIdleTimeout();
             else this.stop('The walk ended after a long wait on one step.');
         }, IDLE_TIMEOUT_MS);
@@ -1280,7 +1504,7 @@ class CraftingPlanWalk {
      */
     _hasStepQueued() {
         return this.steps
-            .slice(0, this.index + 1)
+            .slice(0, this.reached + 1)
             .some((step) =>
                 step.kind === 'craft'
                     ? this._queuedIdsFor(step.actionHrid, step.requiresItemHrid).size
@@ -1306,7 +1530,7 @@ class CraftingPlanWalk {
         // Fixed, and placed by script (never by a centering transform) so it can be dragged and clamped. Full
         // width and not draggable on a phone; the label wraps rather than hiding the figure it asks for.
         strip.style.cssText = `
-            position: fixed; z-index: 150; display: flex; align-items: center; gap: 10px;
+            position: fixed; z-index: 150; display: flex; align-items: center; gap: ${mobile ? 6 : 10}px;
             ${mobile ? 'left: 8px; right: 8px;' : 'max-width: min(760px, calc(100vw - 24px));'}
             padding: 6px 12px; box-sizing: border-box;
             border: ${GAME_FRAME.border}; border-radius: 14px;
@@ -1328,6 +1552,22 @@ class CraftingPlanWalk {
                 '; opacity: 0.85; flex-shrink: 0;';
             strip.appendChild(handle);
         }
+
+        const arrows = document.createElement('span');
+        arrows.dataset.role = 'arrows';
+        arrows.style.cssText = 'display: none; gap: 4px; flex-shrink: 0;';
+        for (const [role, glyph, name, onClick] of [
+            ['back', '‹', 'Previous step', () => this.back()],
+            ['forward', '›', 'Next step', () => this.forward()],
+        ]) {
+            const arrow = this._stripButton(glyph, onClick);
+            arrow.dataset.role = role;
+            arrow.title = name;
+            arrow.setAttribute('aria-label', name);
+            arrow.style.fontSize = '1.1rem';
+            arrows.appendChild(arrow);
+        }
+        strip.appendChild(arrows);
 
         const label = document.createElement('span');
         label.dataset.role = 'label';
@@ -1417,7 +1657,7 @@ class CraftingPlanWalk {
         restoreStripPosition(strip);
 
         const detach = makeDraggable(strip, handle, ({ left, top }) => {
-            if (this._clearance?.isDocked()) return;
+            if (this._clearance?.refusesSpot()) return;
             saveStripPosition({ left: parseFloat(left), top: parseFloat(top) });
         });
         cleanups.push(detach);
@@ -1468,13 +1708,18 @@ class CraftingPlanWalk {
                 return;
             }
             const strip = this._strip();
-            strip.querySelector('[data-role="label"]').textContent = this.message;
+            const label = strip.querySelector('[data-role="label"]');
+            const ended = label.textContent !== this.message;
+            label.textContent = this.message;
+            strip.querySelector('[data-role="arrows"]').style.display = 'none';
             strip.querySelector('[data-role="skip"]').hidden = true;
             strip.querySelector('[data-role="next"]').hidden = true;
             strip.querySelector('[data-role="stop"]').textContent = 'Dismiss';
             // Only Dismiss is left to press: the window has its full size back
             this._clearance?.release();
             this._clearance = null;
+            // Once, when the line appears: another panel may be lying over Dismiss
+            if (ended) bringPanelToFront(strip);
             return;
         }
 
@@ -1483,6 +1728,17 @@ class CraftingPlanWalk {
         // The bar of a walk that ended may still be up
         this._clearance ??= this._keepClear?.();
         const standing = this.standing?.();
+        step.unseenWarn = false;
+        strip.querySelector('[data-role="arrows"]').style.display = this.steps.length > 1 ? 'inline-flex' : 'none';
+        for (const [role, direction] of [
+            ['back', -1],
+            ['forward', 1],
+        ]) {
+            const arrow = strip.querySelector(`[data-role="${role}"]`);
+            arrow.disabled = this._neighbor(direction) < 0;
+            arrow.style.opacity = arrow.disabled ? '0.4' : '';
+            arrow.style.cursor = arrow.disabled ? 'default' : 'pointer';
+        }
         strip.querySelector('[data-role="label"]').textContent =
             `${step.lead ? `${step.lead} ` : ''}Step ${this.index + 1} of ${this.steps.length}: ` +
             (step.waiting && !step.done

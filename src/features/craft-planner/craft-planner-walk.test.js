@@ -7,6 +7,8 @@ const game = vi.hoisted(() => ({
     stored: new Map(),
     opened: [],
     events: new Map(),
+    logs: 16,
+    typed: [],
     socket: new Map(),
     settings: {},
     bills: [],
@@ -26,11 +28,19 @@ const GAME = {
         [item('log')]: { name: 'Log', isTradable: true },
         [item('lumber')]: { name: 'Lumber', isTradable: true },
         [item('bench')]: { name: 'Bench' },
+        [item('vise')]: { name: 'Vise' },
     },
     actionDetailMap: {
         '/actions/crafting/lumber': craft('lumber', { log: 2 }),
         '/actions/crafting/bench': craft('bench', { lumber: 4 }),
-        '/actions/woodcutting/tree': { name: 'Tree', type: '/action_types/woodcutting', dropTable: [] },
+        '/actions/crafting/vise': { ...craft('vise', { lumber: 1 }), upgradeItemHrid: item('bench') },
+        '/actions/woodcutting/tree': {
+            name: 'Tree',
+            type: '/action_types/woodcutting',
+            levelRequirement: { skillHrid: '/skills/woodcutting', level: 1 },
+            baseTimeCost: 6e9,
+            dropTable: [{ itemHrid: item('log'), dropRate: 1, minCount: 1, maxCount: 1 }],
+        },
     },
     houseRoomDetailMap: {},
     skillDetailMap: {},
@@ -41,7 +51,7 @@ vi.mock('../../core/data-manager.js', () => ({
         characterData: {},
         getCurrentCharacterId: () => 'c1',
         getInitClientData: () => GAME,
-        getInventory: () => [{ itemHrid: item('log'), count: 16, enhancementLevel: 0 }],
+        getInventory: () => [{ itemHrid: item('log'), count: game.logs, enhancementLevel: 0 }],
         getCurrentActions: () => game.actions,
         getActionDetails: (hrid) => GAME.actionDetailMap[hrid],
         getItemDetails: (hrid) => GAME.itemDetailMap[hrid],
@@ -49,8 +59,12 @@ vi.mock('../../core/data-manager.js', () => ({
         getHouseRoomLevel: () => 0,
         getBuffStateVersion: () => 1,
         getEquipment: () => new Map(),
+        getPersonalBuffFlatBoost: () => 0,
+        getAchievementBuffFlatBoost: () => 0,
+        getCommunityBuffLevel: () => 0,
+        getHouseRooms: () => new Map(),
         getActionDrinkSlots: () => [],
-        getSkills: () => [],
+        getSkills: () => ['crafting', 'woodcutting'].map((name) => ({ skillHrid: `/skills/${name}`, level: 1 })),
         on: (event, handler) => game.events.set(event, handler),
         off: (event) => game.events.delete(event),
     },
@@ -102,9 +116,22 @@ vi.mock('../../utils/item-navigation.js', () => ({
     navigateToAction: (hrid) => game.opened.push(hrid) > 0,
     navigateToAlchemyItem: () => ({ opened: false }),
 }));
+// The game's redrawn panel: the box is the opened action's
+vi.mock('../../utils/action-panel-helper.js', async (importOriginal) => ({
+    ...(await importOriginal()),
+    findActionInput: (panel) => panel.querySelector('input'),
+    resolveDetailPanel: () => ({ actionHrid: game.opened.at(-1) }),
+}));
+vi.mock('../../utils/react-input.js', () => ({
+    setReactInputValue: (input, value) => {
+        input.value = String(value);
+        game.typed.push(value);
+    },
+}));
 vi.mock('./craft-planner-buttons.js', () => ({ startPlanButtons: () => () => {} }));
 
 const { default: craftPlanner } = await import('./craft-planner-ui.js');
+const { walkSteps } = await import('./craft-planner-walk.js');
 const { default: craftingPlanWalk } = await import('../crafting-plan/crafting-plan-walk.js');
 const { addTarget, mergeCraftTargets } = await import('./craft-targets-store.js');
 
@@ -117,7 +144,7 @@ const settle = () => vi.advanceTimersByTimeAsync(0);
 /** The player's press on the game's own button: the row lands, data-manager first */
 async function queue(actionHrid, maxCount) {
     const row = { id: game.actions.length + 1, ordinal: game.actions.length, actionHrid };
-    Object.assign(row, { hasMaxCount: true, maxCount, currentCount: 0 });
+    Object.assign(row, { hasMaxCount: maxCount !== null, maxCount: maxCount ?? 0, currentCount: 0 });
     game.actions.push(row);
     game.events.get('actions_updated')?.({ endCharacterActions: [row] });
     game.socket.get('actions_updated')?.({ endCharacterActions: [row] });
@@ -137,7 +164,7 @@ beforeEach(() => {
     vi.useFakeTimers();
     game.actions = [];
     game.opened = [];
-    Object.assign(game, { bills: [], loaded: true, settings: {} });
+    Object.assign(game, { bills: [], loaded: true, settings: {}, logs: 16, typed: [] });
 });
 afterEach(() => {
     craftPlanner.disable();
@@ -207,6 +234,124 @@ describe('buy or make', () => {
     });
 });
 
+describe('buy or make in a walk that gathers', () => {
+    const TREE = '/actions/woodcutting/tree';
+    const LUMBER = '/actions/crafting/lumber';
+    const BENCH = '/actions/crafting/bench';
+    const canBuy = { ironCow_enabled: false, pricing_testerShop: false, actionPanel_craftingPlanGoldPerHour: 0 };
+    const row = (id) => document.querySelector(`[data-craft-amount="${id}"]`);
+
+    /** Put an opened item on Buy, as the player does */
+    async function buy(name) {
+        press(`▸ ${name}`);
+        press('Buy');
+        await settle();
+    }
+
+    async function openWith(logs, count = 2) {
+        Object.assign(game, { logs, settings: { ...canBuy, inventoryReservations: false } });
+        await open(count);
+    }
+
+    /** From nothing held, with one "have" target an entry, in order */
+    async function openTargets(...targets) {
+        const next = mergeCraftTargets(null, null);
+        for (const [at, [name, count]] of targets.entries()) {
+            addTarget({ id: name, type: 'item', itemHrid: item(name), count, mode: 'have', addedAt: at + 1 })(next);
+        }
+        Object.assign(game, { logs: 0, settings: canBuy });
+        game.stored.set('craftPlannerTargets_c1', next);
+        craftPlanner.initialize();
+        craftPlanner.panel.show();
+        await settle();
+    }
+
+    it('gathers nothing for an item on Buy, also after a replan and after going back', async () => {
+        await openWith(8);
+        expect(button('▶ Walk gathering and crafts (3)')).toBeDefined();
+        await buy('Log');
+
+        press('▶ Walk what can start (2)');
+        expect(strip()).toContain('Step 1 of 2: craft 4 Lumber');
+        press('›');
+        press('‹');
+        expect(strip()).toContain('Step 1 of 2: craft 4 Lumber');
+        await queue(LUMBER, 4);
+        press('Next');
+        expect(strip()).toContain('Step 2 of 2: craft 1 Bench');
+        await queue(BENCH, 1);
+
+        expect(strip()).toContain('Queued ✓ 4 Lumber, 1 Bench. Lumber waits for Log (to buy); Bench waits for Lumber.');
+        expect(game.opened).not.toContain(TREE);
+    });
+
+    it('drops the steps behind an item switched to Buy during the walk, and names it at the end', async () => {
+        await openWith(0);
+        press('▶ Walk gathering and crafts (3)');
+        await buy('Lumber');
+        await queue(TREE, 17);
+
+        expect(craftingPlanWalk.active).toBe(false);
+        expect(strip()).toBe('Queued ✓ about 17 Log. Bench waits for Lumber (to buy).');
+        expect(button('Nothing can start yet').disabled).toBe(true);
+        expect(game.opened).toEqual([TREE]);
+    });
+
+    it('offers no count for a step gone back to once its item is on Buy', async () => {
+        await openWith(8);
+        press('▶ Walk gathering and crafts (3)');
+        press('Skip');
+        expect(strip()).toContain('craft 4 Lumber');
+        await buy('Lumber');
+
+        press('‹');
+        expect(strip()).toContain('gather Log: nothing more of it can be queued now');
+        press('›');
+        expect(strip()).toContain('craft Lumber: nothing more of it can be queued now');
+        press('Skip');
+        expect(strip()).toContain('Bench waits for Lumber (to buy).');
+    });
+
+    it('names a bought item a target asks for itself, which no craft waits for', async () => {
+        await openTargets(['lumber', 2], ['log', 5]);
+        await buy('Lumber');
+        press('▶ Walk gathering (1)');
+        await queue(TREE, 6);
+
+        expect(strip()).toBe('Queued ✓ about 6 Log. Lumber is still to buy.');
+    });
+
+    it('leaves a paused target out of the gathering, and follows an amount edited during the walk', async () => {
+        await openTargets(['bench', 2], ['lumber', 2]);
+        document.querySelector('[data-craft-key="on-bench"]').click();
+        await settle();
+
+        press('▶ Walk gathering and crafts (2)');
+        // 4 logs for the 2 lumber, none for the benches
+        expect(strip()).toContain('Step 1 of 2: gather at Tree, count 5 ');
+        const box = row('lumber');
+        box.value = '1';
+        box.dispatchEvent(new Event('blur'));
+        await settle();
+        await queue(TREE, 5);
+        press('Next');
+
+        expect(strip()).toContain('Step 2 of 2: craft 1 Lumber');
+    });
+
+    it('says the gathering the walk queued is still to run in TIME LEFT', async () => {
+        await openWith(0);
+        const time = () => document.querySelector('[data-craft-time]').textContent;
+        expect(time()).toMatch(/gather .*[ms]/);
+        expect(time()).not.toContain('what is queued');
+        press('▶ Walk gathering and crafts (3)');
+        await queue(TREE, 17);
+
+        expect(time()).toContain('what is queued');
+        expect(time()).not.toContain('gather ');
+    });
+});
+
 describe('walk what can start', () => {
     it.each([
         [
@@ -247,6 +392,124 @@ describe('walk what can start', () => {
         expect(game.opened).toEqual(opened);
     });
 
+    // 2 benches from nothing: 16 logs, and a tree that always gives one is asked for 17
+    it.each([
+        ['as typed', 17, ['craft 8 Lumber', 'craft 2 Bench'], 'Queued ✓ about 17 Log, 8 Lumber, 2 Bench.'],
+        [
+            'with fewer, which is all that is counted on',
+            8,
+            ['craft 4 Lumber', 'craft 1 Bench'],
+            'Queued ✓ about 8 Log, 4 Lumber, 1 Bench. Lumber waits for Log; Bench waits for Lumber; more Log can',
+        ],
+        ['with no count, which ends the walk', null, [], 'Queued ✓ Log with no count.'],
+        ['not at all', 'skip', [], 'Nothing queued. Skipped: Log. Lumber waits for Log; Bench waits for Lumber.'],
+    ])('gathers first, the gathering queued %s', async (_case, logs, crafts, end) => {
+        game.logs = 0;
+        await open();
+        press('▶ Walk gathering and crafts (3)');
+        expect(strip()).toContain('Step 1 of 3: gather at Tree, count 17 (about 17 Log)');
+
+        if (logs === 'skip') press('Skip');
+        else await queue('/actions/woodcutting/tree', logs);
+        for (const [index, label] of crafts.entries()) {
+            press('Next');
+            expect(strip()).toContain(label);
+            const count = Number(label.split(' ')[1]);
+            await queue(index ? '/actions/crafting/bench' : '/actions/crafting/lumber', count);
+        }
+
+        expect(craftingPlanWalk.active).toBe(false);
+        expect(strip()).toContain(end);
+    });
+
+    /** What is typed into the box of the action the walk just opened */
+    async function box() {
+        document.querySelector('[class*="SkillActionDetail_skillActionDetail"]')?.remove();
+        document.body.insertAdjacentHTML(
+            'beforeend',
+            '<div class="SkillActionDetail_skillActionDetail__a"><input value="1" /></div>'
+        );
+        await vi.advanceTimersByTimeAsync(2000);
+        return document.querySelector('[class*="SkillActionDetail_skillActionDetail"] input').value;
+    }
+    const TREE = '/actions/woodcutting/tree';
+    const LUMBER = '/actions/crafting/lumber';
+
+    /** 2 benches from 8 logs: gather 9, then 8 lumber, then the benches */
+    async function walkFromEight() {
+        game.logs = 8;
+        await open();
+        press('▶ Walk gathering and crafts (3)');
+    }
+
+    it('shows a queued gathering step as queued, types no count and offers every craft once', async () => {
+        await walkFromEight();
+        expect(await box()).toBe('9');
+        await queue(TREE, 9);
+        press('Next');
+        expect(strip()).toContain('Step 2 of 3: craft 8 Lumber');
+
+        press('‹');
+
+        expect(strip()).toBe('Step 1 of 3: Queued ✓ gather at Tree, count 9 (about 9 Log)');
+        expect(await box()).toBe('1');
+        press('›');
+        await queue(LUMBER, 8);
+        press('Next');
+        expect(strip()).toContain('Step 3 of 3: craft 2 Bench');
+    });
+
+    it('types a skipped gathering count again, and offers the crafts it feeds once it is queued', async () => {
+        await walkFromEight();
+        press('Skip');
+        expect(strip()).toContain('craft 4 Lumber');
+
+        press('‹');
+
+        expect(await box()).toBe('9');
+        await queue(TREE, 9);
+        press('Next');
+        expect(strip()).toContain('craft 8 Lumber');
+        await queue(LUMBER, 8);
+        press('Next');
+        expect(strip()).toContain('craft 2 Bench');
+    });
+
+    it('counts no craft on a gathering step left open, and returns to it', async () => {
+        game.logs = 0;
+        await open();
+        press('▶ Walk gathering and crafts (3)');
+
+        press('›');
+
+        expect(strip()).toContain('craft Lumber: nothing more of it can be queued now');
+        expect(await box()).toBe('1');
+        press('Skip');
+        expect(strip()).toContain('gather at Tree, count 17');
+        expect(await box()).toBe('17');
+    });
+
+    it('counts an open gathering step again after crafts were queued', async () => {
+        await walkFromEight();
+        press('›');
+        expect(strip()).toContain('craft 4 Lumber');
+        await queue(LUMBER, 4);
+        // 4 more logs came in: 4 are still short instead of 8
+        game.logs = 12;
+
+        press('‹');
+
+        expect(strip()).toContain('gather at Tree, count 5 (about 5 Log)');
+        expect(await box()).toBe('5');
+    });
+
+    it('keeps a craft that uses up an item it does not hold waiting, gathering or not', () => {
+        game.logs = 0;
+        const steps = walkSteps([{ type: 'item', itemHrid: item('vise'), count: 1, mode: 'have' }]);
+
+        expect(steps.map((step) => step.actionHrid.split('/').pop())).toEqual(['tree', 'lumber', 'bench']);
+    });
+
     it('does not offer again what is queued behind an endless action', async () => {
         game.actions = [{ id: 99, ordinal: -1, actionHrid: '/actions/woodcutting/tree', hasMaxCount: false }];
         await open();
@@ -258,6 +521,15 @@ describe('walk what can start', () => {
         expect(document.body.textContent).toContain('queued behind an endless action');
         await vi.advanceTimersByTimeAsync(3000);
         expect(button('Nothing can start yet').disabled).toBe(true);
+    });
+
+    it('offers no gathering step for what is already gathered with no count', async () => {
+        game.logs = 0;
+        game.actions = [{ id: 99, ordinal: -1, actionHrid: '/actions/woodcutting/tree', hasMaxCount: false }];
+
+        await open();
+
+        expect(button('Nothing can start yet').previousSibling.textContent).toContain('Tree never ends');
     });
 
     it('says on the window and the bar that an endless action holds back what is added', async () => {

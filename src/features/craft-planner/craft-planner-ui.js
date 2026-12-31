@@ -51,7 +51,7 @@ import {
     shrineName,
     TOKEN_PICK,
 } from './craft-planner-shrine.js';
-import { CRAFT_PLANNER_STARTER, startCraftWalk, stopCraftWalk, walkableSteps } from './craft-planner-walk.js';
+import { CRAFT_PLANNER_STARTER, startCraftWalk, stopCraftWalk, walkSteps } from './craft-planner-walk.js';
 import {
     addTarget,
     addTargetOnce,
@@ -749,8 +749,10 @@ const craftPlanner = {
     },
 
     /** The bottom bar: the walk button, or why there is nothing to walk */
-    _buildWalkBar(plan) {
-        const count = walkableSteps(plan).length;
+    _buildWalkBar(plan, targets, buys) {
+        const steps = walkSteps(targets, [], plan, buys);
+        const count = steps.length;
+        const gathers = steps.filter((step) => step.gather).length;
         const bar = el('div', {
             display: 'flex',
             position: 'sticky',
@@ -765,8 +767,14 @@ const craftPlanner = {
         // A phone: the list ends with room above the bar, and the body's own padding under it shows no list text
         if (isMobileMode()) Object.assign(bar.style, { marginTop: '6px', bottom: '-8px', paddingBottom: '8px' });
         let label = `▶ Walk what can start (${count})`;
-        if (!count) label = plan.steps.length ? 'Nothing can start yet' : 'Nothing to craft';
-        const walk = button(label, () => this._startWalk(), { variant: count ? 'primary' : 'quiet', key: 'walk' });
+        if (gathers) label = `▶ Walk gathering${count > gathers ? ' and crafts' : ''} (${count})`;
+        const short = plan.steps.length || plan.gather.some((row) => row.short > 0);
+        if (!count) label = short ? 'Nothing can start yet' : 'Nothing to craft';
+        const walk = button(label, () => this._startWalk(), {
+            variant: count ? 'primary' : 'quiet',
+            key: 'walk',
+            title: gathers ? 'One press queues one action: gathering first, then crafts' : '',
+        });
         walk.style.flex = '1 1 auto';
         walk.disabled = !count;
         if (!count) walk.style.opacity = '0.5';
@@ -1108,7 +1116,7 @@ const craftPlanner = {
         } else {
             if (!cannotBuy()) box.appendChild(this._buildBuyBar(targets));
             this._buildLists(box, plan, this._judge(targets, state, plan, buys));
-            box.appendChild(this._buildWalkBar(plan));
+            box.appendChild(this._buildWalkBar(plan, targets, buys));
             this._settle(targets, plan);
         }
         return box;
@@ -1820,7 +1828,11 @@ const craftPlanner = {
         const nothing =
             !buying.length && !plan.gather.length && !plan.steps.length && !plan.other.length && !plan.unknown.length;
         if (nothing && !plan.targets.some((entry) => entry.shrine?.colors.some((color) => !color.item))) {
-            box.appendChild(panelNote('Nothing to gather or craft: your bag and queue cover these targets.'));
+            const done = plan.targets.length && plan.targets.every((entry) => entry.done);
+            const note = done
+                ? 'All targets are done.'
+                : 'Nothing to gather or craft: your bag and queue cover these targets.';
+            box.appendChild(panelNote(note));
         }
         if (plan.behind?.length) {
             const names = [...new Set(plan.behind.map((hrid) => gameData.actionDetailMap[hrid]?.name || hrid))];

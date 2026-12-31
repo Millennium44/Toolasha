@@ -25,6 +25,10 @@ const LOOK_MS = 300;
 const MAX_SHARE = 0.35;
 /** How far a press on the grip may move the bar and still be a click */
 const CLICK_SLOP = 4;
+/** What Draggable Modals keeps on screen of a dragged window: a strip of its width, and its drag bar */
+const MIN_VISIBLE_WIDTH = 60;
+const DRAG_BAR_HEIGHT = 30;
+const OFFSET = /translate\(\s*(-?[\d.]+)px,\s*(-?[\d.]+)px\)/;
 
 const CAP = `var(--toolasha-visual-viewport-height, 100vh) - var(${RESERVE})`;
 const CSS = `
@@ -62,7 +66,7 @@ export function planClearance(height, bar, modal, visible = height) {
  * the bar where and as it was found.
  * @param {HTMLElement} bar - The walk bar
  * @param {{dock?: Function}} [options] - `dock` puts a dragged bar back at its opening spot, without saving it
- * @returns {{update: Function, release: Function, isDocked: Function}}
+ * @returns {{update: Function, release: Function, refusesSpot: Function}}
  */
 export function keepWindowClear(bar, { dock = null } = {}) {
     const restingZ = bar.style.zIndex;
@@ -71,16 +75,34 @@ export function keepWindowClear(bar, { dock = null } = {}) {
     /** The pointer holding the bar or a window's drag bar; nothing is looked at or moved while it is down */
     let pressed = null;
     let resume = null;
+    let windowDragged = false;
     let released = false;
     /** Where the player had the bar before it was docked, and where it was docked to */
     let docked = null;
 
+    // A drag made with the bar there was clamped against a smaller window standing farther from the bar's edge: at
+    // full size the same offset can put its drag bar off screen
+    const keepReachable = (modal) => {
+        const offset = modal.style.transform.match(OFFSET);
+        if (!offset || !modal.isConnected) return;
+        const [dx, dy] = [Number(offset[1]), Number(offset[2])];
+        const rect = modal.getBoundingClientRect();
+        const [left, top] = [rect.left - dx, rect.top - dy];
+        const within = (value, least, most) => Math.min(Math.max(value, least), most);
+        const x = within(left + dx, MIN_VISIBLE_WIDTH - rect.width, window.innerWidth - MIN_VISIBLE_WIDTH) - left;
+        const y = within(top + dy, 0, window.innerHeight - DRAG_BAR_HEIGHT) - top;
+        if (x !== dx || y !== dy) modal.style.transform = `translate(${x}px, ${y}px)`;
+    };
+
     const clear = () => {
         if (!held) return;
-        held.classList.remove(...CLASSES);
-        held.style.removeProperty(RESERVE);
-        held.style.removeProperty(DRAG_X);
+        const modal = held;
+        const shortened = CLASSES.some((name) => modal.classList.contains(name));
+        modal.classList.remove(...CLASSES);
+        modal.style.removeProperty(RESERVE);
+        modal.style.removeProperty(DRAG_X);
         held = null;
+        if (shortened) keepReachable(modal);
     };
 
     // A click on the grip that shook the pointer leaves the bar where it was docked
@@ -169,6 +191,7 @@ export function keepWindowClear(bar, { dock = null } = {}) {
         if (!dragBar && !(grip && bar.contains(grip))) return;
         clearTimeout(resume);
         pressed = event.pointerId;
+        windowDragged = Boolean(dragBar);
         dragBar?.closest(MODAL)?.classList.remove('mwi-walk-clear-still');
     };
     // The drop is saved by a later listener of the same event: docking first would save the docked spot
@@ -177,6 +200,8 @@ export function keepWindowClear(bar, { dock = null } = {}) {
         clearTimeout(resume);
         resume = setTimeout(() => {
             pressed = null;
+            // Held to the full-size window's limits at once, so what is on screen holds without the bar too
+            if (windowDragged) clear();
             update();
         }, 0);
     };
@@ -189,8 +214,17 @@ export function keepWindowClear(bar, { dock = null } = {}) {
 
     return {
         update,
-        /** Whether the bar sits where it was put aside to, which is not a spot the player chose */
-        isDocked: () => Boolean(docked) && atDock(),
+        /**
+         * Whether where the bar is now is no spot to remember: put aside to, or dropped on the window so that it
+         * is about to be
+         */
+        refusesSpot: () => {
+            if (docked && atDock()) return true;
+            const modal = dock && findWindow();
+            if (!modal) return false;
+            const rect = bar.getBoundingClientRect();
+            return planClearance(window.innerHeight, rect, modal.getBoundingClientRect()).tooMuch;
+        },
         release() {
             if (released) return;
             released = true;

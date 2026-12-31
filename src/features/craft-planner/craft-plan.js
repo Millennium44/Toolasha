@@ -378,7 +378,14 @@ export function readCraftPlanState() {
                 const efficiency = getActionEfficiencyContext(action, { isProduction: false, gameData });
                 const repeats = calculateActionsPerHour(efficiency.actionTime) * efficiency.efficiencyMultiplier;
                 const rate = yieldOf(gameData, action, itemHrid, efficiency, repeats);
-                return rate.gathered > 0 ? rate : null;
+                if (!(rate.gathered > 0)) return null;
+                const odds = {
+                    gathering: efficiency.totalGathering || 0,
+                    abundance: efficiency.abundance || 0,
+                    processing: rate.processedItemHrid ? efficiency.processingBonus : 0,
+                    repeats: efficiency.efficiencyMultiplier,
+                };
+                return { ...rate, odds };
             } catch {
                 return null;
             }
@@ -478,6 +485,7 @@ function gatherRow(state, row, spot, forProcessing, perCraftRaw) {
         rateUnknown: Boolean(spot.action) && !rate,
         processed: rate?.processedItemHrid ? { itemHrid: rate.processedItemHrid, perHour: rate.processed } : null,
         seconds,
+        odds: rate?.odds || null,
     };
 }
 
@@ -619,9 +627,8 @@ function shrineDefaults(state, buffHrid, targetLevel, tokenCredits) {
     const waysTo = (itemHrid, units) => {
         const held = state.bag.get(itemHrid) || 0;
         if (held > 0 && held >= units && !inUse.has(itemHrid)) {
-            const gear = gameData.itemDetailMap[itemHrid]?.equipmentDetail ? 1 : 0;
-            // Gear last, then the smallest share of the stack: twenty rare parts are not "less" than a thousand pearls
-            return { rank: 0, effort: gear + units / held };
+            // The smallest share of the stack: twenty rare parts are not "less" than a thousand pearls
+            return { rank: 0, effort: units / held };
         }
         if (gathered(itemHrid)) return { rank: 1, effort: units };
         const raw = rawUnits(itemHrid);
@@ -634,14 +641,19 @@ function shrineDefaults(state, buffHrid, targetLevel, tokenCredits) {
             continue;
         }
         const [best] = convertingItems(gameData, creditHrid)
+            // A default wastes little: never a piece of equipment, nor an item one of which is worth more than
+            // twice what is owed. With nothing left the player picks
+            .filter((itemHrid) => !gameData.itemDetailMap[itemHrid]?.equipmentDetail)
             .map((itemHrid) => {
-                const { units } = payWith(gameData, creditHrid, itemHrid, owed);
-                return { itemHrid, units, way: waysTo(itemHrid, units) };
+                const { units, gained } = payWith(gameData, creditHrid, itemHrid, owed);
+                return { itemHrid, units, gained, way: waysTo(itemHrid, units) };
             })
-            .filter((entry) => entry.way)
+            .filter((entry) => entry.way && entry.gained / entry.units <= 2 * owed)
             .sort(
                 (a, b) =>
                     a.way.rank - b.way.rank ||
+                    // Among held items, the fewest credits over what is owed first
+                    (a.way.rank === 0 ? a.gained - b.gained : 0) ||
                     a.way.effort - b.way.effort ||
                     a.units - b.units ||
                     a.itemHrid.localeCompare(b.itemHrid)
