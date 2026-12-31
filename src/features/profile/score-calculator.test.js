@@ -46,7 +46,9 @@ vi.mock('../../utils/market-data.js', () => ({
         options?.enhancementLevel > 0 && mocks.baseOnly.has(hrid) ? 0 : (mocks.askPrices[hrid] ?? 0),
     getItemPrices: (hrid) => mocks.books[hrid] ?? null,
     getItemPriceInfo: (hrid) =>
-        mocks.askPrices[hrid] > 0 ? { price: mocks.askPrices[hrid], source: 'book' } : { price: null, source: null },
+        mocks.askPrices[hrid] > 0
+            ? { price: mocks.askPrices[hrid], source: mocks.unsold === hrid ? 'value' : 'book' }
+            : { price: null, source: null },
 }));
 vi.mock('../../core/config.js', () => ({ default: { getSetting: (key) => mocks.settings[key] ?? null } }));
 vi.mock('../../utils/enhancement-worker-manager.js', () => ({
@@ -858,8 +860,17 @@ describe('slotted talismans', () => {
             2538.8,
             false,
         ],
-    ])('%s', async (_name, slotted, prices, expected, incomplete) => {
+        [
+            'an ingredient nobody sells counts at its usual price',
+            [talisman(1, [6, 1, 1, 1])],
+            { ...CORES_ONLY, '/items/part': (94 * M) / 0.9 },
+            2538.8,
+            false,
+            '/items/part',
+        ],
+    ])('%s', async (_name, slotted, prices, expected, incomplete, unsold = '') => {
         mocks.askPrices = prices;
+        mocks.unsold = unsold;
         mocks.clientData.actionDetailMap = {
             '/actions/reforging': {
                 inputItems: [{ itemHrid: '/items/part', count: 1 }],

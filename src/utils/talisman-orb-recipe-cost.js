@@ -87,10 +87,11 @@ export function marketInputPrice(hrid, priceInfo = getItemPriceInfo) {
 /**
  * {@link marketInputPrice}, with the estimate for an input nobody sells.
  * @param {string} hrid
+ * @param {Function} [priceInfo] - getItemPriceInfo-shaped
  * @returns {number|null}
  */
-export function estimatedInputPrice(hrid) {
-    return marketInputPrice(hrid) ?? marketBuyQuote(hrid).estimate;
+export function estimatedInputPrice(hrid, priceInfo = getItemPriceInfo) {
+    return marketInputPrice(hrid, priceInfo) ?? marketBuyQuote(hrid, priceInfo).estimate;
 }
 
 /**
@@ -122,7 +123,7 @@ export function orbRecipeCost(orbHrid, options = {}) {
     const {
         orbHrids = new Set(),
         estimates = false,
-        priceInput = estimates ? estimatedInputPrice : (hrid) => marketInputPrice(hrid),
+        priceInput = estimates ? (hrid) => estimatedInputPrice(hrid) : (hrid) => marketInputPrice(hrid),
         priceOrb = () => null,
         artisanBonus = calculateArtisanBonus,
         craftable = () => true,
