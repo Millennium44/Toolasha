@@ -3804,13 +3804,13 @@ class ConsumablesPanel {
     async _planShortfalls(tab) {
         const planner = craftPlannerHandoff();
         const who = currentCharacterId();
-        const shown = this._planShort;
         if (this._planBusy) return;
-        // Drawn for another character, or the planner went away since: only redraw
-        if (shown.who !== who || !planner?.isAvailable()) {
-            this._render();
-            return;
-        }
+        const drawnFor = this._planShort.who;
+        // The panel skips redraws while hidden or in use, and the planner adds what is held now to these
+        this._render();
+        const shown = this._planShort;
+        // Drawn for another character or tab, or the planner went away since: the redraw is all
+        if (drawnFor !== who || this._shownTab(runningActionTypeHrid()) !== tab || !planner?.isAvailable()) return;
         // Two rows of one item are two amounts, as the footer's total counts them
         const wanted = new Map();
         for (const { itemHrid, count } of shown.rows) wanted.set(itemHrid, (wanted.get(itemHrid) || 0) + count);
@@ -3855,7 +3855,8 @@ class ConsumablesPanel {
         if (unrated) parts.push(`${unrated} left out: rate unknown.`);
         this._planNote = { who, tab, text: parts.join(' ') };
         if ([done.added, done.raised, done.there, done.fewer, done.paused].some((list) => list.length)) planner.open();
-        this._render();
+        // The press's answer is shown even where a focused dropdown would hold a redraw back
+        this._render({ force: true });
     }
 
     /** A dim one-line notice for a tab with nothing to draw. */

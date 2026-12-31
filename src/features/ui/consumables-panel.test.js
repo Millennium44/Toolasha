@@ -3011,6 +3011,21 @@ describe('"Plan these" on an Iron Cow', () => {
         expect(button()).toBe(null);
     });
 
+    test('a press counts the stock as it is now, and its line shows with a dropdown focused', async () => {
+        eat([tea]);
+        consumablesPanel.show();
+        const dropdown = consumablesPanel.bodyEl.appendChild(document.createElement('select'));
+        dropdown.focus();
+        // Cooked since the panel was last drawn
+        game.inventory = [{ itemHrid: '/items/tea', count: 60 }];
+
+        button().click();
+        await settled();
+
+        expect(calls).toEqual([['/items/tea', short(60)]]);
+        expect(note()).toBe('Added 1 to the Craft Planner.');
+    });
+
     test('a character switch during the save asks for nothing more and opens nothing', async () => {
         eat([tea, ['pie', 0, 0.001]]);
         answer = () => {
