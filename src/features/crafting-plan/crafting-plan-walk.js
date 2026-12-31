@@ -52,6 +52,7 @@ import { markToolashaSurface } from '../../utils/surface-marker.js';
 import { GAME_COLORS, GAME_FRAME, styleGameButton } from '../../utils/game-look.js';
 import { openLootWalk, transmuteQueueWalk } from '../../utils/bundle-bridge.js';
 import { normalizePlannedSurplus } from './crafting-plan-surplus.js';
+import { keepWindowClear } from './walk-window-clearance.js';
 
 const STRIP_ID = 'mwi-crafting-walk-strip';
 
@@ -430,6 +431,15 @@ function shownCount(step) {
     return step.kind === 'craft' && step.outputCount === 1 && step.actions > 0 ? step.actions : step.count;
 }
 
+/** What a queued step says when the row the server kept holds more than was typed; '' otherwise */
+function queuedMore(step) {
+    if (!step.done || step.kind !== 'craft' || !(step.queuedCount > step.actions && step.actions > 0)) return '';
+    const count = formatWithSeparator(step.queuedCount);
+    const verb = step.shortName ? `${step.shortName} ` : '';
+    const perAction = step.perCraft ?? step.outputCount ?? 1;
+    return perAction > 1 ? `${verb}${step.itemName}, count ${count}` : `${verb}${count} × ${step.itemName}`;
+}
+
 /** Human wording for one step, e.g. `craft 40 Rough Leather`. */
 function stepLabel(step) {
     const verb = step.kind === 'craft' ? 'craft' : step.getVerb?.toLowerCase() || 'buy';
@@ -439,7 +449,7 @@ function stepLabel(step) {
     const base = step.getVerb ? wording : step.label || wording;
     const warn = step.warn ? ` ⚠ ${step.warn}` : '';
     // A step that has been queued has nothing left to press: it says so, and keeps any warning in view
-    if (step.done) return `${step.kind === 'craft' ? 'Queued' : 'Done'} ✓ ${base}${warn}`;
+    if (step.done) return `${step.kind === 'craft' ? 'Queued' : 'Done'} ✓ ${queuedMore(step) || base}${warn}`;
     // The count box, said truthfully for the steps that type one: "filled" only when the box was read back showing it
     const countNote =
         step.verifyCount && step.actions > 0
@@ -739,6 +749,7 @@ class CraftingPlanWalk {
         // A step starts unfinished and unwarned, whatever a previous walk of the same object left behind
         step.done = false;
         step.warn = '';
+        step.queuedCount = undefined;
         step.waiting = false;
         step.ready = false;
         step.getVerb = undefined;
@@ -1115,10 +1126,13 @@ class CraftingPlanWalk {
             }
         } else if (step.verifyCount) {
             const stored = added.hasMaxCount ? Number(added.maxCount) : null;
-            if (stored !== step.count) {
-                const kept = stored === null ? 'with no count' : `${formatWithSeparator(stored)}`;
+            // More than was typed is the player's own figure; the Queued line says it
+            const typed = formatWithSeparator(step.count);
+            if (stored === null) {
+                step.warn = `The game queued it with no count instead of the ${typed} typed, so it will not stop by itself`;
+            } else if (stored < step.count) {
                 step.warn =
-                    `The game queued ${kept} instead of the ${formatWithSeparator(step.count)} typed, so the ` +
+                    `The game queued ${formatWithSeparator(stored)} instead of the ${typed} typed, so the ` +
                     'queue is short. Walk it again to queue the rest';
             }
         }
@@ -1326,6 +1340,8 @@ class CraftingPlanWalk {
         strip.appendChild(stop);
 
         markToolashaSurface(strip, 'panel');
+        // A bar taken off the page by someone else leaves its listeners behind
+        this._stripCleanup?.();
         document.body.appendChild(strip);
         this._placeStrip(strip, mobile);
         return strip;
@@ -1372,6 +1388,12 @@ class CraftingPlanWalk {
             strip.style.left = `${Math.max(8, Math.round((window.innerWidth - width) / 2))}px`;
         };
         applyDefault();
+        const clearance = keepWindowClear(strip, { dock: mobile ? null : applyDefault });
+        this._clearance = clearance;
+        cleanups.push(() => {
+            clearance.release();
+            this._clearance = null;
+        });
         if (mobile) {
             this._stripCleanup = () => cleanups.forEach((fn) => fn());
             return;
@@ -1407,7 +1429,7 @@ class CraftingPlanWalk {
         button.textContent = text;
         styleGameButton(button, 'quiet', true);
         button.style.flexShrink = '0';
-        if (hasCoarsePointer()) button.style.minHeight = '32px';
+        if (hasCoarsePointer() || this._mobile()) Object.assign(button.style, { minWidth: '32px', minHeight: '32px' });
         button.addEventListener('click', onClick);
         return button;
     }
@@ -1440,6 +1462,7 @@ class CraftingPlanWalk {
             strip.querySelector('[data-role="skip"]').hidden = true;
             strip.querySelector('[data-role="next"]').hidden = true;
             strip.querySelector('[data-role="stop"]').textContent = 'Dismiss';
+            this._clearance?.update();
             return;
         }
 
@@ -1455,6 +1478,8 @@ class CraftingPlanWalk {
         strip.querySelector('[data-role="stop"]').textContent = 'Stop';
         this._highlight(step.key);
         if (!this._mobile()) clampPanelToViewport(strip, STRIP_MIN);
+        // A longer or shorter line changes the bar's height
+        this._clearance?.update();
     }
 
     /**

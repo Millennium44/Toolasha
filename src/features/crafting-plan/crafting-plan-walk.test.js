@@ -1260,3 +1260,98 @@ describe('the walk bar and count box', () => {
         spy.mockRestore();
     });
 });
+
+test.each([
+    ['fewer', { hasMaxCount: true, maxCount: 20 }, ['Queued ✓ craft 24 X', 'queued 20 instead of the 24', 'is short']],
+    ['more', { hasMaxCount: true, maxCount: 25 }, ['Queued ✓ 25 × X']],
+    ['no count', { hasMaxCount: false }, ['with no count instead of the 24', 'will not stop by itself']],
+])('a row with %s than typed is said as it is', (_case, row, said) => {
+    craftingPlanWalk.start(
+        [{ ...step('/a'), count: 24, actions: 24, verifyCount: true }, step('/b')],
+        CRAFTING_PLAN_STARTER
+    );
+    mocks.wsHandlers.get('actions_updated')({ endCharacterActions: [{ id: 1, actionHrid: '/a', ...row }] });
+
+    for (const part of said) expect(stripText()).toContain(part);
+    expect(stripText().includes('is short')).toBe(_case === 'fewer');
+});
+
+describe('the walk bar and the game’s action window', () => {
+    let barRect;
+    const rect = (top, bottom, left, right) => ({
+        top,
+        bottom,
+        left,
+        right,
+        width: right - left,
+        height: bottom - top,
+    });
+    const modal = () => document.querySelector('[class*="Modal_modal__"]');
+    const openWindow = () =>
+        document.body.insertAdjacentHTML(
+            'beforeend',
+            '<div class="Modal_modal__a"><div class="SkillActionDetail_skillActionDetail__a"></div></div>'
+        );
+    const press = (role) => strip().querySelector(`[data-role="${role}"]`).click();
+
+    beforeEach(() => {
+        barRect = rect(56, 100, 300, 700);
+        vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function () {
+            if (this.id === 'mwi-crafting-walk-strip') return barRect;
+            if (this.className.includes('Modal_modal__')) return rect(20, 748, 370, 650);
+            return rect(0, 0, 0, 0);
+        });
+    });
+
+    afterEach(() => vi.restoreAllMocks());
+
+    test.each([
+        ['at the top', [56, 100, 300, 700], 'mwi-walk-clear-top', '100px'],
+        ['at the bottom', [600, 704, 8, 1016], 'mwi-walk-clear-bottom', `${768 - 600}px`],
+        ['beside the window', [300, 344, 0, 360], null, ''],
+    ])('a bar %s takes only its own side from the window', (_case, at, side, reserve) => {
+        craftingPlanWalk.start([step('/a')], CRAFTING_PLAN_STARTER);
+        barRect = rect(...at);
+        openWindow();
+        vi.advanceTimersByTime(400);
+
+        expect([...modal().classList].filter((name) => name.startsWith('mwi-walk'))).toEqual(side ? [side] : []);
+        expect(modal().style.getPropertyValue('--mwi-walk-reserve')).toBe(reserve);
+        expect(Number(strip().style.zIndex)).toBeGreaterThanOrEqual(9000);
+    });
+
+    test('a bar dragged across the window is put back at its opening spot until the window closes', () => {
+        craftingPlanWalk.start([step('/a')], CRAFTING_PLAN_STARTER);
+        const opening = strip().style.top;
+        strip().style.top = '360px';
+        barRect = rect(360, 404, 300, 700);
+        openWindow();
+        vi.advanceTimersByTime(400);
+        expect(strip().style.top).toBe(opening);
+
+        modal().remove();
+        vi.advanceTimersByTime(400);
+        expect(strip().style.top).toBe('360px');
+        expect(strip().style.zIndex).toBe('150');
+        expect(mocks.geometry.filter(([what]) => what === 'save')).toEqual([]);
+    });
+
+    test.each([
+        ['Stop', () => press('stop')],
+        ['Dismiss after the walk is complete', () => [press('skip'), press('stop')]],
+        ['turning the feature off', () => craftingPlanWalk.disable()],
+    ])('%s gives the window its full height back', (_case, end) => {
+        craftingPlanWalk.start([step('/a')], CRAFTING_PLAN_STARTER);
+        openWindow();
+        vi.advanceTimersByTime(400);
+        expect(modal().className).toContain('mwi-walk-clear-top');
+
+        end();
+        vi.advanceTimersByTime(400);
+
+        expect(strip()).toBeNull();
+        expect(modal().className).toBe('Modal_modal__a');
+        expect(modal().getAttribute('style') || '').toBe('');
+        expect(document.getElementById('mwi-walk-window-clearance')).toBeNull();
+    });
+});

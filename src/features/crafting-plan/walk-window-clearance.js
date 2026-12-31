@@ -1,0 +1,158 @@
+/**
+ * Keeps the game's action window and the walk's bar apart.
+ *
+ * The window sits above the bar by the game's own order, and it takes nearly the whole height, so raising the bar
+ * alone would cover its title or its Queue and Start buttons. While both are on the page the bar is raised and the
+ * window is shortened by the height the bar takes, on the bar's side. A class and one property on the window do it,
+ * so it works with Action Panel Layout on or off, and both come off when the window or the bar goes.
+ */
+
+import config from '../../core/config.js';
+import { addStyles, removeStyles } from '../../utils/dom.js';
+import { bringPanelToFront } from '../../utils/panel-z-index.js';
+
+const STYLE_ID = 'mwi-walk-window-clearance';
+const PANEL = '[class*="SkillActionDetail_skillActionDetail"]';
+const MODAL = '[class*="Modal_modal__"]';
+const RESERVE = '--mwi-walk-reserve';
+const CLASSES = ['mwi-walk-clear-top', 'mwi-walk-clear-bottom', 'mwi-walk-clear-panel'];
+/** How often the window is looked for: it comes and goes without telling the bar */
+const LOOK_MS = 300;
+/** The most of the screen the bar may take from the window before a dragged bar is put back where it opens */
+const MAX_SHARE = 0.35;
+
+const CAP = `var(--toolasha-visual-viewport-height, 100vh) - var(${RESERVE})`;
+const CSS = `
+    .mwi-walk-clear-top { margin-top: var(${RESERVE}) !important; }
+    .mwi-walk-clear-bottom { margin-bottom: var(${RESERVE}) !important; }
+    .mwi-walk-clear-top, .mwi-walk-clear-bottom { max-height: calc(${CAP} - 16px) !important; }
+    .mwi-walk-clear-top [class*="Modal_modalContent"], .mwi-walk-clear-bottom [class*="Modal_modalContent"] {
+        box-sizing: border-box;
+        min-height: 0;
+        max-height: calc(${CAP} - 18px) !important;
+    }
+    .mwi-walk-clear-panel ${PANEL} { max-height: calc(${CAP} - 88px) !important; }
+`;
+
+/**
+ * What the bar takes from the window.
+ * @param {number} height - Viewport height
+ * @param {{top: number, bottom: number, left: number, right: number}} bar - The walk bar
+ * @param {{left: number, right: number}} modal - The game's window
+ * @returns {{side: 'top'|'bottom'|null, reserve: number, tooMuch: boolean}} `side` null when the bar is beside the
+ *   window; `tooMuch` when what is left for the window would be too little
+ */
+export function planClearance(height, bar, modal) {
+    if (bar.right <= modal.left || bar.left >= modal.right) return { side: null, reserve: 0, tooMuch: false };
+    const side = (bar.top + bar.bottom) / 2 < height / 2 ? 'top' : 'bottom';
+    const reserve = Math.max(0, Math.ceil(side === 'top' ? bar.bottom : height - bar.top));
+    return { side, reserve, tooMuch: reserve > height * MAX_SHARE };
+}
+
+/**
+ * Keep the action window clear of a bar until released.
+ * @param {HTMLElement} bar - The walk bar
+ * @param {{dock?: Function}} [options] - `dock` puts a dragged bar back at its opening spot, without saving it
+ * @returns {{update: Function, release: Function}}
+ */
+export function keepWindowClear(bar, { dock = null } = {}) {
+    const restingZ = bar.style.zIndex;
+    let held = null;
+    let raised = false;
+    let dragging = false;
+    /** Where the player had the bar before it was docked, and where it was docked to */
+    let docked = null;
+
+    const clear = () => {
+        if (!held) return;
+        held.classList.remove(...CLASSES);
+        held.style.removeProperty(RESERVE);
+        held = null;
+    };
+
+    const undock = () => {
+        // A bar dragged since stays where the player put it
+        if (docked && bar.style.left === docked.to.left && bar.style.top === docked.to.top) {
+            Object.assign(bar.style, docked.from);
+        }
+        docked = null;
+    };
+
+    const findWindow = () => {
+        for (const panel of document.querySelectorAll(PANEL)) {
+            const modal = panel.closest(MODAL);
+            if (modal) return modal;
+        }
+        return null;
+    };
+
+    const update = () => {
+        if (dragging) return;
+        const modal = findWindow();
+        if (held && held !== modal) clear();
+        if (!modal) {
+            if (raised) bar.style.zIndex = restingZ;
+            raised = false;
+            undock();
+            return;
+        }
+        if (!raised) {
+            raised = true;
+            bar.style.zIndex = String(config.Z_FLOATING_PANEL);
+            bringPanelToFront(bar);
+        }
+        const look = () =>
+            planClearance(window.innerHeight, bar.getBoundingClientRect(), modal.getBoundingClientRect());
+        let plan = look();
+        if (plan.tooMuch && dock) {
+            const from = { left: bar.style.left, top: bar.style.top };
+            dock();
+            docked = { from: docked?.from || from, to: { left: bar.style.left, top: bar.style.top } };
+            plan = look();
+        }
+        held = modal;
+        if (!plan.side || !plan.reserve) {
+            clear();
+            return;
+        }
+        if (modal.style.getPropertyValue(RESERVE) !== `${plan.reserve}px`) {
+            modal.style.setProperty(RESERVE, `${plan.reserve}px`);
+        }
+        modal.classList.toggle('mwi-walk-clear-top', plan.side === 'top');
+        modal.classList.toggle('mwi-walk-clear-bottom', plan.side === 'bottom');
+        // With Action Panel Layout on the panel is the scroller and keeps Queue and Start at its foot
+        modal.classList.toggle(
+            'mwi-walk-clear-panel',
+            Boolean(document.getElementById('toolasha-action-panel-layout'))
+        );
+    };
+
+    const press = () => {
+        dragging = true;
+    };
+    const release = () => {
+        if (!dragging) return;
+        dragging = false;
+        update();
+    };
+    const handle = bar.querySelector('[data-role="handle"]');
+    handle?.addEventListener('pointerdown', press);
+    document.addEventListener('pointerup', release, true);
+    document.addEventListener('pointercancel', release, true);
+    window.addEventListener('resize', update);
+    addStyles(CSS, STYLE_ID);
+    const timer = setInterval(update, LOOK_MS);
+
+    return {
+        update,
+        release() {
+            clearInterval(timer);
+            handle?.removeEventListener('pointerdown', press);
+            document.removeEventListener('pointerup', release, true);
+            document.removeEventListener('pointercancel', release, true);
+            window.removeEventListener('resize', update);
+            clear();
+            removeStyles(STYLE_ID);
+        },
+    };
+}
