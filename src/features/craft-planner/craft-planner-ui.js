@@ -173,6 +173,13 @@ const craftPlanner = {
             document.addEventListener(event, released, true);
             this.offs.push(() => document.removeEventListener(event, released, true));
         }
+        const pressedInside = (event) => {
+            if (!this.notice || !this.panel.panel?.contains(event.target)) return;
+            this.notice = null;
+            this.panel.panel.querySelector('[data-craft-notice]')?.remove();
+        };
+        document.addEventListener('click', pressedInside, true);
+        this.offs.push(() => document.removeEventListener('click', pressedInside, true));
         this.offs.push(startPlanButtons((ask) => this.planTarget(ask)));
     },
 
@@ -206,6 +213,8 @@ const craftPlanner = {
         this.loading = null;
         /** The target a "Plan" press brought up, marked in the list */
         this.shownId = null;
+        /** Said under the form when a "Plan" press found its target saved already, until the next press */
+        this.notice = null;
     },
 
     /** Fetched on the first draw, so a window never opened asks for nothing */
@@ -326,6 +335,7 @@ const craftPlanner = {
         const fields = inventory
             ? { ...ask, mode: 'more', start: unenhancedHeld(inventory, { worn: true }).get(ask.itemHrid) || 0 }
             : { ...ask };
+        this.notice = null;
         this.panel.show();
         this.panel.expand();
         this.panel.render();
@@ -335,8 +345,10 @@ const craftPlanner = {
         await this.loading;
         if (stale() || this.loadState !== 'loaded') return;
 
-        const saved = () => this._targets().find((target) => asksSame(target, ask));
+        const met = this._metIds(ask);
+        const saved = () => this._targets().find((target) => asksSame(target, ask, met));
         const key = `${who}|${ask.type}|${ask.itemHrid || `${ask.roomHrid}:${ask.targetLevel}`}`;
+        let addedId = null;
         if (!saved()) {
             if (this.adding.has(key)) return;
             if (ask.type === 'item' && !inventory) {
@@ -345,20 +357,43 @@ const craftPlanner = {
                 return;
             }
             const target = newTarget(fields);
+            addedId = target.id;
             this.adding.add(key);
             try {
-                await this._change(addTargetOnce(target), target);
+                await this._change(addTargetOnce(target, met), target);
             } finally {
                 this.adding.delete(key);
             }
             if (stale()) return;
         }
-        this.shownId = saved()?.id || null;
+        const found = saved();
+        this.shownId = found?.id || null;
+        // Its count or level is left as it was, which the press would otherwise not show
+        if (found && found.id !== addedId) this.notice = `Already planned: ${this._askText(found)}. Change it here.`;
         this.targetsOpen = true;
         this.panel.render();
         this.panel.panel
             ?.querySelector(`[data-craft-target="${this.shownId}"]`)
             ?.scrollIntoView?.({ block: 'nearest' });
+    },
+
+    /** Saved "more" targets of the item that are met, whether or not they are marked yet */
+    _metIds(ask) {
+        if (ask.type !== 'item') return new Set();
+        const targets = this._targets();
+        try {
+            const plan = buildCraftPlan(targets);
+            return new Set(plan.targets.filter((entry) => entry.done).map((entry) => targets[entry.index].id));
+        } catch (error) {
+            console.error('[CraftPlanner] The plan could not be worked out:', error);
+            return new Set();
+        }
+    },
+
+    _askText(target) {
+        if (target.type === 'item') return `${amount(target.count)} more`;
+        const room = dataManager.getInitClientData().houseRoomDetailMap?.[target.roomHrid];
+        return `${room?.name || 'Unknown house room'} level ${target.targetLevel}`;
     },
 
     /** The walk button's press: walk what the saved targets can queue now */
@@ -458,6 +493,11 @@ const craftPlanner = {
         if (this.message) {
             const note = panelNote(this.message);
             note.style.color = '#f87171';
+            body.appendChild(note);
+        }
+        if (this.notice) {
+            const note = panelNote(this.notice);
+            note.dataset.craftNotice = 'true';
             body.appendChild(note);
         }
         this.planEl = this._buildPlan();

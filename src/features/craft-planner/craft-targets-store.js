@@ -127,17 +127,18 @@ export const addTarget = (target) => (record) => {
  * or higher.
  * @param {Object} target - Saved
  * @param {Object} ask - `{type: 'item', itemHrid}` or `{type: 'house', roomHrid, targetLevel}`
+ * @param {Set<string>} [met] - Ids the plan reports met, which may not be marked yet
  * @returns {boolean}
  */
-export function asksSame(target, ask) {
+export function asksSame(target, ask, met = new Set()) {
     if (target?.type !== ask.type) return false;
     if (ask.type === 'house') return target.roomHrid === ask.roomHrid && target.targetLevel >= ask.targetLevel;
-    return target.itemHrid === ask.itemHrid && target.mode === 'more' && !target.doneAt;
+    return target.itemHrid === ask.itemHrid && target.mode === 'more' && !target.doneAt && !met.has(target.id);
 }
 
 /** Edit: {@link addTarget}, unless what is stored asks the same already */
-export const addTargetOnce = (target) => (record) => {
-    if (!Object.values(record.targets).some((entry) => asksSame(entry, target))) addTarget(target)(record);
+export const addTargetOnce = (target, met) => (record) => {
+    if (!Object.values(record.targets).some((entry) => asksSame(entry, target, met))) addTarget(target)(record);
 };
 
 /** Edit: remove a target for good */

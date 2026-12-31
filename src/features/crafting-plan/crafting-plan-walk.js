@@ -1000,7 +1000,9 @@ class CraftingPlanWalk {
         this._replanRest();
         this.index += 1;
         if (this.index >= this.steps.length) {
-            this.stop(this._endMessage(''));
+            // A step queued short keeps its warning in the end line
+            const last = this.steps[this.index - 1];
+            this.stop(this._endMessage(last?.done ? last.warn : ''));
             return;
         }
         this._runStep();

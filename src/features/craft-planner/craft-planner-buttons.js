@@ -139,7 +139,8 @@ export function startPlanButtons(onPlan) {
             if (rooms[hrid]) roomHrid = hrid;
         }
         roomHrid ||= Object.keys(rooms).find((hrid) => rooms[hrid].name === name) || null;
-        if (roomHrid) known.set(header, { name, roomHrid });
+        // A miss is kept too, or an unnamed window is searched again on each change in it
+        if (Object.keys(rooms).length) known.set(header, { name, roomHrid });
         return roomHrid;
     };
 

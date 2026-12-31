@@ -901,6 +901,19 @@ describe('walking a plan', () => {
     });
 });
 
+test("a short step's warning is still said when nothing is left to follow it", () => {
+    const rows = [[step('/b')], []];
+    craftingPlanWalk.start([{ ...step('/a'), count: 5, verifyCount: true }], CRAFTING_PLAN_STARTER, {
+        replan: () => rows.shift() || [],
+    });
+    mocks.wsHandlers.get('actions_updated')({
+        endCharacterActions: [{ id: 1, actionHrid: '/a', hasMaxCount: true, maxCount: 2 }],
+    });
+    craftingPlanWalk.next();
+
+    expect(document.getElementById('mwi-crafting-walk-strip').textContent).toContain('The game queued 2 instead');
+});
+
 describe('turning Crafting Plan off while another surface walks', () => {
     const steps = () => [
         { key: 'craft:/a', kind: 'craft', itemHrid: '/items/x', itemName: 'X', actionHrid: '/a', count: 1, actions: 1 },
