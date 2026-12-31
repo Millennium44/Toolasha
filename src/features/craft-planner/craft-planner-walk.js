@@ -9,7 +9,7 @@
 import dataManager from '../../core/data-manager.js';
 import { formatWithSeparator } from '../../utils/formatters.js';
 import craftingPlanWalk from '../crafting-plan/crafting-plan-walk.js';
-import { buildCraftPlan } from './craft-plan.js';
+import { buildCraftPlan, queueBlockerLine } from './craft-plan.js';
 
 export const CRAFT_PLANNER_STARTER = 'craft-planner';
 /** Waiting crafts named in the end line before "and N more" */
@@ -101,6 +101,8 @@ function endLine(targets, steps, warn) {
         const said = `${waiting.slice(0, NAMED_WAITING).join('; ')}${more > 0 ? `; and ${more} more` : ''}.`;
         parts.push(said[0].toUpperCase() + said.slice(1));
     }
+    const blocked = queued.length ? queueBlockerLine() : '';
+    if (blocked) parts.push(`⚠ ${blocked}`);
     if (warn) parts.push(`⚠ ${warn}`);
     lastLine = parts.join(' ');
     return lastLine;
@@ -117,6 +119,7 @@ export function startCraftWalk(targetsNow) {
     return craftingPlanWalk.start(first.map(walkStep), CRAFT_PLANNER_STARTER, {
         replan: (visited) => walkableSteps(planWithout(targetsNow(), visited)).map(walkStep),
         endLine: (steps, warn) => endLine(targetsNow(), steps, warn),
+        standing: queueBlockerLine,
     });
 }
 

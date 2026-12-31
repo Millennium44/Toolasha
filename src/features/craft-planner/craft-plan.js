@@ -180,6 +180,28 @@ function artisanFor(gameData, actionType, context) {
     }
 }
 
+/** A gathering or combat row with no count: nothing queued after it gets a turn */
+const neverEnds = (action, row) =>
+    !row.hasMaxCount &&
+    !row.isDone &&
+    (GATHERING_TYPES.includes(action.type) || action.type === '/action_types/combat');
+
+/** What the player is told while an action blocks the queue; '' with none */
+const blockerLine = (gameData, actionHrid) =>
+    actionHrid
+        ? `${gameData?.actionDetailMap?.[actionHrid]?.name || 'An action'} never ends, so what you add waits behind it.`
+        : '';
+
+/** {@link blockerLine} for the queue as it is now */
+export function queueBlockerLine() {
+    const gameData = dataManager.getInitClientData();
+    const row = [...(dataManager.getCurrentActions() || [])].sort(compareActionQueueOrder).find((queued) => {
+        const action = gameData?.actionDetailMap?.[queued?.actionHrid];
+        return action && neverEnds(action, queued);
+    });
+    return blockerLine(gameData, row?.actionHrid);
+}
+
 /**
  * Run the counted rows of the queue against the bag, in the order the game will: a craft whose materials are not
  * there when its turn comes is dropped and uses nothing, and an upgrade craft needs its item when it is queued. An
@@ -187,8 +209,10 @@ function artisanFor(gameData, actionType, context) {
  * @param {Object} gameData
  * @param {Array<Object>} actions - The queue
  * @param {Map<string, number>} held - +0 items in the bag
- * @returns {{coming: Map<string, number>, crafts: Map<Object, number>, behind: Array<string>}} What the rows will
- *   add, how many of each craft row's actions will run, and the counted rows that never get a turn
+ * @returns {{coming: Map<string, number>, crafts: Map<Object, number>, behind: Array<string>,
+ *   blocker: ?string}} What the rows will
+ *   add, how many of each craft row's actions will run, and the counted rows that never get a turn, and the endless row
+ *   they wait behind
  */
 function runQueue(gameData, actions, held) {
     const stock = new Map(held);
@@ -196,7 +220,7 @@ function runQueue(gameData, actions, held) {
     const crafts = new Map();
     const move = (map, itemHrid, units) => map.set(itemHrid, (map.get(itemHrid) || 0) + units);
     const behind = [];
-    let stopped = false;
+    let blocker = null;
     const add = (itemHrid, units) => {
         move(stock, itemHrid, units);
         move(coming, itemHrid, units);
@@ -208,12 +232,12 @@ function runQueue(gameData, actions, held) {
         const left = queued?.hasMaxCount && !queued.isDone ? queued.maxCount - queued.currentCount : 0;
         if (!action) continue;
         const gathering = GATHERING_TYPES.includes(action.type);
-        if (!queued.hasMaxCount && !queued.isDone && (gathering || action.type === '/action_types/combat')) {
-            stopped = true;
+        if (neverEnds(action, queued)) {
+            blocker ??= queued.actionHrid;
             continue;
         }
         if (!(left > 0)) continue;
-        if (stopped) {
+        if (blocker) {
             behind.push(queued.actionHrid);
             // It never gets a turn, so it claims no materials either
             crafts.set(queued, 0);
@@ -261,7 +285,7 @@ function runQueue(gameData, actions, held) {
         for (const [itemHrid, units] of perCraft) move(stock, itemHrid, -units * count);
         for (const output of count > 0 ? action.outputItems || [] : []) add(output.itemHrid, count * output.count);
     }
-    return { coming, crafts, behind };
+    return { coming, crafts, behind, blocker };
 }
 
 /** The items worn now or named by any saved loadout */
@@ -290,7 +314,7 @@ export function readCraftPlanState() {
     // What is held, worn or in the bag and whoever claims it: what an item target is met by
     const owned = unenhancedHeld(inventory, { worn: true });
     const worn = new Map([...owned].map(([itemHrid, count]) => [itemHrid, count - (held.get(itemHrid) || 0)]));
-    const { coming, crafts, behind } = runQueue(gameData, actions, held);
+    const { coming, crafts, behind, blocker } = runQueue(gameData, actions, held);
     const use = calculateQueuedMaterialsForAction(null, {
         artisanMode: ARTISAN_MATERIAL_MODE.WORST_CASE,
         craftsOf: (row, left) => crafts.get(row) ?? left,
@@ -325,6 +349,7 @@ export function readCraftPlanState() {
         bought,
         endless: endlessRows.map((row) => row.actionHrid),
         behind,
+        blocker,
         endlessInputs: unlimitedRowInputs(),
         shrine: readShrineState,
         inUse: () => itemsInUse(worn),
@@ -622,7 +647,13 @@ function plan(targets, state, skip) {
     const steps = new Map();
     // Per item, what each craft that uses it is still short of: only that can be saved by Processing
     const shortFor = new Map();
-    const result = { ...empty, ready: true, endless: state.endless, behind: state.behind || [] };
+    const result = {
+        ...empty,
+        ready: true,
+        endless: state.endless,
+        behind: state.behind || [],
+        blockedLine: blockerLine(state.gameData, state.blocker),
+    };
 
     const plannedLevels = new Map();
     // Per item, what the targets above have spoken for: `spoken` counts the copies, `level` is the count held below

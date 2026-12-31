@@ -634,9 +634,13 @@ const craftPlanner = {
             display: 'flex',
             position: 'sticky',
             bottom: '0',
+            flexWrap: 'wrap',
             paddingTop: '4px',
             background: GAME_FRAME.background,
         });
+        if (plan.blockedLine) {
+            bar.appendChild(el('div', { flex: '1 1 100%', color: '#fbbf24' }, `⚠ ${plan.blockedLine}`));
+        }
         // A phone: the list ends with room above the bar, and the body's own padding under it shows no list text
         if (isMobileMode()) Object.assign(bar.style, { marginTop: '6px', bottom: '-8px', paddingBottom: '8px' });
         let label = `▶ Walk what can start (${count})`;

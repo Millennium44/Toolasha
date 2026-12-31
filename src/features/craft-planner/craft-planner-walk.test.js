@@ -27,7 +27,7 @@ const GAME = {
     actionDetailMap: {
         '/actions/crafting/lumber': craft('lumber', { log: 2 }),
         '/actions/crafting/bench': craft('bench', { lumber: 4 }),
-        '/actions/woodcutting/tree': { type: '/action_types/woodcutting', dropTable: [] },
+        '/actions/woodcutting/tree': { name: 'Tree', type: '/action_types/woodcutting', dropTable: [] },
     },
     houseRoomDetailMap: {},
     skillDetailMap: {},
@@ -179,6 +179,20 @@ describe('walk what can start', () => {
         expect(document.body.textContent).toContain('queued behind an endless action');
         await vi.advanceTimersByTimeAsync(3000);
         expect(button('Nothing can start yet').disabled).toBe(true);
+    });
+
+    it('says on the window and the bar that an endless action holds back what is added', async () => {
+        const line = 'Tree never ends, so what you add waits behind it.';
+        game.actions = [{ id: 99, ordinal: -1, actionHrid: '/actions/woodcutting/tree', hasMaxCount: false }];
+        await open();
+        expect(button('▶ Walk what can start').previousSibling.textContent).toContain(line);
+
+        press('▶ Walk what can start');
+        expect(strip()).toContain(line);
+
+        game.actions = [];
+        game.socket.get('actions_updated')?.({ endCharacterActions: [] });
+        expect(strip()).not.toContain('never ends');
     });
 
     it('is gray with nothing to start', async () => {
