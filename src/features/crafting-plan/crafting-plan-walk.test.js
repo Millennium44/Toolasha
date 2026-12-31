@@ -1129,6 +1129,20 @@ describe('a craft that upgrades an item not yet in the bag', () => {
         expect(stripText()).toContain('Step 2 of 2: Pick your +3 cheese_boots in the game');
     });
 
+    test('a waiting step that was skipped does not keep an abandoned walk open', () => {
+        // The upgrade item is being made by a row that is none of the walk's steps
+        queueCheese([{ id: 'q1', actionHrid: '/actions/cheese_boots', hasMaxCount: true }]);
+        craftingPlanWalk.start([
+            buildWalkSteps(craft('/items/azure_boots', 'Azure Boots', 1, '/actions/azure_boots', 1))[0],
+            step('/after'),
+        ]);
+        strip().querySelector('[data-role="skip"]').click();
+
+        vi.advanceTimersByTime(20 * 60_000);
+
+        expect(stripText()).toContain('long wait');
+    });
+
     test('with only a +1 held, only a row that uses it counts as queued', () => {
         mocks.bag = [copy('/item_locations/inventory', 1)];
         craftingPlanWalk.start([
@@ -1213,6 +1227,19 @@ describe('gathering a material with Iron Cow Mode on', () => {
 
         expect(mocks.navigatedActions).toEqual([]);
         expect(stripText()).toContain('needs Milking 25');
+    });
+
+    test('one row at a gathering spot marks one of its materials queued, not all of them', () => {
+        mocks.gathering.set('/items/hide', '/actions/milking/cow');
+        craftingPlanWalk.start([material('/items/milk', 'Milk'), material('/items/hide', 'Hide')]);
+        press('forward');
+        mocks.currentActions = [{ id: 'g1', actionHrid: '/actions/milking/cow', hasMaxCount: true, maxCount: 2 }];
+        mocks.wsHandlers.get('actions_updated')({ endCharacterActions: mocks.currentActions });
+
+        press('back');
+
+        expect(stripText()).toContain('Step 1 of 2: gather 2 Milk');
+        expect(stripText()).not.toContain('already queued');
     });
 
     test('Skip on a gather already queued does not call it skipped, and one with no count says so', () => {
@@ -1596,6 +1623,24 @@ describe('back and forward between steps', () => {
 
         expect(stripText()).toBe('Step 2 of 2: craft X: nothing more of it can be queued now');
         expect(panel('/b')).toBe('1');
+    });
+
+    test('a late reply for the step left behind does not go over a count typed meanwhile', () => {
+        const [first, second] = three();
+        const replan = (visited) =>
+            [first, { ...second, count: visited.some((v) => v.done) ? 9 : 2, actions: 9 }].filter(
+                (s) => !visited.some((v) => v.key === s.key)
+            );
+        craftingPlanWalk.start([first, { ...second }], CRAFTING_PLAN_STARTER, { replan });
+        press('forward');
+        panel('/b');
+        document.querySelector('input').value = '4';
+
+        queue('/a');
+        vi.advanceTimersByTime(2000);
+
+        expect(stripText()).toContain('Step 2 of 2: craft 9 X');
+        expect(document.querySelector('input').value).toBe('4');
     });
 
     test('a walk that plans again keeps what became of earlier steps and recounts an open one', () => {
