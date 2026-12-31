@@ -34,6 +34,7 @@ vi.mock('../../utils/efficiency.js', async (importOriginal) => ({
 const { buildCraftPlan, readCraftPlanState } = await import('./craft-plan.js');
 const { default: config } = await import('../../core/config.js');
 const { default: storage } = await import('../../core/storage.js');
+const { addTarget, lowerStart, markDone, mergeCraftTargets, shownTargets } = await import('./craft-targets-store.js');
 const { reserve, _resetReservations } = await import('../../utils/inventory-reservations.js');
 
 const item = (name) => `/items/${name}`;
@@ -270,16 +271,16 @@ it.each([
     // [case, targets, bag, coming, done, count that met each "more", gems or lumber short]
     ['one copy does not serve two "more"', [ten(), ten()], { gem: 15 }, {}, [true, false], [15], { gem: 10 }],
     ['the second needs its own', [ten(), ten()], { gem: 25 }, {}, [true, true], [15, 25], {}],
-    ['a saved done one does not finish the next', [finished, ten()], { gem: 15 }, {}, [true, false], [], { gem: 10 }],
     [
-        'nor hold back one added later',
-        [finished, extra('gem', 10, { madeAt: 200 })],
+        'a "more" leaves "have" what it has not made',
+        [ten(), have('gem', 5)],
+        { gem: 5 },
+        {},
+        [false, true],
+        [],
         { gem: 10 },
-        {},
-        [true, true],
-        [10],
-        {},
     ],
+    ['the same the other way round', [have('gem', 5), ten()], { gem: 5 }, {}, [true, false], [], { gem: 10 }],
     ['"have" counts the copies held before', [ten(), have('gem', 5)], { gem: 15 }, {}, [true, true], [15], {}],
     [
         'but not the new ones of a "more" above',
@@ -309,6 +310,104 @@ it.each([
     expect(plan.targets.map((entry) => entry.done)).toEqual(done);
     expect(plan.targets.flatMap((entry) => entry.reached ?? [])).toEqual(reached);
     for (const [name, units] of Object.entries(short)) expect(summary(plan).short[name]).toBe(units);
+});
+
+// Real recipes, copied from the test server's initClientData
+const REAL = [
+    ['cheesesmithing', 'cheese', { milk: 2 }],
+    ['cheesesmithing', 'verdant_cheese', { verdant_milk: 2 }],
+    ['cheesesmithing', 'cheese_brush', { cheese: 12, log: 8 }],
+    ['cheesesmithing', 'verdant_brush', { verdant_cheese: 18, birch_log: 12 }, 'cheese_brush'],
+    ['crafting', 'lumber', { log: 2 }],
+    ['crafting', 'wooden_bow', { lumber: 24 }],
+    ['crafting', 'wooden_crossbow', { lumber: 18 }],
+    ['crafting', 'wooden_shield', { lumber: 12 }],
+    ['crafting', 'birch_lumber', { birch_log: 2 }],
+    ['crafting', 'birch_bow', { birch_lumber: 36 }, 'wooden_bow'],
+    ['tailoring', 'cotton_fabric', { cotton: 2 }],
+    ['tailoring', 'cotton_hat', { cotton_fabric: 10 }],
+];
+const RAW = [
+    ['milking', 'milk'],
+    ['milking', 'verdant_milk'],
+    ['woodcutting', 'log'],
+    ['woodcutting', 'birch_log'],
+    ['foraging', 'cotton'],
+];
+const NAMES = [...REAL.map(([, name]) => name), ...RAW.map(([, name]) => name)];
+const REAL_GAME = {
+    ...GAME,
+    itemDetailMap: Object.fromEntries(NAMES.map((name) => [item(name), { name }])),
+    actionDetailMap: Object.fromEntries([
+        ...REAL.map(([type, name, inputs, upgrade]) => [
+            `/actions/${type}/${name}`,
+            craft(type, name, inputs, upgrade ? { upgradeItemHrid: item(upgrade) } : {}),
+        ]),
+        ...RAW.map(([type, name]) => [`/actions/${type}/${name}`, gather(type, name, 1)]),
+    ]),
+};
+
+it('plans followed to their end finish every target and make nothing extra', () => {
+    let seed = 1;
+    const random = (below) => {
+        seed = (seed * 16807) % 2147483647;
+        return seed % below;
+    };
+    const failures = [];
+
+    for (let run = 0; run < 300; run++) {
+        const bag = new Map(NAMES.map((name) => [item(name), random(4) ? 0 : random(40)]));
+        const record = mergeCraftTargets(null, null);
+        const asked = new Map();
+        for (let i = 0, count = 1 + random(4); i < count; i++) {
+            const itemHrid = item(NAMES[random(NAMES.length)]);
+            const wanted = 1 + random(12);
+            const mode = random(2) ? 'more' : 'have';
+            const fields = { type: 'item', itemHrid, count: wanted, mode, id: `t${i}`, addedAt: 1, madeAt: 1 };
+            addTarget(mode === 'more' ? { ...fields, start: bag.get(itemHrid) } : fields)(record);
+            asked.set(itemHrid, (asked.get(itemHrid) || 0) + wanted);
+        }
+        const state = () => ({ ...stateOf(), gameData: REAL_GAME, bag: new Map(bag) });
+        /** Plan, then save what the plan found, as the open window does */
+        const look = () => {
+            const list = shownTargets(record);
+            const plan = buildCraftPlan(list, state());
+            for (const entry of plan.targets) {
+                if (entry.reached !== undefined) markDone(list[entry.index].id, entry.reached)(record);
+                else if (entry.lower !== undefined) lowerStart(list[entry.index].id, entry.lower)(record);
+            }
+            return plan;
+        };
+        const add = (itemHrid, units) => bag.set(itemHrid, bag.get(itemHrid) + units);
+
+        const script = look();
+        for (const row of script.gather) add(row.itemHrid, row.short);
+        look();
+        for (const step of script.steps) {
+            const action = REAL_GAME.actionDetailMap[step.actionHrid];
+            const parts = action.inputItems.map((input) => [input.itemHrid, input.count * step.crafts]);
+            if (action.upgradeItemHrid) parts.push([action.upgradeItemHrid, step.crafts]);
+            for (const [itemHrid, units] of parts) {
+                add(itemHrid, -units);
+                asked.set(itemHrid, (asked.get(itemHrid) || 0) + units);
+            }
+            add(step.itemHrid, step.output);
+            look();
+        }
+
+        const last = look();
+        const where = `run ${run}`;
+        if (!last.targets.every((entry) => entry.done)) failures.push(`${where}: a target is not done`);
+        if ([...bag.values()].some((units) => units < 0)) failures.push(`${where}: the plan ran out of parts`);
+        for (const row of [
+            ...script.gather.map((r) => [r.itemHrid, r.short]),
+            ...script.steps.map((r) => [r.itemHrid, r.output]),
+        ]) {
+            if (row[1] > (asked.get(row[0]) || 0)) failures.push(`${where}: ${row[0]} ${row[1]} made, more than asked`);
+        }
+    }
+
+    expect(failures.slice(0, 5)).toEqual([]);
 });
 
 it('offers no craft the stock a target above takes for itself', () => {
@@ -441,6 +540,18 @@ describe('readCraftPlanState', () => {
 
         expect(state.coming.get(item('log'))).toBeUndefined();
         expect(buildCraftPlan([more('lumber', 1)], state).behind).toEqual(['/actions/woodcutting/tree']);
+    });
+
+    it('counts a worn +0 copy as held, and not as stock for a craft', () => {
+        game.inventory = [{ itemHrid: item('bench'), count: 1, itemLocationHrid: '/item_locations/main_hand' }];
+        game.actions = [];
+
+        const state = readCraftPlanState();
+
+        expect(state.bag.get(item('bench'))).toBeUndefined();
+        const target = { type: 'item', itemHrid: item('bench'), count: 1, mode: 'more', start: 1 };
+        expect(buildCraftPlan([target], state).targets[0].done).toBe(false);
+        expect(buildCraftPlan([{ ...target, mode: 'have' }], state).targets[0].done).toBe(true);
     });
 
     it('leaves out what the reservation ledger claims for another plan', async () => {

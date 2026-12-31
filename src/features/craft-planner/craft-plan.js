@@ -260,8 +260,9 @@ export function readCraftPlanState() {
 
     const actions = dataManager.getCurrentActions() || [];
     const held = unenhancedHeld(inventory);
-    // What the bag holds, whoever it is claimed by: what an item target is met by
-    const owned = new Map(held);
+    // What is held, worn or in the bag and whoever claims it: what an item target is met by
+    const owned = unenhancedHeld(inventory, { worn: true });
+    const worn = new Map([...owned].map(([itemHrid, count]) => [itemHrid, count - (held.get(itemHrid) || 0)]));
     const { coming, crafts, behind } = runQueue(gameData, actions, held);
     const use = calculateQueuedMaterialsForAction(null, {
         artisanMode: ARTISAN_MATERIAL_MODE.WORST_CASE,
@@ -290,6 +291,7 @@ export function readCraftPlanState() {
         gameData,
         bag: held,
         held: owned,
+        worn,
         use,
         coming,
         bought,
@@ -502,16 +504,8 @@ function plan(targets, state) {
         spoken.set(itemHrid, (spoken.get(itemHrid) || 0) + units);
         level.set(itemHrid, (level.get(itemHrid) || 0) + units);
     };
-    /** The count held that met another finished "more" target of the item, for targets that were there with it */
-    const metBefore = (target) =>
-        targets.reduce(
-            (most, other) =>
-                other !== target && other.itemHrid === target.itemHrid && other.doneAt > target.madeAt
-                    ? Math.max(most, other.reached || 0)
-                    : most,
-            0
-        );
-
+    // Worn copies meet an item target but are no craft's stock
+    const worn = new Map(state.worn);
     targets.forEach((target, index) => {
         const asked = resolveTarget(target, state, plannedLevels);
         if (asked.reason) {
@@ -523,6 +517,7 @@ function plan(targets, state) {
         let covered = true;
         let done = asked.done;
         let reached;
+        let lower;
         const more = asked.more;
         if (more && target.mode !== 'have' && target.doneAt) {
             result.targets.push({ index, done: true, covered: true });
@@ -545,15 +540,19 @@ function plan(targets, state) {
             const owned = (state.held || state.bag).get(itemHrid) || 0;
             let base = spoken.get(itemHrid) || 0;
             if (target.mode !== 'have') {
-                const start = Number.isFinite(target.start) ? target.start : owned;
-                base = Math.max(start, level.get(itemHrid) || 0, metBefore(target));
+                const saved = Number.isFinite(target.start) ? target.start : owned;
+                if (saved > owned) lower = owned;
+                base = Math.max(Math.min(saved, owned), level.get(itemHrid) || 0);
             }
             const met = Math.min(wanted, Math.max(0, owned - base));
             done = met >= wanted;
             if (done && target.mode !== 'have') reached = base + wanted;
-            spoken.set(itemHrid, (spoken.get(itemHrid) || 0) + wanted);
+            // Copies a "more" has yet to make are nobody else's to count
+            spoken.set(itemHrid, (spoken.get(itemHrid) || 0) + (target.mode === 'have' ? wanted : met));
             level.set(itemHrid, Math.max(level.get(itemHrid) || 0, base + wanted));
-            const kept = Math.min(bag.get(itemHrid) || 0, met);
+            const onBody = target.mode === 'have' ? Math.min(worn.get(itemHrid) || 0, met) : 0;
+            worn.set(itemHrid, (worn.get(itemHrid) || 0) - onBody);
+            const kept = Math.min(bag.get(itemHrid) || 0, met - onBody);
             bag.set(itemHrid, (bag.get(itemHrid) || 0) - kept);
             drawnHeld.set(itemHrid, (drawnHeld.get(itemHrid) || 0) + kept);
             const count = wanted - met;
@@ -628,7 +627,11 @@ function plan(targets, state) {
             for (const [actionHrid, units] of Object.entries(uses)) all[actionHrid] = (all[actionHrid] || 0) + units;
             usedBy.set(itemHrid, all);
         }
-        result.targets.push({ index, done, covered, ...(reached === undefined ? {} : { reached }) });
+        const changed = {
+            ...(reached === undefined ? {} : { reached }),
+            ...(lower === undefined ? {} : { lower }),
+        };
+        result.targets.push({ index, done, covered, ...changed });
     });
 
     // Each step takes its parts before the next one looks. `startStock` is the bag alone; `onWay` is what queued

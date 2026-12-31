@@ -148,7 +148,14 @@ function restampCraftTargets(record, now) {
     const targets = Object.fromEntries(
         Object.entries(record.targets).map(([id, target]) => [
             id,
-            target && typeof target === 'object' ? { ...target, addedAt: atLeast(target.addedAt, floor) } : target,
+            target && typeof target === 'object'
+                ? {
+                      ...target,
+                      addedAt: atLeast(target.addedAt, floor),
+                      // The backup's start, not one the gist changed since
+                      ...(target.startAt ? { startAt: atLeast(target.startAt, floor) } : {}),
+                  }
+                : target,
         ])
     );
     return { ...record, targets };

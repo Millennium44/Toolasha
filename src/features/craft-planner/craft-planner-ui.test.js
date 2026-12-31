@@ -85,6 +85,7 @@ const {
     addTarget,
     changeCraftTargets,
     loadCraftTargets,
+    lowerStart,
     markDone,
     mergeCraftTargets,
     moveTarget,
@@ -92,6 +93,7 @@ const {
     shownTargets,
 } = await import('./craft-targets-store.js');
 
+const { mergeForKey } = await import('../../utils/sync-merge-registry.js');
 const { restampRestoredRecord } = await import('../../utils/restored-curated-records.js');
 
 const target = (id, extra = {}) => ({ id, type: 'item', itemHrid: '/items/log', count: 5, addedAt: 1, ...extra });
@@ -170,25 +172,31 @@ describe('saved targets', () => {
         expect(ids(mergeCraftTargets(merged, restored))).toEqual([]);
     });
 
-    it('does not merge over a local record it cannot read', () => {
-        expect(mergeCraftTargets('garbage', record(addTarget(target('a'))))).toBe('garbage');
+    const fresh = (id, start) => target(id, { mode: 'more', start, madeAt: 1 });
+
+    it('counts another "more" of the item from the copies that finished one, and from a lower count seen', () => {
+        const list = record(addTarget(fresh('a', 5)), addTarget(fresh('b', 5)));
+        markDone('a', 15)(list);
+        expect(list.targets.b.start).toBe(15);
+        // Removing the finished one changes nothing for the other
+        removeTarget('a')(list);
+        expect(list.targets.b.start).toBe(15);
+
+        const before = structuredClone(list);
+        vi.advanceTimersByTime(10);
+        lowerStart('b', 6)(list);
+        expect(list.targets.b.start).toBe(6);
+        expect(mergeCraftTargets(before, list).targets.b.start).toBe(6);
+        expect(mergeCraftTargets(list, before).targets.b.start).toBe(6);
     });
 
-    it('keeps a done mark through a merge either way round and a restore, with its start', () => {
-        const open = record(addTarget(target('a', { mode: 'more', start: 7, madeAt: 1 })));
-        const done = structuredClone(open);
-        markDone('a', 12)(done);
-        markDone('a', 99)(done);
+    it('uploads the readable side over a damaged one, and a pull leaves the damaged one', () => {
+        const good = record(addTarget(target('a')));
+        const { merge, foldPull } = mergeForKey('settings', 'craftPlannerTargets_c1');
 
-        for (const merged of [mergeCraftTargets(open, done), mergeCraftTargets(done, open)]) {
-            expect(merged.targets.a).toMatchObject({ start: 7, reached: 12, doneAt: done.targets.a.doneAt });
-        }
-        expect(restampRestoredRecord('craftPlannerTargets_c1', done).targets.a).toMatchObject({
-            start: 7,
-            madeAt: 1,
-            reached: 12,
-            doneAt: done.targets.a.doneAt,
-        });
+        expect(ids(merge('garbage', good))).toEqual(['a']);
+        expect(ids(merge(good, 'garbage'))).toEqual(['a']);
+        expect(foldPull('garbage', good)).toBe('garbage');
     });
 
     it('writes nothing over a record it cannot read', async () => {
@@ -421,6 +429,23 @@ describe('the window', () => {
         expect(body()).toContain('✓ Log, 5 more');
         expect(game.stored.get('craftPlannerTargets_c1').targets.a.reached).toBe(12);
         expect(game.writes).toBe(1);
+    });
+
+    it('saves a lower start once, and counts worn copies when adding', async () => {
+        save(target('a', { mode: 'more', start: 30, madeAt: 1 }));
+        game.plan = () => ({ ...emptyPlan(), targets: [{ index: 0, done: false, covered: false, lower: 6 }] });
+        game.inventory.push({ itemHrid: '/items/log', count: 1, itemLocationHrid: '/item_locations/pouch' });
+
+        await open();
+        await vi.advanceTimersByTimeAsync(5000);
+
+        expect(game.stored.get('craftPlannerTargets_c1').targets.a.start).toBe(6);
+        expect(game.writes).toBe(1);
+
+        addItem('Log');
+        await settle();
+        const added = shownTargets(game.stored.get('craftPlannerTargets_c1'))[1];
+        expect(added.start).toBe(8);
     });
 
     it('says what is to collect and what an endless action uses', async () => {

@@ -7,9 +7,11 @@
  * targets, and a removal is a tombstone so no older copy brings the target back; only a target stamped as added after
  * the removal (a restored backup) outlives it. A target of a type this build does not know is carried along untouched.
  *
- * An item target is `{type: 'item', itemHrid, count, mode, madeAt}`. `mode: 'have'` is met while the bag holds the
- * count and saves nothing more. `mode: 'more'` also holds `start`, the unenhanced count held when it was added, and
- * once met `doneAt` and `reached` (the count held that met it); neither `start` nor a done mark ever changes.
+ * An item target is `{type: 'item', itemHrid, count, mode, madeAt}`. `mode: 'have'` is met while that many unenhanced
+ * copies are held, in the bag or worn, and saves nothing more. `mode: 'more'` also holds `start`, the copies it counts
+ * from: those held when it was added, lowered to any smaller count seen since and raised past the copies that finished
+ * another "more" of the item. `startAt` stamps the last such change; `doneAt` and `reached` (the count held that met
+ * it) are saved once.
  */
 
 import storage from '../../core/storage.js';
@@ -31,12 +33,14 @@ const isReadable = (value) =>
 /**
  * The unenhanced items in the bag, by hrid.
  * @param {Array<Object>} inventory - Character item rows
+ * @param {{worn?: boolean}} [options] - `worn` adds the copies equipped on the character
  * @returns {Map<string, number>}
  */
-export function unenhancedHeld(inventory) {
+export function unenhancedHeld(inventory, { worn = false } = {}) {
     const held = new Map();
     for (const row of inventory) {
-        if (row.enhancementLevel > 0 || (row.itemLocationHrid && row.itemLocationHrid !== INVENTORY_LOCATION)) continue;
+        const elsewhere = row.itemLocationHrid && row.itemLocationHrid !== INVENTORY_LOCATION;
+        if (row.enhancementLevel > 0 || (elsewhere && !worn)) continue;
         held.set(row.itemHrid, (held.get(row.itemHrid) || 0) + (row.count || 0));
     }
     return held;
@@ -47,10 +51,10 @@ export function unenhancedHeld(inventory) {
  * copies of a target the one moved last wins, field by field, and a done one stays done.
  * @param {Object|null} local
  * @param {Object|null} incoming
- * @returns {Object} The record; a stored value that cannot be read is handed back as it is
+ * @returns {Object} The record; when one side cannot be read, the other; `local` when neither can
  */
 export function mergeCraftTargets(local, incoming) {
-    if (!isReadable(local)) return local;
+    if (!isReadable(local)) return isReadable(incoming) && incoming ? mergeCraftTargets(incoming, null) : local;
     if (!isReadable(incoming)) return local ? mergeCraftTargets(local, null) : incoming;
     const a = isRecord(local) ? local : {};
     const b = isRecord(incoming) ? incoming : {};
@@ -68,6 +72,11 @@ export function mergeCraftTargets(local, incoming) {
             .filter((copy) => copy.doneAt)
             .sort((x, y) => x.doneAt - y.doneAt || x.reached - y.reached);
         if (done) Object.assign(targets[id], { doneAt: done.doneAt, reached: done.reached });
+        // The newest change of the start wins, whichever copy moved last
+        const [started] = copies
+            .filter((copy) => copy.startAt)
+            .sort((x, y) => y.startAt - x.startAt || x.start - y.start);
+        if (started) Object.assign(targets[id], { start: started.start, startAt: started.startAt });
     }
     return { ...a, ...b, v: Math.max(a.v || 1, b.v || 1), targets, removed };
 }
@@ -76,6 +85,8 @@ registerSyncMerge({
     store: STORE,
     base: CRAFT_TARGETS_KEY,
     merge: mergeCraftTargets,
+    // A pull leaves a local value it cannot read where it is, for whoever can repair it; an upload sends the gist's
+    pull: (local, incoming) => (isReadable(local) ? mergeCraftTargets(local, incoming) : local),
     label: 'Craft Planner targets',
     // Nothing held in memory is ever written over storage: every write is an edit applied to what is there
     liveSafe: true,
@@ -117,6 +128,8 @@ export const removeTarget = (id) => (record) => {
     delete record.targets[id];
 };
 
+const withStart = (target, start) => ({ ...target, start, startAt: stampAfter([target.startAt]) });
+
 /** Edit: save that a "more" target was met, once */
 export const markDone = (id, reached) => (record) => {
     const target = record.targets[id];
@@ -124,6 +137,18 @@ export const markDone = (id, reached) => (record) => {
     // Past every target that was already there, which is what tells them from ones added afterwards
     const doneAt = stampAfter(Object.values(record.targets).map((entry) => entry?.madeAt));
     record.targets[id] = { ...target, doneAt, reached };
+    // The copies that met this one are not new copies for another "more" of the item
+    for (const [otherId, other] of Object.entries(record.targets)) {
+        if (otherId === id || other?.mode !== 'more' || other.doneAt || other.itemHrid !== target.itemHrid) continue;
+        if (other.start < reached) record.targets[otherId] = withStart(other, reached);
+    }
+};
+
+/** Edit: fewer are held than an open "more" target counts from, so it counts from those */
+export const lowerStart = (id, held) => (record) => {
+    const target = record.targets[id];
+    if (target?.mode !== 'more' || target.doneAt || !(target.start > held)) return;
+    record.targets[id] = withStart(target, held);
 };
 
 /** Edit: move a target one place up (`step` -1) or down (1) */
