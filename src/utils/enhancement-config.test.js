@@ -483,6 +483,26 @@ describe('the Pro kit talisman ticks', () => {
     });
 });
 
+describe('"Pro rates use the settings below"', () => {
+    test.each([
+        ['off, whatever is typed', false, 90, 145],
+        ['on, untouched: the pro value, not this character', true, undefined, 145],
+        ['on, a stored former default', true, 140, 145],
+        ['on, typed', true, 90, 90],
+    ])('%s', (_name, proCustom, typed, level) => {
+        character.settings = {
+            enhanceSim_autoDetect: true,
+            enhanceSim_proCustom: proCustom,
+            ...(typed !== undefined && { enhanceSim_enhancingLevel: typed }),
+        };
+        const params = getProRatesParams();
+        // Plus the ultra tea's +8
+        expect(params.enhancingLevel).toBe(level + 8);
+        expect(params.proBench.custom).toBe(proCustom);
+        expect(params.manualOverrides).toEqual([]);
+    });
+});
+
 describe('shipped defaults versus the settings schema', () => {
     // "Reset to pro defaults" (settings-ui) writes each schema `default` into the manual bench,
     // and getProRatesParams() answers from the shipped table below instead. If the two tables

@@ -614,9 +614,9 @@ export function getDetectedGearSettings() {
 /**
  * Get manual enhancing parameters from gear-based config settings
  * @param {Object} [options] - Options
- * @param {boolean} [options.useShippedDefaults=false] - Answer every field with the value it
- *   ships with, ignoring both what the player saved and what the character has. This is the
- *   "pro rates" run: a fixed, top-end kit nobody's gear can change.
+ * @param {boolean} [options.useShippedDefaults=false] - The "pro rates" run, which nothing the character has can
+ *   change: every field is the value it ships with, or, with "Pro rates use the settings below" on, what the player
+ *   typed there (an untouched field is still the shipped value)
  * @returns {Object} Manual parameters
  */
 function getManualParams({ useShippedDefaults = false, actionContext = null } = {}) {
@@ -637,6 +637,7 @@ function getManualParams({ useShippedDefaults = false, actionContext = null } = 
     }
 
     const manualOverrides = [];
+    const proUsesSettings = useShippedDefaults && config.getSettingValue('enhanceSim_proCustom', false) === true;
 
     /**
      * Read a manual setting.
@@ -646,9 +647,11 @@ function getManualParams({ useShippedDefaults = false, actionContext = null } = 
      * @returns {*} The value to simulate with
      */
     const readSetting = (key, shippedDefault, label) => {
-        // Pro rates are the shipped kit itself, so nothing the player saved or wears applies
+        // Pro rates never read the character: the shipped kit, or the player's own pro setup typed in the fields
         if (useShippedDefaults) {
-            return shippedDefault;
+            if (!proUsesSettings) return shippedDefault;
+            const typed = config.getSettingValue(key, shippedDefault);
+            return isShippedValue(key, typed, shippedDefault) ? shippedDefault : typed;
         }
 
         const stored = config.getSettingValue(key, shippedDefault);
@@ -1121,7 +1124,7 @@ function getManualParams({ useShippedDefaults = false, actionContext = null } = 
         // two different benches because this said 'auto' whenever the override list was empty.
         paramsSource: useShippedDefaults ? 'pro' : 'manual',
         // What the Pro kit is made of, for the surfaces that name it
-        ...(useShippedDefaults && { proBench: { talismans: talismans.tag ?? null } }),
+        ...(useShippedDefaults && { proBench: { custom: proUsesSettings, talismans: talismans.tag ?? null } }),
         manualOverrides,
     };
 }

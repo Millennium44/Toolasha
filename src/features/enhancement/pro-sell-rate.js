@@ -18,7 +18,28 @@ import { parseItemCount } from '../../utils/number-parser.js';
 import { MARKET_TAX, floorPriceAfterTax } from '../../utils/profit-constants.js';
 
 /** The settings that change the Pro bench itself, so whatever shows a Pro figure has to redraw on them */
-export const PRO_BENCH_SETTING_KEYS = Object.freeze(['enhanceSim_proTalismans', 'enhanceSim_proConservation']);
+export const PRO_BENCH_SETTING_KEYS = Object.freeze([
+    'enhanceSim_proCustom',
+    'enhanceSim_proTalismans',
+    'enhanceSim_proConservation',
+    // The fields a pro setup is typed in
+    'enhanceSim_enhancingLevel',
+    'enhanceSim_houseLevel',
+    'enhanceSim_achievement',
+    'enhanceSim_tea',
+    'enhanceSim_blessedTea',
+    'enhanceSim_communityBuff',
+    'enhanceSim_gear_enhancer',
+    'enhanceSim_gear_gloves',
+    'enhanceSim_gear_top',
+    'enhanceSim_gear_bottoms',
+    'enhanceSim_gear_neck',
+    'enhanceSim_gear_ring',
+    'enhanceSim_gear_earring',
+    'enhanceSim_gear_cape',
+    'enhanceSim_gear_guzzling',
+    'enhanceSim_gear_charm',
+]);
 
 /** The player's target hourly rate setting, the bar the buy-form verdict compares against. */
 const RATE_SETTING = 'itemTooltip_enhancingHourlyRate';

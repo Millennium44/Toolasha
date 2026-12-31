@@ -245,8 +245,10 @@ export function cellFigure(quote, price) {
  */
 export function benchChipTitle(bench) {
     if (bench === 'pro') {
-        const detail = describeEnhancementSource(getProRatesParams()).detail || '';
-        return `Pro: ${detail.replace(/^Pro rates:\s*/, '')} — a top-end enhancer's bench, not yours. Click for yours.`;
+        const pro = getProRatesParams();
+        const detail = describeEnhancementSource(pro).detail || '';
+        const whose = pro.proBench?.custom ? '' : " — a top-end enhancer's bench, not yours";
+        return `Pro: ${detail.replace(/^Pro rates:\s*/, '')}${whose}. Click for yours.`;
     }
     const detail = describeEnhancementSource(getEnhancingParams()).detail;
     return `Yours: ${detail || 'your own enhancing stats'}. Click for Pro.`;

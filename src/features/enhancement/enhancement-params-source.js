@@ -180,9 +180,11 @@ export function describeEnhancementSource(params) {
             label: 'Pro',
             // Must describe the shipped kit in enhancement-config.js / settings-schema.js —
             // the same numbers "Reset to pro defaults" writes into the manual bench
-            detail:
-                'Pro rates: enhancing 145, Observatory 8, ultra + blessed tea, +15 Celestial enhancer, ' +
-                `+10 gear (Explorer’s Gloves ★)${proTalismanNote(params)}`,
+            detail: `Pro rates: ${
+                params.proBench?.custom
+                    ? 'your pro setup'
+                    : 'enhancing 145, Observatory 8, ultra + blessed tea, +15 Celestial enhancer, +10 gear (Explorer’s Gloves ★)'
+            }${proTalismanNote(params)}`,
         };
     }
 
@@ -209,7 +211,10 @@ export function describeEnhancementSource(params) {
  */
 export function benchNote(params) {
     const source = describeEnhancementSource(params);
-    if (source.kind === 'pro') return `pro rates — a top-end enhancer’s bench, not yours${proTalismanNote(params)}`;
+    if (source.kind === 'pro') {
+        const whose = params.proBench?.custom ? 'your pro setup' : 'a top-end enhancer’s bench, not yours';
+        return `pro rates — ${whose}${proTalismanNote(params)}`;
+    }
     if (source.kind === 'manual') return source.detail || 'manual params: as set in the enhancement simulator';
     return null;
 }

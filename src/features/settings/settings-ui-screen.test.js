@@ -182,6 +182,33 @@ describe('gear rows after a bulk write turns auto-detect off', () => {
     });
 });
 
+describe('the bench while Pro rates use it', () => {
+    test('ticking auto-detect neither shows nor saves detected gear, and the fields stay editable', async () => {
+        const id = 'enhanceSim_gear_gloves';
+        mocks.detected = { [id]: { enabled: true, level: 3 }, enhanceSim_enhancingLevel: 42 };
+        config.setSetting('enhanceSim_proCustom', true);
+        // A stored former default: shown as the pro value it stands for
+        config.setSettingValue('enhanceSim_enhancingLevel', 140);
+        const panel = await openPanel();
+        const autoDetect = panel.querySelector('[data-setting-id="enhanceSim_autoDetect"] input[type="checkbox"]');
+        const stored = () => [config.settingsMap[id].value, config.settingsMap.enhanceSim_enhancingLevel.value];
+        const before = structuredClone(stored());
+
+        autoDetect.click();
+
+        await vi.waitFor(() => expect(config.settingsMap.enhanceSim_autoDetect.isTrue).toBe(true));
+        expect(document.getElementById('enhanceSim_enhancingLevel').value).toBe('145');
+        expect(document.getElementById(`${id}_level`).value).not.toBe('3');
+        expect(panel.querySelector(`.toolasha-setting[data-setting-id="${id}"]`).style.pointerEvents).toBe('');
+        expect(stored()).toEqual(before);
+
+        // Switched off, auto-detect takes the display back and still saves nothing
+        panel.querySelector('[data-setting-id="enhanceSim_proCustom"] input[type="checkbox"]').click();
+        await vi.waitFor(() => expect(document.getElementById(`${id}_level`).value).toBe('3'));
+        expect(stored()).toEqual(before);
+    });
+});
+
 describe('detected ticks after All Off', () => {
     test('show the stored values once auto-detect is off', async () => {
         const ids = ['enhanceSim_achievement', 'enhanceSim_blessedTea'];

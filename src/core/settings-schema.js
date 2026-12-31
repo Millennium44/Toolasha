@@ -1810,7 +1810,14 @@ export const settingsGroups = {
                 label: 'Auto-detect your stats (false = use settings below)',
                 type: 'checkbox',
                 default: false,
-                help: 'Most players should leave this off to see realistic professional enhancer costs',
+                help: 'On: your own figures use the gear, level and teas detected on your character. Off: they use the fields you changed below, and detect the rest. Pro rates never use your gear: see "Pro rates use the settings below".',
+            },
+            enhanceSim_proCustom: {
+                id: 'enhanceSim_proCustom',
+                label: 'Pro rates use the settings below',
+                type: 'checkbox',
+                default: false,
+                help: 'Pro rates use the fields below as your pro setup. A field you have not changed is the built-in pro value, never your gear. With auto-detect off, your own figures read the fields you changed too. MooPass, guild and scroll buffs stay out of Pro rates.',
             },
             enhanceSim_proTalismans: {
                 id: 'enhanceSim_proTalismans',
@@ -1832,7 +1839,7 @@ export const settingsGroups = {
                 label: 'Reset the bench below to the pro defaults',
                 type: 'button',
                 buttonLabel: 'Reset to pro defaults',
-                help: 'Puts every setting below back to the shipped professional-enhancer bench - the same values Pro rates quote.',
+                help: 'Puts every field below back to the built-in pro values. Pro rates read them only while "Pro rates use the settings below" is on; your own figures can read them too. The Pro ticks above are not reset.',
             },
             // --- ENHANCING ---
             enhanceSim_enhancingLevel: {
