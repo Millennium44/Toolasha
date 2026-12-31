@@ -100,6 +100,7 @@ vi.mock('../../utils/market-values.js', () => ({
     listingPastLowAsk: () => null,
     followedSellPrice: () => null,
     usualWorth: () => usual.value,
+    sentBandFor: () => null,
     GROUP_ROWS: 5,
 }));
 vi.mock('./marketplace-shortcuts.js', () => ({

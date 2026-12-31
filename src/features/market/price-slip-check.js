@@ -11,6 +11,8 @@
  * silences a price at half the usual one or less, or twice it or more. With no usual price known, a fresh book stands
  * in for it.
  *
+ * Both lines float over the dialog, outside its layout, so the post button stays under the pointer.
+ *
  * The press is caught on the window in the capture phase, ahead of every document listener that would otherwise record
  * a post that never happens. Nothing here presses, fills or changes anything, and anything that goes wrong lets the
  * press through.
@@ -33,10 +35,11 @@ import {
     isButtonDisabled,
     modalEnhancementLevel,
 } from '../../utils/market-modal.js';
-import { GROUP_ROWS, usualWorth } from '../../utils/market-values.js';
+import { GROUP_ROWS, sentBandFor, usualWorth } from '../../utils/market-values.js';
 import { isPlayerPriceEdit, modalItemHrid, shownFormPrice } from '../../utils/marketplace-autofill.js';
 import { parseItemCount } from '../../utils/number-parser.js';
 import { GAME } from '../../utils/selectors.js';
+import { tradableRangeFrom } from '../../utils/tradable-range.js';
 import { walkAsks } from './instant-order-gap.js';
 import { priceSlipHooks } from './price-slip-hooks.js';
 
@@ -58,9 +61,57 @@ const REDRAW_MS = 500;
 const MAX_BOOK_AGE_MS = 5 * 60_000;
 /** The most rows the game sends per side; with fewer, the ones seen are all there are */
 const BOOK_ROWS = 20;
+/** Pixels between a floating line and what it sits beside */
+const LINE_GAP = 4;
 const SELL_LABELS = ['post sell order', 'post sell listing', 'sell now'];
 
 const money = (value) => formatWithSeparator(Math.round(value));
+
+/**
+ * Where a floating line's top goes, in the viewport: under the dialog, else above it, else inside the dialog above
+ * the rows it must not cover, else at the top of the view.
+ * @param {Object} rects
+ * @param {{top: number, bottom: number}} rects.box - The dialog
+ * @param {{top: number}} rects.keep - From here down to the post button stays clear
+ * @param {{top: number, bottom: number}} rects.view - What can be seen
+ * @param {number} rects.height - The line's height
+ * @returns {number}
+ */
+export function linePlacement({ box, keep, view, height }) {
+    const below = box.bottom + LINE_GAP;
+    if (below + height <= view.bottom) return below;
+    const above = box.top - LINE_GAP - height;
+    if (above >= view.top) return above;
+    const inside = Math.max(box.top, view.top) + LINE_GAP;
+    return inside + height <= keep.top ? inside : view.top;
+}
+
+/** Put a line, a child of the modal container, where `linePlacement` says, as wide as the dialog */
+function placeLine(modal, line) {
+    const content = modal.querySelector('[class*="Modal_modalContent"]');
+    const box = (content?.parentElement || modal).getBoundingClientRect();
+    const origin = modal.getBoundingClientRect();
+    const seen = window.visualViewport;
+    const view = {
+        left: seen?.offsetLeft || 0,
+        top: seen?.offsetTop || 0,
+        right: (seen?.offsetLeft || 0) + (seen?.width || window.innerWidth),
+        bottom: (seen?.offsetTop || 0) + (seen?.height || window.innerHeight),
+    };
+    // A dialog area smaller than the screen is all the room there is
+    if (origin.height > 0) {
+        view.top = Math.max(view.top, origin.top);
+        view.bottom = Math.min(view.bottom, origin.bottom);
+    }
+    const width = Math.max(0, Math.min(box.width || view.right - view.left, view.right - view.left - 2 * LINE_GAP));
+    const left = Math.max(view.left + LINE_GAP, Math.min(box.left, view.right - LINE_GAP - width));
+    line.style.width = `${width}px`;
+    line.style.left = `${left - origin.left}px`;
+    const rows = Array.from(modal.querySelectorAll(`${PRICE_ROW}, ${QUANTITY_ROW}`));
+    const keep = { top: Math.min(box.bottom, ...rows.map((row) => row.getBoundingClientRect().top)) };
+    const height = line.getBoundingClientRect().height;
+    line.style.top = `${linePlacement({ box, keep, view, height }) - origin.top}px`;
+}
 
 /**
  * The verdict on one order.
@@ -74,9 +125,10 @@ const money = (value) => formatWithSeparator(Math.round(value));
  * @param {{asks?: Array, bids?: Array}|null} order.book - A fresh book at the item's level, or null
  * @param {Set<number>} order.ownIds - The player's own listing ids
  * @param {number} order.tolerance - 0.2 for 20%
+ * @param {{min: number, max: number}|null} [order.band] - The item's current price range, null when unknown
  * @returns {{question: string|null, note: string|null}}
  */
-export function judgeOrder({ side, instant, price, quantity, usual, cost, book, ownIds, tolerance }) {
+export function judgeOrder({ side, instant, price, quantity, usual, cost, book, ownIds, tolerance, band }) {
     const sell = side === 'sell';
     // Best first: the lowest asks, the highest bids
     const best = (rows) =>
@@ -109,6 +161,10 @@ export function judgeOrder({ side, instant, price, quantity, usual, cost, book, 
         return !holds(going);
     };
 
+    // A listing outside the price range is listed at its edge and moves toward the price over time
+    const outside = !instant && band?.max > 0 && (sell ? price < band.min : price > band.max);
+    const upTo = outside ? 'up to ' : '';
+
     if (sell) {
         // Buy offers at or above the form's price are paid at their own prices, the rest at the form's
         const taken = takenFromBids(book?.bids, price, quantity);
@@ -123,7 +179,7 @@ export function judgeOrder({ side, instant, price, quantity, usual, cost, book, 
         if (farOff(judged)) {
             const lost =
                 each < reference
-                    ? `you get ${money((reference - each) * units)} less in all`
+                    ? `you get ${upTo}${money((reference - each) * units)} less in all`
                     : `buy offers pay ${money(each)} each right now`;
             const against = usual > 0 ? `the usual ${money(usual)}` : `what other sellers ask (${money(reference)})`;
             const what = judged === price ? `${money(price)} is` : `Sell Now pays ${money(judged)} each,`;
@@ -139,7 +195,7 @@ export function judgeOrder({ side, instant, price, quantity, usual, cost, book, 
                 return {
                     question:
                         `${money(judged)} is under the ${money(cost)} it costs to make: ` +
-                        `${money((cost - judged) * units)} under cost in all.`,
+                        `${upTo}${money((cost - judged) * units)} under cost in all.`,
                     note: null,
                 };
             }
@@ -161,10 +217,15 @@ export function judgeOrder({ side, instant, price, quantity, usual, cost, book, 
     }
     if (farOff(pay)) {
         const against = usual > 0 ? `the usual ${money(usual)}` : `what other buyers offer (${money(reference)})`;
+        const ratio = pay / reference;
+        const gap =
+            ratio >= 4
+                ? `${formatWithSeparator(Number(ratio.toFixed(ratio < 10 ? 1 : 0)))} times`
+                : `${Math.round((ratio - 1) * 100)}% over`;
         return {
             question:
-                `You would pay ${money(pay)} each, ${Math.round((pay / reference - 1) * 100)}% over ${against}: ` +
-                `${money((pay - reference) * units)} more in all.`,
+                `You would pay ${money(pay)} each, ${gap} ${against}: ` +
+                `${upTo}${money((pay - reference) * units)} more in all.`,
             note: null,
         };
     }
@@ -370,6 +431,7 @@ class PriceSlipCheck {
             book: freshBook(itemHrid, level),
             ownIds: new Set((dataManager.getMarketListings?.() || []).map((listing) => listing.id)),
             tolerance: (percent > 0 ? percent : 20) / 100,
+            band: tradableRangeFrom(modal.textContent) || sentBandFor(itemHrid, level),
         });
         return { key, ...verdict };
     }
@@ -393,9 +455,8 @@ class PriceSlipCheck {
             // A press that comes too soon starts the wait again, so no run of them answers it
             this.asked.set(modal, { key: verdict.key, at: Date.now() });
             const text = `⚠ ${verdict.question} Press the button again to go ahead.`;
-            const line = this._line(modal, QUESTION_CLASS, text, config.COLOR_WARNING);
-            line.style.fontWeight = 'bold';
-            line.scrollIntoView?.({ block: 'nearest' });
+            this._watch(modal);
+            this._line(modal, QUESTION_CLASS, text, config.COLOR_WARNING);
             return text;
         } catch (error) {
             console.error('[PriceSlipCheck] Check failed, so the press goes through:', error);
@@ -403,18 +464,21 @@ class PriceSlipCheck {
         }
     }
 
-    /** Draw or update one line above the post button */
+    /** Draw or update one floating line. It is outside the dialog's layout, so nothing in the form moves */
     _line(modal, className, text, color) {
         let line = modal.querySelector(`.${className}`);
         if (!line) {
             line = document.createElement('div');
             line.className = className;
-            // Zero width with a full-width minimum: a long line wraps instead of widening the dialog
-            line.style.cssText = `text-align: center; font-size: 13px; margin: 4px 0; color: ${color}; width: 0; min-width: 100%; box-sizing: border-box; white-space: normal; overflow-wrap: anywhere;`;
-            const button = postButton(modal);
-            (button.closest(POST_ROW) || button).insertAdjacentElement('beforebegin', line);
+            line.style.cssText = `position: absolute; z-index: 10; margin: 0; padding: 4px 8px; text-align: center; font-size: 13px; color: ${color}; font-weight: ${className === QUESTION_CLASS ? 'bold' : 'normal'}; background: var(--color-midnight-900, #131419); border: 1px solid ${color}; border-radius: 4px; box-sizing: border-box; white-space: normal; overflow-wrap: anywhere;`;
+            // A press on the line is not a press on the backdrop, which would close the form
+            for (const type of ['pointerdown', 'mousedown', 'click']) {
+                line.addEventListener(type, (event) => event.stopPropagation());
+            }
+            modal.appendChild(line);
         }
         if (line.textContent !== text) line.textContent = text;
+        placeLine(modal, line);
         return line;
     }
 
@@ -441,6 +505,9 @@ class PriceSlipCheck {
                 this.asked.delete(modal);
                 modal.querySelector(`.${QUESTION_CLASS}`)?.remove();
             }
+            const question = modal.querySelector(`.${QUESTION_CLASS}`);
+            // The dialog can be dragged, scrolled or placed again under a waiting question
+            if (question) placeLine(modal, question);
             if (verdict?.note) this._line(modal, NOTE_CLASS, verdict.note, config.COLOR_INFO);
             else modal.querySelector(`.${NOTE_CLASS}`)?.remove();
         } catch (error) {

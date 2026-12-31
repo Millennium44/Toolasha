@@ -1,7 +1,7 @@
 /** @vitest-environment happy-dom */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const game = vi.hoisted(() => ({ usual: null, cost: null, books: null, listings: [], settings: {} }));
+const game = vi.hoisted(() => ({ usual: null, cost: null, books: null, listings: [], settings: {}, band: null }));
 
 vi.mock('../../core/config.js', () => ({
     default: {
@@ -33,13 +33,14 @@ vi.mock('../../core/dom-observer.js', () => ({
 }));
 vi.mock('../../utils/market-values.js', async (importOriginal) => ({
     ...(await importOriginal()),
+    sentBandFor: () => game.band,
     usualWorth: (hrid, level) => (typeof game.usual === 'function' ? game.usual(level) : game.usual),
 }));
 vi.mock('../../utils/enhancement-pricing.js', () => ({
     getProductionCostDetailed: () => ({ cost: game.cost ?? 0, partial: false }),
 }));
 
-const { default: priceSlipCheck } = await import('./price-slip-check.js');
+const { default: priceSlipCheck, linePlacement } = await import('./price-slip-check.js');
 const { walkPostAllowed } = await import('../../utils/market-modal.js');
 
 const rows = (prices, quantity) => prices.map((price, i) => ({ listingId: i + 1, price, quantity }));
@@ -53,16 +54,18 @@ const deep = [
 ];
 
 /** The four forms as the game builds them: title, price control, quantity, and the post button in its own row */
-function form({ title = 'Post Sell Listing', price = 1000, quantity = 10, level = null }) {
+function form({ title = 'Post Sell Listing', price = 1000, quantity = 10, level = null, range = '' }) {
     document.body.innerHTML = `
-        <div class="Modal_modalContainer__x"><div class="MarketplacePanel_modalContent__x">
+        <div class="Modal_modalContainer__x"><div class="Modal_modal__x"><div class="Modal_modalContent__x">
+        <div class="MarketplacePanel_modalContent__x">
+            <div>${range}</div>
             <div class="MarketplacePanel_header__x">${title}</div>
             <svg><use href="/static/media/items_sprite.svg#cheese"></use></svg>
             ${level === null ? '' : `<div>Enhancement Level <input value="${level}"></div>`}
             <div class="MarketplacePanel_priceInputs__x"><div class="MarketplacePanel_priceDisplay__x">${price}</div></div>
             <div class="MarketplacePanel_quantityInputs__x"><input value="${quantity}"></div>
             <div class="MarketplacePanel_postButtonContainer__x"><button class="Button_success">Post</button></div>
-        </div></div>`;
+        </div></div></div></div>`;
     const modal = document.body.firstElementChild;
     const posted = vi.fn();
     modal.querySelector('button').addEventListener('click', posted);
@@ -78,7 +81,7 @@ function form({ title = 'Post Sell Listing', price = 1000, quantity = 10, level 
 
 beforeEach(() => {
     vi.useFakeTimers();
-    Object.assign(game, { usual: 1000, cost: null, books: null, listings: [], settings: {} });
+    Object.assign(game, { usual: 1000, cost: null, books: null, listings: [], settings: {}, band: null });
     priceSlipCheck.initialize();
 });
 
@@ -235,6 +238,22 @@ describe('price slip check', () => {
             { usual: 500, books: book([1000, 1000, 1001, 1001, 1002], [700, 699, 698, 697, 696]) },
             true,
         ],
+        [
+            'a sale under the price range',
+            { price: 100 },
+            { band: { min: 550, max: 700 } },
+            true,
+            'you get up to 9,000 less in all',
+        ],
+        [
+            'a buy over the range the form states',
+            { title: 'Post Buy Listing', price: 1500, range: 'Tradable range: 900 – 1,100' },
+            {},
+            true,
+            'up to 5,000 more in all',
+        ],
+        ['buy four times over', { title: 'Post Buy Listing', price: 4000 }, {}, true, '4 times the usual 1,000:'],
+        ['buy 4.5 times over', { title: 'Post Buy Listing', price: 4500 }, {}, true, '4.5 times the usual'],
         ['under cost, no other offers', { price: 900 }, { cost: 950, books: book([], []) }, true],
         ['under cost at the going price', { price: 900 }, { cost: 950, books: book([901], []) }, false],
         ['a percentage of 50', { price: 510 }, { settings: { market_priceSlipPercent: 50 } }, false],
@@ -245,6 +264,39 @@ describe('price slip check', () => {
         order.press();
         expect(order.posted).toHaveBeenCalledTimes(held ? 0 : 1);
         expect(order.question()).toContain(says);
+    });
+
+    it('floats the question outside the form, so the post button stays where it was', () => {
+        const sell = form({ price: 100 });
+        sell.press();
+        const line = sell.modal.querySelector('.mwi-price-slip-question');
+        expect(line.parentElement).toBe(sell.modal);
+        expect(line.style.position).toBe('absolute');
+    });
+
+    it('places the line from the measured dialog, inside the area the dialog has', () => {
+        const sell = form({ price: 100 });
+        const stub = (element, top, height) =>
+            (element.getBoundingClientRect = () => ({ top, height, bottom: top + height, left: 0, width: 400 }));
+        // The dialog area starts 50 down and ends where the dialog does, so there is no room under it
+        stub(sell.modal, 50, 450);
+        stub(sell.modal.querySelector('[class*="Modal_modal__"]'), 200, 300);
+        sell.press();
+        const line = sell.modal.querySelector('.mwi-price-slip-question');
+        // Above the dialog: 200 - 4, in the area's own coordinates
+        expect(line.style.top).toBe('146px');
+    });
+
+    // box: the dialog; keep: the top of its price row; view: the screen
+    it.each([
+        ['under a centered dialog', [200, 500], 260, 800, 40, 504],
+        ['above it when the screen ends under it', [200, 790], 260, 800, 40, 156],
+        ['inside it, over the title rows, when the dialog fills the screen', [10, 395], 90, 400, 60, 14],
+        ['a taller line on a 412 px screen', [100, 700], 180, 800, 90, 704],
+        ['at the top of the view when nothing else fits', [0, 300], 20, 300, 60, 0],
+    ])('places the line %s', (name, [top, bottom], keepTop, viewBottom, height, expected) => {
+        const rects = { box: { top, bottom }, keep: { top: keepTop }, view: { top: 0, bottom: viewBottom } };
+        expect(linePlacement({ ...rects, height })).toBe(expected);
     });
 
     it('says under cost at the going price in one quiet line, and takes a stale question down', () => {
@@ -276,7 +328,7 @@ describe('price slip check', () => {
 
         buy.modal.querySelector('[class*="priceDisplay"]').dispatchEvent(new Event('input', { bubbles: true }));
         expect(walkPostAllowed(button)).toBe(false);
-        expect(buy.question()).toContain('over the usual 1,000');
+        expect(buy.question()).toContain('10 times the usual 1,000');
         vi.advanceTimersByTime(1000);
         expect(walkPostAllowed(button)).toBe(true);
     });
