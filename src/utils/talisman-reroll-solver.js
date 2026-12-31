@@ -8,8 +8,9 @@
  * METHOD — exact dynamic program over a compressed state, solved in increasing order of value (Dijkstra-style).
  *
  * Goal: at least `need` of the wanted slots hold a line at or above their minimum grade (every slot when need is the
- * pool size), and every slot marked required is among them. The state space is the same for every need and every
- * required set; only which states are absorbing changes.
+ * pool size), and every slot marked required is among them. With `high`, at least `high.count` of those lines are also
+ * at `high.grade` or above, whichever they are. The state space is the same for every need and every required set;
+ * only which states are absorbing changes.
  *
  * State: the talisman's lines as a multiset, each line reduced to (label, grade): its label is the wanted slot
  * whose type it carries, or "junk" for any other type, and its grade, clamped to G. G is the game's top grade
@@ -178,12 +179,14 @@ export function effectiveStates(n, m, highestMin, maxGrade) {
  * @param {Array<{hrid: string, minGrade: number, required?: boolean}>} targets
  * @param {Object} modifierDetailMap
  * @param {number} maxGrade
+ * @param {{count: number, grade: number}|null} [high] - The "at least J of them at grade H" rule, if any
  * @returns {{G: number, states: number}}
  */
-export function targetStates(n, targets, modifierDetailMap, maxGrade) {
+export function targetStates(n, targets, modifierDetailMap, maxGrade, high = null) {
     const wanted = targets.map((t) => wantedLine(t, modifierDetailMap?.[t.hrid]));
     const { sizes } = wantedClasses(wanted);
-    return effectiveStates(n, sizes, Math.max(1, ...wanted.map((w) => w.minGrade)), maxGrade);
+    const top = Math.max(1, Math.floor(high?.grade) || 1, ...wanted.map((w) => w.minGrade));
+    return effectiveStates(n, sizes, top, maxGrade);
 }
 
 /** One wanted slot as the solver reads it */
@@ -231,9 +234,12 @@ export function wantedClasses(wanted) {
  * @param {Object} problem
  * @param {number} lockLabel - Wanted slot of the locked line, 0 for a junk line, -1 for no lock
  * @param {number} lockGrade
+ * @param {boolean} [requiredOnly] - With `problem.high` an optional type can still be the high line, so neither set is
+ *   always the better one and the solver weighs both: the full set, and (true) the one without the optional types,
+ *   empty where it is no choice of its own
  * @returns {Set<number>}
  */
-export function focusLabels(problem, lockLabel, lockGrade) {
+export function focusLabels(problem, lockLabel, lockGrade, requiredOnly = false) {
     const { wanted } = problem;
     const need = problem.need ?? wanted.length;
     const requiredCount = wanted.filter((w) => w.required).length;
@@ -247,13 +253,14 @@ export function focusLabels(problem, lockLabel, lockGrade) {
     wanted.forEach((w, i) => {
         if (!w.focusable || i + 1 === lockLabel) return;
         fallback.add(i + 1);
-        if (optionalFilled && !w.required) return;
+        if (optionalFilled && !w.required && (requiredOnly || !problem.high)) return;
         labels.add(i + 1);
     });
     // The pruned set is used only when it is not empty. A required line that cannot be focused (a Special) still
     // changes with a Focus reroll, which redraws the types of the unlocked lines, so a Focus on the optional picks
     // stays legal (and may be the cheapest move): the solver values these same picks and advise emits them.
     // Chosen over valuing both sets per state: no extra states or nodes.
+    if (requiredOnly) return labels.size < fallback.size ? labels : new Set();
     return labels.size > 0 ? labels : fallback;
 }
 
@@ -349,11 +356,16 @@ export function gradeOdds(cap) {
  * `need` is all of the pool unless a whole number from 1 up says otherwise, never more than the pool and never
  * fewer than the required lines (a K below the required count is raised to it).
  * @param {Array<{hrid: string, minGrade: number, required?: boolean}>} targets
+ * `high` asks for more on top: at least `count` of the lines held for the pool (each at its own minimum or above) at
+ * `grade` or above. Which of them does not matter. It is null when it adds nothing: no count, a pool of one (its own
+ * minimum says it), or a grade every minimum already reaches; the count is never more than `need`.
  * @param {number|null} [need]
- * @returns {{pool: Array<{hrid: string, minGrade: number, required?: boolean}>, need: number, requiredCount: number}}
+ * @param {{count: number, grade: number}|null} [high]
+ * @returns {{pool: Array<{hrid: string, minGrade: number, required?: boolean}>, need: number, requiredCount: number,
+ *   high: {count: number, grade: number}|null}}
  *   need is 0 for an empty pool. Only a required entry carries `required` (true) in the returned pool.
  */
-export function normalizeTarget(targets, need) {
+export function normalizeTarget(targets, need, high = null) {
     const pool = [];
     const at = new Map();
     for (const t of targets || []) {
@@ -371,11 +383,12 @@ export function normalizeTarget(targets, need) {
     }
     const requiredCount = pool.filter((t) => t.required === true).length;
     const asked = Math.floor(Number(need));
-    return {
-        pool,
-        need: pool.length === 0 ? 0 : Math.min(pool.length, Math.max(requiredCount, asked >= 1 ? asked : pool.length)),
-        requiredCount,
-    };
+    const needed =
+        pool.length === 0 ? 0 : Math.min(pool.length, Math.max(requiredCount, asked >= 1 ? asked : pool.length));
+    const count = Math.min(needed, Math.floor(Number(high?.count)) || 0);
+    const grade = Math.floor(Number(high?.grade)) || 0;
+    const adds = count >= 1 && pool.length > 1 && pool.some((t) => Math.floor(t.minGrade) < grade);
+    return { pool, need: needed, requiredCount, high: adds ? { count, grade } : null };
 }
 
 /**
@@ -385,6 +398,7 @@ export function normalizeTarget(targets, need) {
  * @param {number} input.lineCount - Lines on the talisman now
  * @param {Array<{hrid: string, minGrade: number}>} input.targets - The pool of wanted lines
  * @param {number|null} [input.need] - How many of the pool are needed (default: all of it)
+ * @param {{count: number, grade: number}|null} [input.high] - How many of them at a higher grade (normalizeTarget)
  * @param {Object} input.info - talismanInfo
  * @param {Object} input.modifierDetailMap - talismanModifierDetailMap
  * @param {Object<string, number>} input.weights - Cost weight per orb item hrid (one scale for all)
@@ -398,6 +412,7 @@ export function buildProblem({
     lineCount,
     targets,
     need: needInput,
+    high: highInput = null,
     info,
     modifierDetailMap,
     weights,
@@ -406,17 +421,19 @@ export function buildProblem({
     if (!info || !modifierDetailMap) return { status: 'noData' };
     const n = Math.floor(lineCount) || 0;
     if (n <= 0) return { status: 'empty' };
-    const normalized = normalizeTarget(targets, needInput);
-    const { need } = normalized;
+    const normalized = normalizeTarget(targets, needInput, highInput);
+    const { need, high } = normalized;
     // When the required lines already fill K, an optional line can never help: leave it out of the solve (it would
     // otherwise raise its draw weight, join the Focus picks and inflate the cost). The target the player set is
-    // untouched; only the problem is built from the required lines.
+    // untouched; only the problem is built from the required lines. With a higher grade asked of some of them an
+    // optional line at that grade still helps, so all stay.
     const wantedList =
-        need > 0 && need <= normalized.requiredCount
+        !high && need > 0 && need <= normalized.requiredCount
             ? normalized.pool.filter((t) => t.required === true)
             : normalized.pool;
     if (wantedList.length === 0) return { status: 'noTarget' };
     const maxGrade = Number(info.maxGrade) || 6;
+    if (high && high.grade > maxGrade) return { status: 'impossible', reason: 'highGradeAboveCap' };
 
     // A line that can never count (not on this talisman type, a grade above the cap) is left out of the solve; the
     // target is unreachable only when fewer than `need` lines remain
@@ -484,16 +501,27 @@ export function buildProblem({
         });
     }
     orbs.sort((a, b) => a.hrid.localeCompare(b.hrid));
+    // The same orb with a second choice of types to boost (see focusLabels)
+    if (high && wanted.some((w) => w.required && w.focusable) && wanted.some((w) => !w.required && w.focusable)) {
+        orbs.push(...orbs.filter((o) => o.mode === MODES.typesOnly).map((o) => ({ ...o, requiredOnly: true })));
+    }
     const bindingHrid = info.lockInputItemHrid || '';
     const bindingWeight = Number(weights?.[bindingHrid]);
     const binding = bindingHrid && bindingWeight > 0 ? { hrid: bindingHrid, weight: bindingWeight } : null;
     if (orbs.length === 0) return { status: 'noOrbs' };
 
     // The top grade when it fits; otherwise the smallest clamp at or above the highest minimum that does
-    const highestMin = Math.max(...wanted.map((w) => w.minGrade));
+    const highestMin = Math.max(high?.grade || 1, ...wanted.map((w) => w.minGrade));
     const { G: gradeLevels, states } = effectiveStates(n, sizes, highestMin, maxGrade);
     if (states > MAX_STATES) {
-        return { status: 'impossible', reason: 'tooManyStates', rollable: wanted.length, states, max: MAX_STATES };
+        return {
+            status: 'impossible',
+            reason: 'tooManyStates',
+            rollable: wanted.length,
+            states,
+            max: MAX_STATES,
+            high,
+        };
     }
 
     const problem = {
@@ -509,6 +537,7 @@ export function buildProblem({
         orbs,
         binding,
         focusMult: focusMultiplier(info),
+        ...(high ? { high } : {}),
     };
     if (adds.length === 0) return { status: 'ok', problem };
 
@@ -807,6 +836,7 @@ export function* solveSteps(problem, options = {}) {
 function* solveLayer(problem, options, upper) {
     const { n, m, G, wanted, junkWeight, junkCount, orbs, binding, focusMult } = problem;
     const need = problem.need ?? m;
+    const { high = null } = problem;
     // Labels in here are classes of wanted slots, 1 to M (see wantedClasses); 0 is junk
     const { sizes, classOf, first } = wantedClasses(wanted);
     const M = sizes.length;
@@ -869,14 +899,17 @@ function* solveLayer(problem, options, upper) {
         const lock = stLock[s];
         const all = lock >= 0 ? [...stCodes[s], lock] : stCodes[s];
         let met = 0;
+        let atHigh = 0;
         for (let j = 1; j <= M; j++) {
             const { minGrade, required } = kinds[j - 1];
-            const holds = all.filter((code) => labelOf(code) === j && gradeOf(code) >= minGrade).length;
+            const held = all.filter((code) => labelOf(code) === j && gradeOf(code) >= minGrade);
+            const holds = held.length;
+            if (high) atHigh += held.filter((code) => gradeOf(code) >= high.grade).length;
             // A required line that is missing fails the goal whatever else is present
             if (required && holds < sizes[j - 1]) return false;
             met += holds;
         }
-        return met >= need;
+        return met >= need && (!high || atHigh >= high.count);
     };
 
     // ---- Type draws ----
@@ -979,9 +1012,10 @@ function* solveLayer(problem, options, upper) {
     }
     const lockHeld = (lock) => (lock >= 0 ? unit[labelOf(lock)] : 0);
     /** The classes a Focus reroll boosts from under a lock (a locked line's own class stays while it has others) */
-    const focusClasses = (lock) => {
+    const focusClasses = (lock, requiredOnly) => {
         const slot = lock < 0 ? -1 : labelOf(lock) === 0 ? 0 : first[labelOf(lock) - 1] + 1;
-        return new Set([...focusLabels(problem, slot, lock >= 0 ? gradeOf(lock) : 0)].map((s) => classOf[s - 1]));
+        const labels = focusLabels(problem, slot, lock >= 0 ? gradeOf(lock) : 0, requiredOnly);
+        return new Set([...labels].map((s) => classOf[s - 1]));
     };
     const lockJunk = (lock) => (lock >= 0 && labelOf(lock) === 0 ? 1 : 0);
 
@@ -1030,7 +1064,7 @@ function* solveLayer(problem, options, upper) {
                 const u = stCodes[s].length;
                 if (u < orb.minUnlocked) continue;
                 const lock = stLock[s];
-                const boosted = focusClasses(lock);
+                const boosted = focusClasses(lock, orb.requiredOnly);
                 if (boosted.size === 0) continue;
                 const grades = stCodes[s].map(gradeOf).sort((a, b) => a - b);
                 const key = `${lock}|${grades.join(',')}`;
@@ -1042,7 +1076,7 @@ function* solveLayer(problem, options, upper) {
                 if (++groupCount % 64 === 0) yield;
                 const draws = yield* drawLines(grades.length, lockHeld(lock), lockJunk(lock), {
                     grades,
-                    focus: focusClasses(lock),
+                    focus: focusClasses(lock, orb.requiredOnly),
                 });
                 yield* addNode(
                     0,
@@ -1658,14 +1692,17 @@ export function encodeLines(solution, modifiers, lockedHrid) {
  * @param {Array<{hrid: string, grade: number}>} modifiers
  * @param {Array<{hrid: string, minGrade: number}>} targets
  * @param {number|null} [need] - Default: every line of the pool
+ * @param {{count: number, grade: number}|null} [highInput] - How many of them at a higher grade
  * @returns {boolean}
  */
-export function meetsTarget(modifiers, targets, need) {
-    const { pool, need: wantedCount } = normalizeTarget(targets, need);
+export function meetsTarget(modifiers, targets, need, highInput = null) {
+    const { pool, need: wantedCount, high } = normalizeTarget(targets, need, highInput);
     if (pool.length === 0) return false;
-    const holds = (t) => (modifiers || []).some((mod) => mod.hrid === t.hrid && mod.grade >= t.minGrade);
-    if (pool.some((t) => t.required === true && !holds(t))) return false;
-    return pool.filter(holds).length >= wantedCount;
+    const holds = (t, grade) =>
+        (modifiers || []).some((mod) => mod.hrid === t.hrid && mod.grade >= Math.max(t.minGrade, grade));
+    if (pool.some((t) => t.required === true && !holds(t, 0))) return false;
+    if (high && pool.filter((t) => holds(t, high.grade)).length < high.count) return false;
+    return pool.filter((t) => holds(t, 0)).length >= wantedCount;
 }
 
 /**
@@ -1779,10 +1816,12 @@ export function advise(solution, talisman, targets, need) {
     const modifiers = talisman?.modifiers || [];
     const pending = Array.isArray(talisman?.pendingModifiers) ? talisman.pendingModifiers : null;
     const locked = talisman?.lockedModifierHrid || '';
+    // Part of what was solved, so the solution carries it
+    const { high = null } = solution.problem;
 
     if (pending && pending.length > 0) {
         // Hard rule: a pending result that meets the target is always taken
-        if (meetsTarget(pending, targets, need)) return { status: 'accept', value: 0, counts: {}, met: true };
+        if (meetsTarget(pending, targets, need, high)) return { status: 'accept', value: 0, counts: {}, met: true };
         const current = encodeLines(solution, modifiers, locked).index;
         const next = encodeLines(solution, pending, locked).index;
         if (current === undefined || next === undefined) return { status: 'unknownState' };
@@ -1795,14 +1834,14 @@ export function advise(solution, talisman, targets, need) {
         const take = values[next];
         if (!Number.isFinite(keep) && !Number.isFinite(take)) return { status: 'unreachable' };
         // A new roll that already meets the current lines' worth is taken only when strictly better
-        if (meetsTarget(modifiers, targets, need) || keep <= take) {
+        if (meetsTarget(modifiers, targets, need, high) || keep <= take) {
             return { status: 'discard', value: keep, counts: countsAt(solution, current), otherValue: take };
         }
         return { status: 'accept', value: take, counts: countsAt(solution, next), otherValue: keep };
     }
 
     // Hard rule: a met target recommends nothing
-    if (meetsTarget(modifiers, targets, need)) return { status: 'met', value: 0, counts: {} };
+    if (meetsTarget(modifiers, targets, need, high)) return { status: 'met', value: 0, counts: {} };
 
     const { index, lineCodes, lockIndex } = encodeLines(solution, modifiers, locked);
     if (index === undefined) return { status: 'unknownState' };
@@ -1846,8 +1885,10 @@ export function advise(solution, talisman, targets, need) {
             const boosted = focusLabels(
                 solution.problem,
                 lockCode >= 0 ? solution.labelOf(lockCode) : -1,
-                lockCode >= 0 ? solution.gradeOf(lockCode) : 0
+                lockCode >= 0 ? solution.gradeOf(lockCode) : 0,
+                orb.requiredOnly
             );
+            if (orb.requiredOnly) move.requiredOnly = true;
             move.focusHrids = wanted.filter((_, i) => boosted.has(i + 1)).map((w) => w.hrid);
         }
         // A line that meets its slot is rerolled unlocked only when locking it is shown to cost more

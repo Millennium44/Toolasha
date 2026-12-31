@@ -6,6 +6,14 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Compare talisman targets by gain and cost
+
+Suggest in the talisman window now also lists targets for the talisman you have open, such as "Any 3 of 8 at G3, one at G6", with the gain from your last ranking, the cost from here and the gain per 1B. Aim picks one. It also says whether a new talisman would cost less than rerolling this one.
+
+### Aim for any one line at G6
+
+The talisman reroll advisor can now ask for at least one (or more) of your wanted lines at a higher grade, whichever line that turns out to be. That costs less than naming the line that must be G6.
+
 ### Exact talisman grade odds
 
 The talisman advice, line ranking and core advisor now use the grade odds the developer confirmed: each grade is half as likely as the one below, down to 1.59% for G6. They used 1.2% from our own test rolls, so advice for G6 lines showed too high a cost.

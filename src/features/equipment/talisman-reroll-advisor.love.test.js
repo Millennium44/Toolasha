@@ -197,6 +197,7 @@ afterEach(() => {
     feature.disable();
     feature.targets = new Map();
     feature.needs = new Map();
+    feature.highs = new Map();
     document.body.innerHTML = '';
     vi.useRealTimers();
 });
@@ -726,5 +727,86 @@ describe('Suggest', () => {
         const params = { typeHrid: COMBAT, optionHrids: [], lineCount: 3, maxGrade: 6 };
         expect(suggestTargets({ status: 'none' }, params).status).toBe('none');
         expect(suggestTargets({ status: 'unreadable' }, params).status).toBe('unreadable');
+    });
+});
+
+describe('the list of targets under Suggest', () => {
+    const BY_GRADE = [0.2, 0.6, 1, 1.5, 2, 2.6];
+    const graded = () => GOOD_ROWS().map((r) => ({ ...r, byGrade: BY_GRADE.map((x) => x * r.value) }));
+    const priceEverything = () => {
+        priceAll();
+        for (const [hrid, price] of [
+            ['basic', 4e4],
+            ['advanced', 2e5],
+            ['expert', 1e6],
+        ])
+            game.prices[`/items/${hrid}_talisman_core`] = book(price);
+    };
+    const finish = () => vi.runAllTimersAsync();
+    const rows = () => [...q('targets').querySelectorAll('tr')].slice(1).map((tr) => [...tr.children]);
+
+    async function list(talisman = THREE_LINES(), ranking = graded()) {
+        savedRanking(ranking);
+        openWindow(talisman);
+        await pressSuggest();
+        await finish();
+    }
+
+    test('dearer rows gain more, and Aim shows the cost its row had', async () => {
+        priceEverything();
+        await list();
+        const listed = rows().map((cells) => cells.map((c) => c.textContent));
+        expect(listed.length).toBeGreaterThan(2);
+        const gains = listed.map(([, gain]) => parseFloat(gain));
+        expect(gains).toEqual([...gains].sort((a, b) => a - b));
+        expect(listed.some(([label]) => label.endsWith('one at G6'))).toBe(true);
+        for (let i = 0; i < listed.length; i++) {
+            rows()[i][4].firstChild.click();
+            await finish();
+            expect(detailText(), listed[i][0]).toContain(listed[i][2]);
+        }
+        expect(q('high-count').value).toBe(listed.at(-1)[0].endsWith('one at G6') ? '1' : '0');
+        expect(q('suggest-note').textContent).toBe(`Aiming at: ${listed.at(-1)[0]}.`);
+    });
+
+    test('without prices: costs in orbs, no gain per 1B, and it says so', async () => {
+        await list();
+        expect(rows().every((cells) => cells[2].textContent.includes('Reforging Orb'))).toBe(true);
+        expect(rows().every((cells) => cells[3].textContent === '–')).toBe(true);
+        expect(q('targets').textContent).toContain('Not every orb has a price');
+    });
+
+    test('a ranking without a figure per grade is not guessed at; a talisman past it says so', async () => {
+        await list(THREE_LINES(), GOOD_ROWS());
+        expect(q('targets').textContent).toContain('does not say what each grade is worth');
+        feature.disable();
+        await list(talismanRow(1, [line('armor', 6), line('ability_damage', 6), line('critical_rate', 6)]));
+        expect(q('targets').textContent).toContain('beats what this talisman holds now');
+    });
+
+    test('new lines, new prices or a character switch take the list away, also while it is worked out', async () => {
+        await list();
+        expect(rows().length).toBeGreaterThan(0);
+        game.shown = talismanRow(1, [line('armor', 4), line('melee_evasion', 1), line('physical_amplify', 1)]);
+        game.handlers.get('talismans_updated')();
+        await finish();
+        expect(rows()).toHaveLength(0);
+        expect(q('targets').textContent).toContain('Press Suggest for a new list');
+
+        await pressSuggest();
+        await finish();
+        expect(rows().length).toBeGreaterThan(0);
+        priceEverything();
+        game.handlers.get('items_updated')();
+        await finish();
+        expect(rows()).toHaveLength(0);
+
+        q('suggest').click();
+        await vi.advanceTimersByTimeAsync(0);
+        const running = feature.targetList;
+        game.handlers.get('character_switching')();
+        await finish();
+        expect(running?.stopped).toBe(true);
+        expect(feature.targetList).toBeNull();
     });
 });

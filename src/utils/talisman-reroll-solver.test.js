@@ -20,12 +20,13 @@ const SKILLING = '/talisman_types/skilling';
 const VALUE_WEIGHTS = Object.fromEntries(Object.entries(ORB_ITEMS).map(([hrid, item]) => [hrid, item.sellPrice]));
 const BINDING = TALISMAN_INFO.lockInputItemHrid;
 
-function problemFor(targets, lineCount, { type = COMBAT, weights = VALUE_WEIGHTS, need } = {}) {
+function problemFor(targets, lineCount, { type = COMBAT, weights = VALUE_WEIGHTS, need, high } = {}) {
     return buildProblem({
         talismanTypeHrid: type,
         lineCount,
         targets,
         need,
+        high,
         info: TALISMAN_INFO,
         modifierDetailMap: REROLL_MODIFIERS,
         weights,
@@ -594,4 +595,88 @@ describe('the compressed solver against the raw rules', () => {
             expect(Math.abs(mean - expected)).toBeLessThan(4 * stderr + 0.05 * expected);
         });
     }
+});
+
+describe('at least J of them at a higher grade', () => {
+    const pool = (grade, extra = {}) =>
+        ['armor', 'ability_damage', 'critical_rate'].map((name, i) => ({
+            hrid: M(name),
+            minGrade: grade,
+            ...(i === 0 ? extra : {}),
+        }));
+    const solveHigh = (targets, need, high) => {
+        const built = problemFor(targets, 3, { need, high });
+        expect(built.status).toBe('ok');
+        return solve(built.problem);
+    };
+
+    // The rule over every needed line is the same target as that grade on every line, from every start
+    test.each([
+        ['one of one needed', 1, { count: 1, grade: 5 }],
+        ['both of two needed', 2, { count: 2, grade: 5 }],
+        ['more than needed counts as all of them', 2, { count: 3, grade: 5 }],
+    ])('%s: the same cost as asking that grade of every line', (_name, need, high) => {
+        const loose = solveHigh(pool(2), need, high);
+        const strict = solveHigh(pool(5), need, null);
+        const starts = [
+            talismanRow(1, [line('melee_evasion', 5), line('armor', 2), line('smite', 1)]),
+            // A good line locked under the grade: another one can still be the high one
+            talismanRow(1, [line('armor', 3), line('melee_evasion', 5), line('smite', 1)], {
+                lockedModifierHrid: M('armor'),
+            }),
+            talismanRow(1, [line('armor', 5), line('ability_damage', 4), line('smite', 1)]),
+        ];
+        for (const start of starts) {
+            const a = advise(loose, start, pool(2), need);
+            const b = advise(strict, start, pool(5), need);
+            expect(a.status).toBe(b.status);
+            expect(a.value).toBeCloseTo(b.value, 6);
+        }
+    });
+
+    test('it costs more than leaving it out and less than naming the line', () => {
+        const start = talismanRow(1, [line('melee_evasion', 6), line('armor', 2), line('smite', 1)]);
+        const cost = (targets, high) => advise(solveHigh(targets, 2, high), start, targets, 2).value;
+        const named = pool(2, { minGrade: 6, required: true });
+        expect(cost(pool(2), null)).toBeLessThan(cost(pool(2), { count: 1, grade: 6 }));
+        expect(cost(pool(2), { count: 1, grade: 6 })).toBeLessThan(cost(named, null));
+    });
+
+    test('under a locked good line, boosting only the required types is weighed beside boosting every type', () => {
+        const targets = pool(2, { required: true });
+        // Market prices, in millions: locking anew is dear here
+        const millions = { attunement: 700, binding: 1992, exchange: 387, focus: 144, mutation: 363 };
+        const weights = { ...VALUE_WEIGHTS, '/items/reforging_orb': 92, '/items/reshaping_orb': 25 };
+        for (const [name, price] of Object.entries(millions)) weights[`/items/${name}_orb`] = price;
+        const { problem } = problemFor(targets, 3, { need: 2, high: { count: 1, grade: 5 }, weights });
+        const start = talismanRow(1, [line('ability_damage', 2), line('melee_evasion', 6), line('smite', 5)], {
+            lockedModifierHrid: M('ability_damage'),
+        });
+        const both = advise(solve(problem), start, targets, 2);
+        const one = advise(solve({ ...problem, orbs: problem.orbs.filter((o) => !o.requiredOnly) }), start, targets, 2);
+        expect(both.move.focusHrids).toEqual([M('armor')]);
+        expect(both.value).toBeLessThan(one.value * 0.99);
+    });
+
+    test('a required line that fills K leaves the others in, since one of them may be the high one', () => {
+        const targets = pool(2, { required: true });
+        expect(problemFor(targets, 3, { need: 1 }).problem.wanted).toHaveLength(1);
+        expect(problemFor(targets, 3, { need: 1, high: { count: 1, grade: 6 } }).problem.wanted).toHaveLength(3);
+    });
+
+    test.each([
+        ['none asked', { count: 0, grade: 6 }],
+        ['a grade every line has already', { count: 1, grade: 2 }],
+    ])('%s: exactly the problem without it', (_name, high) => {
+        expect(problemFor(pool(2), 3, { need: 2, high })).toEqual(problemFor(pool(2), 3, { need: 2 }));
+    });
+
+    test.each([
+        ['two good, one of them high', [line('armor', 2), line('ability_damage', 5)], true],
+        ['two good, none high', [line('armor', 4), line('ability_damage', 4)], false],
+        ['the high one is not a wanted line', [line('armor', 2), line('ability_damage', 2), line('smite', 6)], false],
+        ['a high one but too few good', [line('armor', 6), line('ability_damage', 1)], false],
+    ])('met on real lines: %s', (_name, modifiers, met) => {
+        expect(meetsTarget(modifiers, pool(2), 2, { count: 1, grade: 5 })).toBe(met);
+    });
 });

@@ -9,12 +9,13 @@ const WEIGHTS = Object.fromEntries(Object.entries(ORB_ITEMS).map(([hrid, item]) 
 const line = (name, grade) => ({ hrid: M(name), grade });
 const want = (name, minGrade, extra = {}) => ({ hrid: M(name), minGrade, ...extra });
 
-function solveFor({ targets, need = null, lineCount, addLine = null, weights = WEIGHTS }) {
+function solveFor({ targets, need = null, high = null, lineCount, addLine = null, weights = WEIGHTS }) {
     const built = buildProblem({
         talismanTypeHrid: COMBAT,
         lineCount,
         targets,
         need,
+        high,
         info: TALISMAN_INFO,
         modifierDetailMap: REROLL_MODIFIERS,
         weights,
@@ -75,6 +76,22 @@ const SCENARIOS = [
             .map((d, i) => ({ hrid: d.hrid, minGrade: i < 7 ? 3 : 2 })),
         need: 3,
         talisman: talismanRow(1, [line('smite', 1), line('echo', 2), line('fortify', 1)]),
+    },
+    {
+        name: 'any 2 of 3, one of them at G4',
+        targets: [want('armor', 2), want('ability_damage', 2), want('critical_rate', 2)],
+        need: 2,
+        high: { count: 1, grade: 4 },
+        talisman: talismanRow(1, [line('armor', 2), line('physical_amplify', 4), line('smite', 1)]),
+    },
+    {
+        name: 'one required, any 2 of 3, one of them at G5, a good line locked',
+        targets: [want('armor', 2, { required: true }), want('ability_damage', 2), want('critical_rate', 2)],
+        need: 2,
+        high: { count: 1, grade: 5 },
+        talisman: talismanRow(1, [line('ability_damage', 2), line('physical_amplify', 5), line('smite', 4)], {
+            lockedModifierHrid: M('ability_damage'),
+        }),
     },
     {
         name: 'one required, any 2 of 3',

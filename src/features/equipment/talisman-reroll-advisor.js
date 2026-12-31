@@ -42,7 +42,7 @@ import { onProfitPriceInputsChange } from '../../utils/market-data.js';
 import { runningAction } from '../../utils/combat-actions.js';
 import { planAnyKTarget } from '../../utils/talisman-line-sets.js';
 import { ageText, describeRecord, loadRankingRecord, OLD_AFTER_MS } from '../../utils/talisman-ranking-record.js';
-import { referenceOrb } from '../../utils/talisman-orb-costs.js';
+import { freshCores, freshTalismanCost, referenceOrb } from '../../utils/talisman-orb-costs.js';
 import { coinCost, corePrices, orbWeights, roundWeights } from '../../utils/talisman-orb-weights.js';
 import {
     advise,
@@ -56,6 +56,7 @@ import {
     targetStates,
     unpackSolution,
 } from '../../utils/talisman-reroll-solver.js';
+import { targetOptions, worthShowing } from '../../utils/talisman-target-options.js';
 import { createOrbCostWorker } from '../../utils/talisman-orb-worker.js';
 import { luckSummary, seedFrom, simulateLuck } from '../../utils/talisman-reroll-luck.js';
 
@@ -85,6 +86,8 @@ export const ADVISOR_HELP = [
         'required lines too and cannot be lower than how many are ticked. Lines wanted at the ' +
         'same grade are planned together, so ten at one grade take about a second. Many different grades (or a mix ' +
         'of required lines and Specials) take longer, leave Mutation out, and past a point are refused.',
+    'And at least J of them at a higher grade: any of the lines held for the pool may be the high ones, so it costs less ' +
+        'than naming which line must be high. 0 leaves it out.',
     'Suggest fills the lines from your last finished talisman line ranking of this talisman type (Combat Sim Upgrade ' +
         'tab, or the Skilling Optimizer Talismans section; kept on this device, your own build only): the lines it ' +
         'found best at its recommended grade, as an "any K" pool with the sure ones marked required. The note says ' +
@@ -95,6 +98,10 @@ export const ADVISOR_HELP = [
         'panel would choose it. "Half of players" is the middle spend, "9 in 10" the 90th percentile. The line is ' +
         'left out when the target is too large to track every grade, when Mutation was left out, when a core has ' +
         "no price, or when too many runs never finish within the simulation's bounds.",
+    'The list under Suggest compares targets for this talisman. Gain is the average set of lines the target can end on, at ' +
+        'the grades asked for, less what the talisman holds now, by that ranking; higher rolls come on top. Cost is ' +
+        'what the panel would show for the target from here, cores for added lines included. A target that costs ' +
+        'more for no more gain is left out. Aim puts a target in the rows above.',
     "Orbs you hold are the window's own inventory count; when it cannot be read, nothing is claimed.",
     'Binding Orb, measured: a lock costs one Binding Orb, moving the lock to another line costs one more, and ' +
         'unlocking is free. A locked line is not changed by any orb, Attunement included: to raise it, unlock it, ' +
@@ -150,6 +157,23 @@ function formatCoins(value) {
     if (value >= 1e6) return `${(value / 1e6).toFixed(2)}M`;
     if (value >= 1e3) return `${(value / 1e3).toFixed(1)}K`;
     return String(Math.round(value));
+}
+
+/** A gain or a percentage: enough digits to tell two targets apart */
+function formatGain(value) {
+    if (value >= 1000) return formatCoins(value);
+    if (value >= 100) return String(Math.round(value));
+    return value.toFixed(value >= 10 ? 1 : 2);
+}
+
+/** Items by count at their weights, or null when one of them has no weight */
+function weighedSum(counts, weights) {
+    let sum = 0;
+    for (const [hrid, count] of Object.entries(counts)) {
+        if (!(weights?.[hrid] > 0)) return null;
+        sum += weights[hrid] * count;
+    }
+    return sum;
 }
 
 /**
@@ -221,7 +245,10 @@ export function describeAdvice(result, names) {
                     ? `${mod(build.hrid)} is marked required, but grades only go up to G6.`
                     : `${mod(build.hrid)} is marked required, but it cannot roll on this talisman type.`,
             addsTooMany: 'Too many states to plan the lines this target needs added.',
-            tooManyStates: `Too many different kinds of line to plan (${build.rollable} lines): give more of them the same grade, or drop a line.`,
+            tooManyStates:
+                `Too many different kinds of line to plan (${build.rollable} lines): give more of them the same grade, ` +
+                `or drop a line${build.high ? `, or lower the G${build.high.grade} asked of some of them` : ''}.`,
+            highGradeAboveCap: 'Grades only go up to G6.',
             poolTooLarge: `The pool has ${build.rollable} lines that can roll here; at most ${build.max} can be solved at once.`,
             tooFewRollable: `Only ${build.rollable} of the picked lines can roll on this talisman type at a grade the game offers, and you need ${build.need}.`,
             notInPool: `${mod(build.hrid)} cannot roll on this talisman type.`,
@@ -509,6 +536,8 @@ class TalismanRerollAdvisor {
         this.sliceTimer = null;
         this.targets = new Map();
         this.needs = new Map();
+        /** "At least J of them at grade H" per talisman; J may be 0 (off) */
+        this.highs = new Map();
         this.solutions = new Map();
         this.latest = new Map();
         this.running = null;
@@ -525,6 +554,8 @@ class TalismanRerollAdvisor {
         this.stepContext = null;
         this.pressing = null;
         this.stepStatus = '';
+        /** The list of targets under Suggest: {signature, stopped} while it is worked out or shown */
+        this.targetList = null;
     }
 
     initialize() {
@@ -593,6 +624,7 @@ class TalismanRerollAdvisor {
         if (!this.watchedModal || this.watchedModal.isConnected) return false;
         this.unwatch();
         this.cancelSolve();
+        this.dropTargetList();
         this.cancelPress();
         clearMarks();
         this.stepContext = null;
@@ -663,10 +695,11 @@ class TalismanRerollAdvisor {
      * @param {number|string} talismanId
      * @param {Array<{hrid: string, minGrade: number}>} targets - The pool of wanted lines
      * @param {number|null} [need] - How many of the pool are needed (default: all of it)
+     * @param {{count: number, grade: number}|null} [high] - How many of them at a higher grade (default: none)
      * @returns {boolean} false when the advisor is not running (off, or the game data has no talismans), or the talisman is not
      *   one of the current character's
      */
-    aimAt(talismanId, targets, need) {
+    aimAt(talismanId, targets, need, high) {
         if (!this.initialized || talismanId === undefined || talismanId === null) return false;
         // Only one of this character's own talismans: a target for anyone else's is never kept
         const owned = dataManager.getCharacterTalismans?.() || [];
@@ -685,7 +718,8 @@ class TalismanRerollAdvisor {
                 minGrade: Math.floor(t?.minGrade) || 1,
                 ...(t?.required === true ? { required: true } : {}),
             })),
-            need ?? null
+            need ?? null,
+            high ?? null
         );
         return true;
     }
@@ -699,14 +733,26 @@ class TalismanRerollAdvisor {
         return this.needs.get(this.targetKey(talisman)) ?? null;
     }
 
+    /** The chosen "at least J of them at grade H", or null */
+    getHigh(talisman) {
+        return this.highs.get(this.targetKey(talisman)) ?? null;
+    }
+
+    setHighValue(talisman, high) {
+        if (high) this.highs.set(this.targetKey(talisman), { count: high.count, grade: high.grade });
+        else this.highs.delete(this.targetKey(talisman));
+    }
+
     /**
      * @param {Object} talisman
      * @param {Array<{hrid: string, minGrade: number}>} targets
      * @param {number|null} [need] - undefined keeps the chosen K; null goes back to every line
+     * @param {{count: number, grade: number}|null} [high] - undefined keeps the chosen rule; null takes it off
      */
-    setTargets(talisman, targets, need) {
+    setTargets(talisman, targets, need, high) {
         this.targets.set(this.targetKey(talisman), targets.filter((t) => t.hrid).slice(0, MAX_WANTED));
         if (need !== undefined) this.setNeedValue(talisman, need);
+        if (high !== undefined) this.setHighValue(talisman, high);
         // A new target: a press in flight, and a luck simulation, belong to the old one
         this.cancelPress();
         this.cancelLuck();
@@ -735,6 +781,41 @@ class TalismanRerollAdvisor {
         this.schedule();
     }
 
+    /** The row's choice of J and H */
+    chooseHigh(talisman, count, grade) {
+        this.setHighValue(talisman, { count: Math.floor(Number(count)) || 0, grade: Math.floor(Number(grade)) || 0 });
+        this.cancelPress();
+        this.cancelLuck();
+        this.stepStatus = '';
+        this.schedule();
+    }
+
+    /**
+     * Keep the "at least J of them at grade H" row at 0..K and at the grades above the lowest minimum; hidden for a
+     * pool of one or none (its own grade says it) and when every line is wanted at the top grade already
+     */
+    syncHighUi(talisman, maxGrade) {
+        const row = this.panel?.querySelector(`.${PANEL_CLASS}-high-row`);
+        const count = this.panel?.querySelector(`.${PANEL_CLASS}-high-count`);
+        const grade = this.panel?.querySelector(`.${PANEL_CLASS}-high-grade`);
+        if (!row || !count || !grade) return;
+        const chosen = this.getHigh(talisman);
+        const { pool, need, high } = normalizeTarget(this.getTargets(talisman), this.getNeed(talisman), chosen);
+        const lowest = Math.min(...pool.map((t) => t.minGrade));
+        const display = pool.length < 2 || lowest >= maxGrade ? 'none' : 'flex';
+        if (row.style.display !== display) row.style.display = display;
+        if (display === 'none') return;
+        const refill = (select, values, text) => {
+            if (select.options.length === values.length && select.options[0].value === String(values[0])) return;
+            select.replaceChildren(...values.map((value) => option(text(value), String(value))));
+        };
+        refill(count, [...Array(need + 1).keys()], String);
+        const grades = Array.from({ length: maxGrade - lowest }, (_, i) => lowest + 1 + i);
+        refill(grade, grades, (g) => `G${g}+`);
+        count.value = String(high?.count || 0);
+        grade.value = String(grades.includes(chosen?.grade) ? chosen.grade : maxGrade);
+    }
+
     /**
      * Keep the "need any" selector at (required lines, at least 1)..pool size, showing the K in force; hidden for a
      * pool of one or none, and when every line is required (K can only be all of them)
@@ -746,7 +827,7 @@ class TalismanRerollAdvisor {
         const { pool, need, requiredCount } = normalizeTarget(this.getTargets(talisman), this.getNeed(talisman));
         const lowest = Math.max(1, requiredCount);
         const hidden = pool.length < 2 || lowest >= pool.length;
-        if (row.style.display !== (hidden ? 'none' : '')) row.style.display = hidden ? 'none' : '';
+        if (row.style.display !== (hidden ? 'none' : 'flex')) row.style.display = hidden ? 'none' : 'flex';
         if (hidden) return;
         if (select.options.length !== pool.length - lowest + 1 || select.options[0].value !== String(lowest)) {
             select.replaceChildren();
@@ -788,6 +869,7 @@ class TalismanRerollAdvisor {
             this.cancelPress();
             this.stepStatus = '';
         }
+        this.dropTargetList();
         this.panel?.remove();
         const panel = document.createElement('div');
         panel.className = PANEL_CLASS;
@@ -871,6 +953,20 @@ class TalismanRerollAdvisor {
         needRow.append(needLabel, needSelect, needTail);
         panel.appendChild(needRow);
 
+        const highRow = document.createElement('div');
+        highRow.className = `${PANEL_CLASS}-high-row`;
+        highRow.style.cssText = needRow.style.cssText;
+        const highText = (text) => Object.assign(document.createElement('span'), { textContent: text });
+        const highCount = document.createElement('select');
+        highCount.className = `${PANEL_CLASS}-high-count`;
+        const highGrade = document.createElement('select');
+        highGrade.className = `${PANEL_CLASS}-high-grade`;
+        for (const select of [highCount, highGrade]) {
+            select.addEventListener('change', () => this.chooseHigh(talisman, highCount.value, highGrade.value));
+        }
+        highRow.append(highText('And at least'), highCount, highText('of them at'), highGrade);
+        panel.appendChild(highRow);
+
         const buttons = document.createElement('div');
         buttons.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;margin-top:6px';
         const useCurrent = document.createElement('button');
@@ -887,7 +983,7 @@ class TalismanRerollAdvisor {
                 .map((mod) => ({ hrid: mod.hrid, minGrade: mod.grade }));
             suggestNote.textContent = '';
             fillRows(targets);
-            this.setTargets(talisman, targets, null);
+            this.setTargets(talisman, targets, null, null);
         });
         const suggestButton = document.createElement('button');
         suggestButton.type = 'button';
@@ -907,10 +1003,14 @@ class TalismanRerollAdvisor {
         clearButton.addEventListener('click', () => {
             suggestNote.textContent = '';
             fillRows([]);
-            this.setTargets(talisman, [], null);
+            this.setTargets(talisman, [], null, null);
         });
         buttons.append(useCurrent, suggestButton, clearButton);
-        panel.append(buttons, suggestNote);
+        const targetList = document.createElement('div');
+        targetList.className = `${PANEL_CLASS}-targets`;
+        targetList.style.cssText = 'margin-top:4px;font-size:12px;min-width:0';
+        this.fillRows = fillRows;
+        panel.append(buttons, suggestNote, targetList);
 
         const move = document.createElement('div');
         move.className = `${PANEL_CLASS}-move`;
@@ -955,11 +1055,12 @@ class TalismanRerollAdvisor {
         this.panelTalismanKey = key;
     }
 
-    /** Work out (or look up) the advice and write it, touching the DOM only when the text changes */
-    update(talisman, initData, window = {}) {
-        const targets = this.getTargets(talisman);
-        const need = this.getNeed(talisman);
-        this.syncNeedUi(talisman);
+    /**
+     * The scale every plan in the panel is priced on, so the advice and the list of targets can never disagree.
+     * @returns {{weights: Object, coreWeights: Object, prices: Object, scale: string, coreHrids: Set<string>,
+     *   crafted: string[], estimated: string[], belowAsk: string[]}}
+     */
+    planInputs(initData) {
         const info = initData.talismanInfo;
         const {
             weights: exactWeights,
@@ -967,29 +1068,55 @@ class TalismanRerollAdvisor {
             scale,
             ...orbLists
         } = orbWeights(info, initData.itemDetailMap);
-        // Two significant figures: a market tick does not start a new solve
-        const weights = roundWeights(exactWeights);
         // Cores weigh against orbs only on the coin scale, at the cheaper of buying and crafting or the player's own
         // price; any other core is unpriced (suggested, never weighed as free)
         const { prices: cores, ...coreLists } = corePrices(info);
         const both = (list) => [...orbLists[list], ...(scale === 'market' ? coreLists[list] : [])];
-        const coreHrids = new Set(
-            [info.createInputItemHrid, ...Object.values(info.addModifierInputMap || {}).map((i) => i?.itemHrid)].filter(
-                Boolean
-            )
-        );
-        const coreWeights = scale === 'market' ? roundWeights(cores) : {};
-        const prices = { ...orbPrices, ...cores };
-        const build = buildProblem({
+        return {
+            // Two significant figures: a market tick does not start a new solve
+            weights: roundWeights(exactWeights),
+            coreWeights: scale === 'market' ? roundWeights(cores) : {},
+            prices: { ...orbPrices, ...cores },
+            scale,
+            coreHrids: new Set(
+                [
+                    info.createInputItemHrid,
+                    ...Object.values(info.addModifierInputMap || {}).map((i) => i?.itemHrid),
+                ].filter(Boolean)
+            ),
+            crafted: both('crafted'),
+            estimated: both('estimated'),
+            belowAsk: both('belowAsk'),
+        };
+    }
+
+    /** The solver problem for one target of a talisman */
+    buildFor(talisman, { targets, need, high }, initData, { weights, coreWeights }) {
+        return buildProblem({
             talismanTypeHrid: talisman.talismanTypeHrid,
             lineCount: (talisman.modifiers || []).length,
             targets,
             need,
-            info,
+            high,
+            info: initData.talismanInfo,
             modifierDetailMap: initData.talismanModifierDetailMap,
             weights,
             addLine: { coreWeights },
         });
+    }
+
+    /** Work out (or look up) the advice and write it, touching the DOM only when the text changes */
+    update(talisman, initData, window = {}) {
+        const targets = this.getTargets(talisman);
+        const need = this.getNeed(talisman);
+        const high = this.getHigh(talisman);
+        this.syncNeedUi(talisman);
+        this.syncHighUi(talisman, Number(initData.talismanInfo.maxGrade) || 6);
+        const info = initData.talismanInfo;
+        const inputs = this.planInputs(initData);
+        const { weights, scale, prices, coreHrids, coreWeights } = inputs;
+        const build = this.buildFor(talisman, { targets, need, high }, initData, inputs);
+        this.checkTargetList(talisman, inputs);
         // A clamp in any line count planned shows: the lowest grade levels of them
         const layers = build.status === 'ok' ? [build.problem, ...(build.problem.layers || [])] : [];
         const clamped = layers.filter((l) => l.gradeClamped);
@@ -998,9 +1125,9 @@ class TalismanRerollAdvisor {
             advice: null,
             scale,
             prices,
-            crafted: both('crafted'),
-            estimated: both('estimated'),
-            belowAsk: both('belowAsk'),
+            crafted: inputs.crafted,
+            estimated: inputs.estimated,
+            belowAsk: inputs.belowAsk,
             reference: referenceOrb(info, weights),
             mutationUsed: true,
             gradeClamped: clamped.length > 0,
@@ -1012,9 +1139,9 @@ class TalismanRerollAdvisor {
         // already, or by the pending roll: that is judged on the lines alone
         const judgeable = build.status === 'ok' || (build.status === 'impossible' && build.reason === 'tooManyStates');
         const pending = Array.isArray(talisman.pendingModifiers) && talisman.pendingModifiers.length > 0;
-        if (judgeable && pending && meetsTarget(talisman.pendingModifiers, targets, need)) {
+        if (judgeable && pending && meetsTarget(talisman.pendingModifiers, targets, need, high)) {
             result.advice = { status: 'accept', met: true, counts: {} };
-        } else if (judgeable && meetsTarget(talisman.modifiers, targets, need)) {
+        } else if (judgeable && meetsTarget(talisman.modifiers, targets, need, high)) {
             result.advice = pending ? { status: 'discard', counts: {} } : { status: 'met', counts: {} };
         } else if (build.status === 'ok') {
             // Which adds are weighed (priced) changes the moves the solution can name, so it is part of the shape
@@ -1024,6 +1151,7 @@ class TalismanRerollAdvisor {
                 build.problem.n,
                 targets,
                 build.problem.need,
+                build.problem.high || null,
                 ...(addShape.length ? [addShape] : []),
             ]);
             const key = JSON.stringify([shape, weights, ...(addShape.length ? [coreWeights] : [])]);
@@ -1232,6 +1360,7 @@ class TalismanRerollAdvisor {
                 n,
                 p.G,
                 p.need,
+                p.high || null,
                 p.maxGrade,
                 p.wanted,
                 p.junkWeight,
@@ -1308,13 +1437,225 @@ class TalismanRerollAdvisor {
             });
             if (suggestion.status === 'ok') {
                 fillRows(suggestion.targets);
-                this.setTargets(talisman, suggestion.targets, suggestion.need);
+                this.setTargets(talisman, suggestion.targets, suggestion.need, null);
             }
             noteEl.textContent = suggestion.note;
+            this.dropTargetList();
+            if (suggestion.status !== 'ok') return;
+            try {
+                await this.listTargets(now, load.record, optionHrids, initData);
+            } catch (error) {
+                console.error('[TalismanRerollAdvisor] Listing targets failed:', error);
+                if (this.panel === panel) this.dropTargetList('Could not work out the list of targets.');
+            }
         } catch (error) {
             console.error('[TalismanRerollAdvisor] Suggesting lines failed:', error);
             noteEl.textContent = 'Could not work out a suggestion.';
         }
+    }
+
+    /** Stop working out the list of targets and take it off the panel */
+    dropTargetList(note = '') {
+        if (this.targetList) this.targetList.stopped = true;
+        this.targetList = null;
+        const el = this.panel?.querySelector(`.${PANEL_CLASS}-targets`);
+        if (el && (note || el.firstChild)) el.replaceChildren(...(note ? [note] : []));
+    }
+
+    /** Everything a listed cost stands on: the talisman as it is and the prices */
+    targetListSignature(talisman, { weights, coreWeights }) {
+        return JSON.stringify([this.targetKey(talisman), snapshotOf(talisman), weights, coreWeights]);
+    }
+
+    /** A list for lines or prices that have moved on is taken away, never left with old costs */
+    checkTargetList(talisman, inputs) {
+        if (!this.targetList || this.targetList.signature === this.targetListSignature(talisman, inputs)) return;
+        this.dropTargetList('The talisman or the prices changed. Press Suggest for a new list of targets.');
+    }
+
+    /**
+     * "Suggest", second half: what other targets from the same ranking would gain and cost from here, one solve each.
+     * Runs beside the panel's own solve and keeps only the figures.
+     */
+    async listTargets(talisman, record, optionHrids, initData) {
+        const el = this.panel?.querySelector(`.${PANEL_CLASS}-targets`);
+        if (!el) return;
+        const inputs = this.planInputs(initData);
+        const list = { signature: this.targetListSignature(talisman, inputs), stopped: false };
+        this.targetList = list;
+        const info = initData.talismanInfo;
+        const lineCount = (talisman.modifiers || []).length;
+        const maxGrade = Number(info.maxGrade) || 6;
+        const { options, unranked, ungraded } = targetOptions(record, {
+            modifiers: talisman.modifiers,
+            maxGrade,
+            modifierDetailMap: initData.talismanModifierDetailMap,
+            optionHrids,
+            fits: (pool, high) =>
+                targetStates(lineCount, pool, initData.talismanModifierDetailMap, maxGrade, high).states <= MAX_STATES,
+        });
+        if (options.length === 0) {
+            el.textContent = ungraded
+                ? 'That ranking does not say what each grade is worth. Run it again to compare targets.'
+                : 'No target from that ranking beats what this talisman holds now.';
+            return;
+        }
+        const freshCounts = freshCores(info, lineCount);
+        const coreValue = weighedSum(freshCounts, inputs.coreWeights);
+        const costed = [];
+        let failed = 0;
+        for (const [i, target] of options.entries()) {
+            el.textContent = `Working out what each target costs: ${i + 1} of ${options.length}…`;
+            const build = this.buildFor(talisman, target, initData, inputs);
+            const solution = build.status === 'ok' ? await this.solveAside(build.problem, () => list.stopped) : null;
+            if (list.stopped) return;
+            const advice = solution ? advise(solution, talisman, target.targets, target.need) : null;
+            if (!advice || !Number.isFinite(advice.value) || advice.addRequired) {
+                failed++;
+                continue;
+            }
+            if (advice.status === 'met') continue;
+            const counts = advice.counts || {};
+            const fresh = coreValue === null ? Infinity : coreValue + freshTalismanCost(solution).value;
+            costed.push({
+                ...target,
+                value: advice.value,
+                coins: coinCost(counts, inputs.prices),
+                // Grades cut short or Mutation left out: the true cost can only be lower
+                upTo: solution.problem.gradeClamped === true || solution.mutationUsed === false,
+                newIsCheaper: coreValue === null ? null : fresh < advice.value,
+            });
+        }
+        this.drawTargetList(el, talisman, {
+            rows: worthShowing(costed),
+            failed,
+            unranked,
+            inputs,
+            coreCoins: coinCost(freshCounts, inputs.prices),
+            reference: referenceOrb(info, inputs.weights),
+            itemName: (hrid) => initData.itemDetailMap?.[hrid]?.name || hrid,
+            lineName: (hrid) => talismanLineName(hrid, initData.talismanModifierDetailMap),
+            metric: record.metricLabel || record.metricKey || '',
+        });
+    }
+
+    /** One solve outside the panel's own: in the worker when there is one, else in slices here. Null when stopped */
+    async solveAside(problem, stopped) {
+        if (this.solveWorker === undefined) this.solveWorker = createOrbCostWorker({ idleMs: WORKER_IDLE_MS });
+        if (this.solveWorker) {
+            try {
+                const reply = await this.solveWorker.request({ op: 'solve', problem }, stopped);
+                if (stopped()) return null;
+                if (reply.result) return unpackSolution(reply.result);
+            } catch (error) {
+                console.warn('[TalismanRerollAdvisor] Costing a target in the page, the worker failed:', error);
+            }
+        }
+        const runner = solveSteps(problem);
+        let started = Date.now();
+        let step = runner.next();
+        while (!step.done) {
+            if (Date.now() - started >= SLICE_MS) {
+                await new Promise((resolve) => setTimeout(resolve, 0));
+                if (stopped()) return null;
+                started = Date.now();
+            }
+            step = runner.next();
+        }
+        return step.value;
+    }
+
+    /** The finished list: target, gain, cost, gain per 1B and a button that aims at it */
+    drawTargetList(el, talisman, { rows, failed, unranked, inputs, coreCoins, reference, itemName, lineName, metric }) {
+        if (rows.length === 0) {
+            el.textContent =
+                failed > 0
+                    ? 'The targets from that ranking could not be costed.'
+                    : 'Every target there is already met.';
+            return;
+        }
+        const signed = (value) => (value < 0 ? '−' : '+') + formatGain(Math.abs(value));
+        const gainText = (pct, raw) => (pct === null ? signed(raw) : `${signed(pct)}%`);
+        const table = document.createElement('table');
+        table.style.cssText = 'width:100%;border-collapse:collapse';
+        const cell = (tag, text, left = false) => {
+            const td = document.createElement(tag);
+            td.textContent = text;
+            td.style.cssText = `padding:2px 4px;text-align:${left ? 'left' : 'right'};font-weight:${tag === 'th' ? 'bold' : 'normal'}${left || tag === 'th' ? '' : ';white-space:nowrap'}`;
+            return td;
+        };
+        const head = document.createElement('tr');
+        head.append(
+            cell('th', 'Target', true),
+            cell('th', 'Gain'),
+            cell('th', 'Cost'),
+            cell('th', 'Gain per 1B'),
+            cell('th', '')
+        );
+        table.appendChild(head);
+        for (const row of rows) {
+            const tr = document.createElement('tr');
+            const name = cell('td', row.label, true);
+            name.title = row.targets.map((t) => `${lineName(t.hrid)}${t.required ? ' (required)' : ''}`).join(', ');
+            const gain = cell('td', gainText(row.gainPct, row.gain));
+            gain.title = `At least ${gainText(row.leastPct, row.least)} with the poorest of these lines.`;
+            const free = !(row.value > 0);
+            const amount =
+                row.coins !== null
+                    ? formatCoins(row.coins)
+                    : `${formatCount(row.value / (reference?.weight || 1))} ${reference ? itemName(reference.hrid) : ''}`;
+            const cost = cell('td', free ? 'use new roll' : `${row.upTo ? 'up to ' : ''}${amount}`);
+            const perBillion = !free && row.coins > 0 ? 1e9 / row.coins : null;
+            const per = cell(
+                'td',
+                perBillion === null
+                    ? '–'
+                    : gainText(row.gainPct === null ? null : row.gainPct * perBillion, row.gain * perBillion).slice(1)
+            );
+            const press = document.createElement('td');
+            const aim = document.createElement('button');
+            aim.type = 'button';
+            aim.className = `${PANEL_CLASS}-aim`;
+            aim.textContent = 'Aim';
+            aim.style.whiteSpace = 'nowrap';
+            aim.addEventListener('click', () => {
+                this.fillRows?.(row.targets);
+                this.setTargets(talisman, row.targets, row.need, row.high);
+                // The note described the target just replaced
+                const note = this.panel?.querySelector(`.${PANEL_CLASS}-suggest-note`);
+                if (note) note.textContent = `Aiming at: ${row.label}.`;
+            });
+            press.appendChild(aim);
+            tr.append(name, gain, cost, per, press);
+            table.appendChild(tr);
+        }
+        const notes = [];
+        const cores = coreCoins === null ? '' : ` (${formatCoins(coreCoins)} in cores)`;
+        const better = rows.filter((row) => row.newIsCheaper === true);
+        if (rows.every((row) => row.newIsCheaper === false)) {
+            notes.push(`Reroll this one: cheaper than a new talisman${cores}.`);
+        } else if (better.length === rows.length) {
+            notes.push(`A new talisman with as many lines${cores} is expected to cost less than rerolling this one.`);
+        } else if (better.length > 0) {
+            notes.push(
+                `A new talisman${cores} is expected to cost less than rerolling this one for: ${better.map((row) => row.label).join('; ')}.`
+            );
+        }
+        if (rows.some((row) => row.coins === null)) {
+            notes.push('Not every orb has a price, so costs are in orbs and there is no gain per 1B.');
+        }
+        if (rows[0].gainPct === null && metric) notes.push(`Gains are in ${metric}.`);
+        if (inputs.belowAsk.length > 0) notes.push('Prices follow your Buy setting, so your orders must wait to fill.');
+        if (unranked > 0) {
+            notes.push(
+                `${unranked} of this talisman's lines ${unranked === 1 ? 'is' : 'are'} not in the ranking and count${unranked === 1 ? 's' : ''} as nothing.`
+            );
+        }
+        if (failed > 0) notes.push(`${failed} target${failed === 1 ? '' : 's'} could not be costed.`);
+        const noteEl = document.createElement('div');
+        noteEl.style.cssText = 'margin-top:2px;opacity:0.85';
+        noteEl.textContent = notes.join(' ');
+        el.replaceChildren(table, noteEl);
     }
 
     /**
@@ -1476,6 +1817,7 @@ class TalismanRerollAdvisor {
         }
         this.running = null;
         this.cancelLuck();
+        this.dropTargetList();
         this.cancelPress();
         this.stepContext = null;
         this.lastSeen = null;
@@ -1505,7 +1847,7 @@ class TalismanRerollAdvisor {
             this.solutions = new Map();
             this.latest = new Map();
             this.luck = new Map();
-            // targets and needs stay: they are keyed by character and talisman, so a switch that runs disable()
+            // targets, needs and highs stay: they are keyed by character and talisman, so a switch that runs disable()
             // and then initializes again for the next character must not lose the first character's choices
             this.initialized = false;
         }
@@ -1520,10 +1862,11 @@ const talismanRerollAdvisor = new TalismanRerollAdvisor();
  * @param {number|string} talismanId
  * @param {Array<{hrid: string, minGrade: number}>} targets
  * @param {number|null} [need] - How many of the targets are needed (default: all of them)
+ * @param {{count: number, grade: number}|null} [high] - How many of them at a higher grade (default: none)
  * @returns {boolean}
  */
-export function setRerollTarget(talismanId, targets, need) {
-    return talismanRerollAdvisor.aimAt(talismanId, targets, need);
+export function setRerollTarget(talismanId, targets, need, high) {
+    return talismanRerollAdvisor.aimAt(talismanId, targets, need, high);
 }
 
 export default talismanRerollAdvisor;
