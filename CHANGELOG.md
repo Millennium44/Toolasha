@@ -10,6 +10,14 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 Selling far under the usual price, or buying far over it, now needs a second press of the game's button. The check is on by default, and you can change how far off a price has to be (20%) in Settings.
 
+### The craft walk waits for the item it upgrades
+
+When a craft upgrades an item you are still making, the crafting walk now waits until that item is in your bag before it opens the craft. Before, it could be queued too early, and the game dropped it without a word.
+
+### Iron Cow plans say gather or get, not buy
+
+For Iron Cows, the crafting plan, Goal Planner and shrine planner no longer tell you to buy materials or open the marketplace. They say what to gather, and where to get the rest when that is known.
+
 ### Compare talisman targets by gain and cost
 
 Suggest in the talisman window now also lists targets for the talisman you have open, such as "Any 3 of 8 at G3, one at G6", with the gain from your last ranking, the cost from here and the gain per 1B. Aim picks one. It also says whether a new talisman would cost less than rerolling this one.

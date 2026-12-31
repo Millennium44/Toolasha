@@ -571,6 +571,8 @@ class CraftingPlanWalk {
         this._stepHook = hook;
         this._stepHookFresh = false;
         this.starter = starter;
+        // A line left on a step by an earlier walk of the same array is not this walk's
+        for (const step of steps) delete step.lead;
         this.steps = steps;
         this.finalNote = finalNote;
         this.index = 0;

@@ -1958,10 +1958,15 @@ describe('shrine upgrade planner — saved plan and next-buy suggestions', () =>
             game.settings.ironCow_enabled = true;
             const modal = openModal();
             setTarget(modal, FORCE, 3);
-            const planner = modal.querySelector('.mwi-shrine-planner');
-            const titles = [...planner.querySelectorAll('[title]')].map((el) => el.title);
+            const words = () => {
+                const planner = modal.querySelector('.mwi-shrine-planner');
+                const titles = [...planner.querySelectorAll('[title]')].map((el) => el.title);
+                return [planner.textContent, ...titles].join(' ');
+            };
 
-            expect([planner.textContent, ...titles].join(' ')).not.toMatch(/buy|bought|market/i);
+            expect(words()).not.toMatch(/buy|bought|market/i);
+            modal.querySelector('.mwi-shrine-spend-mode-btn[data-mode="tokens"]').click();
+            expect(words()).not.toMatch(/buy|bought|market/i);
         });
 
         test('Iron Cow Mode: held materials come off the gather line and keep their exchange line', () => {
