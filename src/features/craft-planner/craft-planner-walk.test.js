@@ -328,6 +328,15 @@ describe('walk what can start', () => {
         expect(button('Nothing can start yet').disabled).toBe(true);
     });
 
+    it('offers no gathering step for what is already gathered with no count', async () => {
+        game.logs = 0;
+        game.actions = [{ id: 99, ordinal: -1, actionHrid: '/actions/woodcutting/tree', hasMaxCount: false }];
+
+        await open();
+
+        expect(button('Nothing can start yet').previousSibling.textContent).toContain('Tree never ends');
+    });
+
     it('says on the window and the bar that an endless action holds back what is added', async () => {
         const line = 'Tree never ends, so what you add waits behind it.';
         game.actions = [{ id: 99, ordinal: -1, actionHrid: '/actions/woodcutting/tree', hasMaxCount: false }];

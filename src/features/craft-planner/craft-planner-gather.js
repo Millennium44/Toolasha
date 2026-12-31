@@ -90,8 +90,8 @@ export const gatherYield = (action, itemHrid, count, odds) =>
 
 /**
  * The gathering the plan is short of and can be queued: one step an action, counted for the item that needs most.
- * A row whose level is too low or unknown, whose rate is unknown or whose action already waits behind an endless
- * one is no step.
+ * A row whose level is too low or unknown, whose rate is unknown, or whose action already waits behind an endless
+ * one or is queued with no count, is no step.
  * @param {Object} plan - From `buildCraftPlan`
  * @param {Object} gameData
  * @param {Set<string>} skip - Actions already visited
@@ -103,6 +103,8 @@ export function gatherSteps(plan, gameData, skip = new Set()) {
         const { actionHrid, itemHrid, odds, short } = row;
         if (!(short > 0) || row.level || row.levelUnknown || !odds) continue;
         if (skip.has(actionHrid) || plan.behind?.includes(actionHrid)) continue;
+        // Already gathering with no count: it brings this, and a second row would wait behind it for good
+        if (plan.endless?.includes(actionHrid)) continue;
         const count = gatherCount(gameData.actionDetailMap[actionHrid], itemHrid, short, odds);
         if (!count) continue;
         const step = steps.get(actionHrid) || { actionHrid, count: 0, items: [] };
