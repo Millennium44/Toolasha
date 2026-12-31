@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Alchemy history: an All tab and profit per day
+
+The history window has a new first tab, All, that lists your transmute, coinify and decompose runs together with a filter by type and one total line at the top. Every table and export there also shows Profit/d beside Profit/h. A tab you picked before is still the one that opens.
+
 ### Custom inventory tabs that fill themselves
 
 A custom tab can now fill by mark instead of by hand: when a companion script on the page marks items, set the tab's new Fill choice to one of its marks and those items show there while they are marked. The higher tab still wins, and the tab's buttons only touch what it shows.

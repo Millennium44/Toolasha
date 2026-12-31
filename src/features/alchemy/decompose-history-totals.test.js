@@ -296,6 +296,7 @@ describe('decompose history totals: the table that gets drawn', () => {
             'Net',
             'Break-even Input',
             'Profit/h',
+            'Profit/d',
         ]);
     });
 

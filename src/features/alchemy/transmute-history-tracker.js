@@ -1024,6 +1024,15 @@ class TransmuteHistoryTracker {
     }
 
     /**
+     * Be told when the stored history changes: a run recording, a delete, an import, a clear, a sync pull.
+     * @param {() => void} listener
+     * @returns {(() => void)|undefined} Unsubscribe
+     */
+    onSessionsChanged(listener) {
+        return sessionStore.onChanged?.(listener);
+    }
+
+    /**
      * @returns {boolean} Whether the last read of the stored history failed, so an empty list means nothing
      */
     storedHistoryUnreadable() {

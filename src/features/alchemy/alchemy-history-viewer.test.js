@@ -8,6 +8,8 @@
  */
 
 import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest';
+import { formatKMB } from '../../utils/formatters.js';
+import { mergeSessionCopies } from './alchemy-session-store.js';
 
 const INPUT_HRID = '/items/gem';
 const OUTPUT_HRID = '/items/dust';
@@ -299,9 +301,9 @@ describe('Alchemy History tab', () => {
         initializeAll();
         historyTab().click();
 
-        await vi.waitFor(() => expect(alchemyHistoryViewer.activeType).toBe('transmute'));
+        await vi.waitFor(() => expect(alchemyHistoryViewer.activeType).toBe('all'));
         expect(alchemyHistoryViewer.isOpen()).toBe(true);
-        expect(title()).toBe('Transmute History');
+        expect(title()).toBe('Alchemy History');
     });
 });
 
@@ -325,9 +327,9 @@ describe('Alchemy History switcher', () => {
         initializeAll();
         await alchemyHistoryViewer.openModal();
 
-        expect(switcherLabels()).toEqual(['Transmute', 'Coinify', 'Decompose']);
+        expect(switcherLabels()).toEqual(['All', 'Transmute', 'Coinify', 'Decompose']);
         const pressed = alchemyHistoryViewer.modal.querySelector('[aria-pressed="true"]');
-        expect(pressed.dataset.mwiAlchemyHistorySwitch).toBe('transmute');
+        expect(pressed.dataset.mwiAlchemyHistorySwitch).toBe('all');
     });
 
     test.each(['transmute', 'coinify', 'decompose'])('a type whose setting is off is absent: %s', async (off) => {
@@ -336,7 +338,7 @@ describe('Alchemy History switcher', () => {
         await alchemyHistoryViewer.openModal();
 
         const expected = ['Transmute', 'Coinify', 'Decompose'].filter((label) => label.toLowerCase() !== off);
-        expect(switcherLabels()).toEqual(expected);
+        expect(switcherLabels()).toEqual(['All', ...expected]);
         expect(VIEWERS[off].modal).toBeNull();
         expect(alchemyHistoryViewer.modal.querySelector(`.mwi-${off}-history-pane`)).toBeNull();
     });
@@ -372,7 +374,7 @@ describe('Alchemy History switcher', () => {
         initializeAll();
         await alchemyHistoryViewer.openModal();
 
-        expect(alchemyHistoryViewer.activeType).toBe('transmute');
+        expect(alchemyHistoryViewer.activeType).toBe('all');
     });
 
     test('reopening keeps the type that was showing', async () => {
@@ -408,6 +410,7 @@ describe('Alchemy History switcher', () => {
     test('clicking back to the shown type while another loads goes back, and only that is remembered', async () => {
         initializeAll();
         await alchemyHistoryViewer.openModal();
+        await pick('transmute');
         expect(alchemyHistoryViewer.activeType).toBe('transmute');
 
         let releaseCoinify;
@@ -432,11 +435,12 @@ describe('Alchemy History switcher', () => {
     test('turning off the type showing moves an open window to another type', async () => {
         initializeAll();
         await alchemyHistoryViewer.openModal();
+        await pick('transmute');
         expect(alchemyHistoryViewer.activeType).toBe('transmute');
 
         transmuteHistoryViewer.disable();
         await vi.waitFor(() => expect(alchemyHistoryViewer.activeType).toBe('coinify'));
-        expect(switcherLabels()).toEqual(['Coinify', 'Decompose']);
+        expect(switcherLabels()).toEqual(['All', 'Coinify', 'Decompose']);
         expect(visiblePanes()).toEqual(['coinify']);
     });
 
@@ -475,5 +479,237 @@ describe('Alchemy History switcher', () => {
         } finally {
             vi.useRealTimers();
         }
+    });
+});
+
+describe('Alchemy History All tab', () => {
+    const pane = () => alchemyHistoryViewer.modal.querySelector('.mwi-all-history-pane');
+    const bodyRows = (root, part) => Array.from(root.querySelectorAll(`.mwi-${part} tbody tr`));
+    const headers = (table) =>
+        Array.from(table.querySelectorAll('thead th')).map((th) => th.textContent.replace(/[⋮▲▼]/g, '').trim());
+
+    /** @returns {Object<string, [string, string]>} A row's cells as text and tooltip, by column header */
+    function byHeader(table, row) {
+        const names = headers(table);
+        return Object.fromEntries(Array.from(row.cells).map((cell, i) => [names[i], [cell.textContent, cell.title]]));
+    }
+
+    const HOUR = 3_600_000;
+    const start = Date.UTC(2026, 8, 20);
+
+    test.each([
+        ['a measured hour', { lastActivityTime: start + HOUR }, ['Profit/h', /\d/]],
+        ['a short run', { lastActivityTime: start + 1000 }, ['Profit/h', /\?/]],
+        [
+            'a saved cost',
+            {
+                lastActivityTime: start + HOUR,
+                costs: { input: { cost: 7777, units: 10, bases: { ask: 10 } }, catalysts: {} },
+            },
+            ['Profit', /price saved at the time/],
+        ],
+        [
+            'an unpriced output',
+            { results: { [OUTPUT_HRID]: { count: 8, totalValue: 0, unpriced: true } } },
+            ['Profit', /¶ unpriced/],
+        ],
+    ])(
+        'each cell is the figure of the run own tab, one input item under three types: %s',
+        async (_name, run, [biteColumn, bite]) => {
+            for (const type of ['transmute', 'coinify', 'decompose']) {
+                mocks.sessions[type] = [session({ id: 's1', ...run })];
+            }
+            initializeAll();
+            await alchemyHistoryViewer.openModal();
+
+            const allTable = pane().querySelector('.mwi-all-history-table-container table');
+            const allRows = bodyRows(pane(), 'all-history-table-container').map((row) => byHeader(allTable, row));
+            const allTotals = pane().querySelector('.mwi-all-history-totals-container table');
+            const allTotalRows = bodyRows(pane(), 'all-history-totals-container')
+                .filter((row) => !row.classList.contains('mwi-all-total-row'))
+                .map((row) => byHeader(allTotals, row));
+            expect(allRows).toHaveLength(3);
+            expect(allTotalRows).toHaveLength(3);
+            // The case is the one its name says, not a plain run that happens to agree
+            expect(allRows.find((r) => r.Type[0] === 'Transmute')[biteColumn].join(' ')).toMatch(bite);
+
+            for (const [type, label] of [
+                ['transmute', 'Transmute'],
+                ['coinify', 'Coinify'],
+                ['decompose', 'Decompose'],
+            ]) {
+                await pick(type);
+                const own = VIEWERS[type].modal;
+                const table = own.querySelector(`.mwi-${type}-history-table-container table`);
+                const ownRow = byHeader(table, table.querySelector('tbody tr'));
+                const row = allRows.find((r) => r.Type[0] === label);
+                for (const column of ['Session Start', 'Attempts', 'Successes', 'Profit', 'Profit/h', 'Profit/d']) {
+                    expect([column, row[column]]).toEqual([column, ownRow[column]]);
+                }
+                expect(row.Results[0]).toBe(
+                    type === 'coinify' ? `${ownRow['Coins Earned'][0]} coins` : ownRow.Results[0]
+                );
+                const totals = own.querySelector(`.mwi-${type}-history-totals-container table`);
+                const ownTotal = byHeader(totals, totals.querySelector('tbody tr'));
+                const total = allTotalRows.find((r) => r.Type[0] === label);
+                for (const column of ['Sessions', 'Successes', 'Input Cost', 'Net', 'Profit/h', 'Profit/d']) {
+                    expect([column, total[column]]).toEqual([column, ownTotal[column]]);
+                }
+            }
+        }
+    );
+
+    test('nothing in All can delete, clear, import or back up', async () => {
+        initializeAll();
+        await alchemyHistoryViewer.openModal();
+
+        const buttons = Array.from(pane().querySelectorAll('button'));
+        const labels = buttons.map((b) => b.textContent + b.title);
+        expect(labels.filter((label) => /delete|clear|import|backup|✕/i.test(label))).toEqual([]);
+        expect(pane().querySelector('input[type="file"]')).toBeNull();
+    });
+
+    test('saved costs adopted from a pull reprice a run whose counts and times did not move', async () => {
+        const listeners = {};
+        VIEWERS.transmute.tracker.onSessionsChanged = (listener) => {
+            listeners.transmute = listener;
+            return () => delete listeners.transmute;
+        };
+        const local = session({ id: 't1' });
+        mocks.sessions.transmute = [local];
+        vi.useFakeTimers();
+        initializeAll();
+        const opened = alchemyHistoryViewer.openModal();
+        await vi.advanceTimersByTimeAsync(300);
+        await opened;
+        const figures = () =>
+            ['.mwi-all-history-table-container', '.mwi-all-history-totals-container'].map(
+                (part) => pane().querySelector(part).textContent
+            );
+        const before = figures();
+
+        const costs = { input: { cost: 7777, units: 10, bases: { ask: 10 } }, catalysts: {} };
+        mocks.sessions.transmute = [mergeSessionCopies(local, { ...structuredClone(local), costs })];
+        listeners.transmute();
+        await vi.advanceTimersByTimeAsync(1100);
+        vi.useRealTimers();
+
+        const after = figures();
+        expect(after[0]).not.toBe(before[0]);
+        expect(after[1]).not.toBe(before[1]);
+        delete VIEWERS.transmute.tracker.onSessionsChanged;
+    });
+
+    test('the All items line is the three tabs added up, over total hours, under a filter', async () => {
+        const run = (id, extra) => session({ id, lastActivityTime: start + HOUR, startTime: start, ...extra });
+        mocks.sessions.transmute = [run('t1'), run('other', { inputItemHrid: OUTPUT_HRID })];
+        mocks.sessions.coinify = [run('c1', { lastActivityTime: start + 1000, totalCoinsEarned: 5000 })];
+        mocks.sessions.decompose = [
+            run('d1', { results: { [OUTPUT_HRID]: { count: 8, totalValue: 0, unpriced: true } } }),
+        ];
+        initializeAll();
+        await alchemyHistoryViewer.openModal();
+        // The filter leaves out the run of another input item, in All and in the tab alike
+        const only = (viewer) => {
+            viewer.filters.selectedInputItems = [INPUT_HRID];
+            viewer.applyFilters();
+            viewer.renderTable();
+        };
+        only(alchemyHistoryViewer.allViewer);
+
+        const added = { attempts: 0, successes: 0, hours: 0 };
+        const tabs = [];
+        for (const type of ['transmute', 'coinify', 'decompose']) {
+            await pick(type);
+            const viewer = VIEWERS[type];
+            only(viewer);
+            const groups = viewer.computeInputItemTotals();
+            const overall = viewer.computeOverallTotals(groups);
+            tabs.push(overall);
+            added.hours += groups.reduce((total, g) => total + viewer.hoursMap.get(g.inputItemHrid).hours, 0);
+        }
+        const total = (key) => tabs.reduce((n, overall) => n + overall[key], 0);
+        await pick('all');
+        const cells = Array.from(pane().querySelector('.mwi-all-total-row').cells).map((c) => c.textContent);
+
+        expect(cells[0]).toBe(`All items${added.hours.toFixed(1)} h recorded`);
+        expect(cells.slice(2, 5)).toEqual(['3', String(total('attempts')), String(total('successes'))]);
+        expect(cells[5]).toBe(`${formatKMB(total('inputCost'), 1)}≈`);
+        expect(cells[6]).toBe(`${formatKMB(total('net'), 1)}¶`);
+        expect(cells[7].startsWith(formatKMB(total('net') / added.hours, 1))).toBe(true);
+        expect(cells[7]).toContain('¶');
+        const line = pane().querySelector('.mwi-all-total-line');
+        expect(line.textContent).toContain(`Net ${cells[6]}`);
+        // Above the list: the table's own row is a page of sessions further down
+        const list = pane().querySelector('.mwi-all-history-table-container');
+        expect(line.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    });
+
+    test('the Type and Profit headers sort the whole list', async () => {
+        mocks.sessions.coinify = [session({ id: 'c1', totalCoinsEarned: 1_000_000 })];
+        initializeAll();
+        await alchemyHistoryViewer.openModal();
+        const click = (label) =>
+            Array.from(pane().querySelectorAll('.mwi-all-history-table-container thead th span'))
+                .find((span) => span.textContent.startsWith(label))
+                .click();
+        const column = (i) => bodyRows(pane(), 'all-history-table-container').map((row) => row.cells[i].textContent);
+
+        click('Type');
+        expect(column(1)).toEqual(['Coinify', 'Decompose', 'Transmute']);
+        click('Profit');
+        expect(column(1)[0]).toBe('Coinify');
+        click('Profit');
+        expect(column(1)[2]).toBe('Coinify');
+    });
+
+    test('a history still being read is named, and Export waits, then it joins the list', async () => {
+        let release;
+        mocks.loaders.coinify = () => new Promise((resolve) => (release = () => resolve(mocks.sessions.coinify)));
+        vi.useFakeTimers();
+        initializeAll();
+        const opened = alchemyHistoryViewer.openModal();
+        await vi.advanceTimersByTimeAsync(300);
+        await opened;
+        const missing = () => pane().querySelector('.mwi-all-history-missing').textContent;
+        const exportButton = () =>
+            Array.from(pane().querySelectorAll('button')).find((b) => b.textContent === 'Export');
+
+        expect(missing()).toBe('Still loading: Coinify history.');
+        expect(pane().textContent).toContain('(without Coinify)');
+        expect(exportButton().disabled).toBe(true);
+        expect(bodyRows(pane(), 'all-history-table-container')).toHaveLength(2);
+
+        release();
+        await vi.advanceTimersByTimeAsync(10);
+        vi.useRealTimers();
+        expect(bodyRows(pane(), 'all-history-table-container')).toHaveLength(3);
+        expect(missing()).toBe('');
+        expect(exportButton().disabled).toBe(false);
+    });
+
+    test('a change to one history redraws the list while it is open', async () => {
+        const listeners = {};
+        for (const type of Object.keys(VIEWERS)) {
+            VIEWERS[type].tracker.onSessionsChanged = (listener) => {
+                listeners[type] = listener;
+                return () => delete listeners[type];
+            };
+        }
+        vi.useFakeTimers();
+        initializeAll();
+        const opened = alchemyHistoryViewer.openModal();
+        await vi.advanceTimersByTimeAsync(300);
+        await opened;
+
+        mocks.sessions.coinify = [session({ id: 'c1' }), session({ id: 'c2' })];
+        listeners.coinify();
+        await vi.advanceTimersByTimeAsync(1100);
+        vi.useRealTimers();
+        expect(bodyRows(pane(), 'all-history-table-container')).toHaveLength(4);
+
+        alchemyHistoryViewer.closeModal();
+        expect(Object.keys(listeners)).toEqual([]);
+        for (const viewer of Object.values(VIEWERS)) delete viewer.tracker.onSessionsChanged;
     });
 });
