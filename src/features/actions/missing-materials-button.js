@@ -3292,6 +3292,10 @@ function setupInventoryListener() {
         // change: an infinite or ignored-queue craft can spend the owned source while the bill is open
         dataManager.on('items_updated', baseQueueHandler);
         validateBase();
+    } else if (storedMaterialList?.recount) {
+        // The queue moves such a list as well as the bag does
+        baseQueueHandler = () => updateTabsOnInventoryChange();
+        dataManager.on('actions_updated', baseQueueHandler);
     }
 }
 
@@ -3348,7 +3352,8 @@ function updateTabsOnInventoryChange({ claim = true } = {}) {
         updatedMaterials = listMaterials(storedMaterialList);
         // A craft bill whose recount reaches a stack it opened without (a key craft its order covered, since
         // cancelled) gets that stack's tab now, and the claim below covers it
-        if (storedMaterialList.craftBill && adoptNewBillLines(storedMaterialList)) {
+        const { craftBill, recount } = storedMaterialList;
+        if ((craftBill || recount) && adoptNewBillLines(storedMaterialList)) {
             updatedMaterials = listMaterials(storedMaterialList);
         }
     } else {
@@ -3671,7 +3676,7 @@ function listMaterials(context) {
                 missing > 0,
         });
     }
-    const lines = withQueueSpent(context.craftBill ? craftBillLinesNow(context) : context.lines);
+    const lines = withQueueSpent(context.craftBill || context.recount ? linesNow(context) : context.lines);
     return [...materialsFromList(lines, notAgainst, ownedInBag, context.forAction, enhancing), ...ownedMaterials];
 }
 
@@ -3769,24 +3774,43 @@ function craftBillLines(bill) {
 }
 
 /**
- * A craft bill's lines as of now: the stacks the bill opened with (the only ones with tabs), recounted
- * from the crafts as they stand, each keeping the order credit snapshotted at the open.
+ * What a craft bill, or the caller of a list that can be recounted, needs as of now.
  * @param {Object} context - The open bill's stored context
- * @returns {Array<Object>} Lines for `materialsFromList`
+ * @returns {Array<Object>|null} Null when it cannot be told now
  */
-function craftBillLinesNow(context) {
-    const fresh = new Map(
-        craftBillLines(context.craftBill).map((l) => [`${l.itemHrid}@${l.enhancementLevel || 0}`, l])
-    );
-    return context.lines.map((open) => ({
-        ...open,
-        count: fresh.get(`${open.itemHrid}@${open.enhancementLevel || 0}`)?.count || 0,
-        keepZero: true,
-    }));
+function recountedLines(context) {
+    if (context.craftBill) return craftBillLines(context.craftBill);
+    try {
+        return context.recount() || null;
+    } catch (error) {
+        console.error('[MissingMats] A list could not be recounted:', error);
+        return null;
+    }
 }
 
 /**
- * Add a tab for every stack a craft bill's recount now needs that it opened without: a key craft its buy
+ * A recounted bill's lines as of now: the stacks the bill opened with (the only ones with tabs), recounted
+ * from the crafts or by the caller, each keeping the order credit snapshotted at the open. One that cannot be
+ * recounted now keeps the last count.
+ * @param {Object} context - The open bill's stored context
+ * @returns {Array<Object>} Lines for `materialsFromList`
+ */
+function linesNow(context) {
+    const recounted = recountedLines(context);
+    if (!recounted) return context.lines;
+    const fresh = new Map(recounted.map((l) => [`${l.itemHrid}@${l.enhancementLevel || 0}`, l]));
+    const lines = context.lines.map((open) => {
+        const now = fresh.get(`${open.itemHrid}@${open.enhancementLevel || 0}`);
+        // The caller's own count goes with the queue's hold of the same moment
+        const hold = context.recount ? { queued: now?.queued || 0, queuedBy: now?.queuedBy } : {};
+        return { ...open, ...hold, count: now?.count || 0, keepZero: true };
+    });
+    if (context.recount) context.lines = lines;
+    return lines;
+}
+
+/**
+ * Add a tab for every stack a recount now needs that it opened without: a key craft its buy
  * order covered at the open, whose order has since ended, needs materials the open bill never listed.
  * A stack is taken on only when it is short (so it has something to buy) and a strip is on screen to put
  * its tab in, so the claim `claimOpenBill` makes never covers stock that has no tab.
@@ -3796,7 +3820,7 @@ function craftBillLinesNow(context) {
 function adoptNewBillLines(context) {
     const lineKey = (line) => `${line.itemHrid}@${line.enhancementLevel || 0}`;
     const known = new Set(context.lines.map(lineKey));
-    const extras = craftBillLines(context.craftBill).filter((line) => line.count > 0 && !known.has(lineKey(line)));
+    const extras = (recountedLines(context) || []).filter((line) => line.count > 0 && !known.has(lineKey(line)));
     if (!extras.length) return false;
 
     const anchorTab = currentMaterialsTabs.find((tab) => tab.isConnected && tab.parentElement);
@@ -3858,12 +3882,23 @@ function assertOwnedListAvailable(materials) {
  *   enhancementLevel, count and sourceLocation. They are claimed but never offered as purchases.
  * @param {string|null} [options.enhancing] - The item the bill is for enhancing or building: a goal's claim for
  *   enhancing it is not counted against the bill
+ * @param {() => Array<Object>|null} [options.recount] - The lines as of now, for a caller whose need moves with the
+ *   queue or its own plan: asked at every update, so what a queued craft delivers is not counted off twice. A stack
+ *   newly short gets a tab; null keeps the last count
  * @param {Array<string>} [options.rooms] - The house rooms the bill is for: their goals' claims are not either
  * @returns {Promise<boolean>} Whether the marketplace opened and the tabs were drawn
  */
 export async function openMaterialsList(
     lines,
-    { ownerId = null, forAction = null, ownedInputs = [], craftBill = null, enhancing = null, rooms = [] } = {}
+    {
+        ownerId = null,
+        forAction = null,
+        ownedInputs = [],
+        craftBill = null,
+        enhancing = null,
+        rooms = [],
+        recount = null,
+    } = {}
 ) {
     const wanted = (lines || []).filter((line) => line?.itemHrid && Number(line.count) > 0);
     if (!wanted.length) return false;
@@ -3878,6 +3913,7 @@ export async function openMaterialsList(
         enhancing,
         rooms,
     });
+    context.recount = recount;
     // A line may carry `onOrder`, resting buy-order units its count was already netted by. Snapshot those
     // orders now, before anything awaits, so their own fills are not subtracted a second time as stock
     for (const line of context.lines) {
@@ -3925,6 +3961,14 @@ export async function openMaterialsList(
     // figures after the release above, without claiming the same bill twice.
     if (isCurrent()) updateTabsOnInventoryChange({ claim: false });
     return isCurrent();
+}
+
+/**
+ * Bring the open list of one owner up to date, after its own plan has changed.
+ * @param {string} ownerId - The `ownerId` it was opened with
+ */
+export function recountMaterialsList(ownerId) {
+    if (openBillOwner() === ownerId) updateTabsOnInventoryChange();
 }
 
 const billListeners = new Set();
@@ -4197,6 +4241,7 @@ export default {
     cleanup,
     openMissingMaterials,
     openMaterialsList,
+    recountMaterialsList,
     openCraftBill,
     craftBillShortfall,
     billShortfall,

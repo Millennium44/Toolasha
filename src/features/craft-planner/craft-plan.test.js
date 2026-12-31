@@ -30,7 +30,12 @@ vi.mock('../../core/data-manager.js', () => ({
 }));
 vi.mock('../../utils/market-data.js', async (importOriginal) => ({
     ...(await importOriginal()),
-    getItemPriceInfo: (hrid) => ({ price: game.prices[hrid.slice(7)] ?? null, source: 'book', estimated: false }),
+    // A price written `~5` is an estimate
+    getItemPriceInfo: (hrid) => {
+        const price = game.prices[hrid.slice(7)] ?? null;
+        const estimated = typeof price === 'string';
+        return { price: estimated ? Number(price.slice(1)) : price, source: 'book', estimated };
+    },
 }));
 vi.mock('../../utils/efficiency.js', async (importOriginal) => ({
     ...(await importOriginal()),
@@ -38,7 +43,7 @@ vi.mock('../../utils/efficiency.js', async (importOriginal) => ({
 }));
 
 const { buildCraftPlan, defaultShrinePays, readCraftPlanState } = await import('./craft-plan.js');
-const { billLines, buyTotal, cheapestSwitches } = await import('./craft-plan-buying.js');
+const { billLines, buyTotal, cheapestSwitches, judgePlan } = await import('./craft-plan-buying.js');
 const { gatherCount, gatherSteps, gatherYield } = await import('./craft-planner-gather.js');
 const { default: config } = await import('../../core/config.js');
 const { default: storage } = await import('../../core/storage.js');
@@ -526,6 +531,8 @@ describe('time left and paused targets', () => {
 describe('buy or make', () => {
     const tradable = structuredClone(GAME);
     for (const [hrid, detail] of Object.entries(tradable.itemDetailMap)) detail.isTradable = hrid !== item('vise');
+    // Processing makes one item of a log: lumber
+    delete tradable.actionDetailMap['/actions/crafting/torch'];
     // A log takes a second to gather, a craft ten
     const timed = (holdings) => ({ ...stateOf(holdings), gameData: tradable, craftSeconds: () => 10 });
     const set = (...names) => new Set(names.map(item));
@@ -588,17 +595,42 @@ describe('buy or make', () => {
     // 36,000 an hour is 10 a second: a gathered log costs 10, a craft 100
     const RATE = 36000;
     it.each([
-        ['inputs at market price with time left out', {}, 0, {}, [], { make: 3 }],
+        ['gathered inputs are free with time left out', { lumber: 5 }, 0, {}, [], { make: 3 }],
+        // The logs cost 5: 10 a lumber, 40 for the bench
+        [
+            'inputs the player cannot gather are not',
+            { lumber: 9, bench: 30 },
+            0,
+            { blocked: ['woodcutting'] },
+            ['bench'],
+            { buy: 1 },
+        ],
         // 2 bought logs and a craft make 110, over 100. The logs then drop off
         ['time counted', {}, RATE, {}, ['lumber'], { buy: 1, make: 1 }],
         ['a tie stays on Make', { lumber: 110 }, RATE, {}, ['log'], { buy: 1, make: 2 }],
         ['a tie without time', { lumber: 10 }, 0, {}, [], { make: 3 }],
-        ['a target cheaper to buy', { bench: 30 }, 0, {}, ['bench'], { buy: 1 }],
+        // With the logs bought at 40 it would take 540 to make
+        ['a target cheaper to buy', { bench: 430 }, RATE, {}, ['bench'], { buy: 1 }],
+        // The parts are in the bag, so making costs its own 100 of time, or nothing
+        ['parts in the bag cost nothing', { bench: 300 }, 0, { bag: { lumber: 4 } }, [], { make: 1 }],
+        ['parts on their way cost nothing', { bench: 300 }, RATE, { coming: { lumber: 4 } }, [], { make: 1 }],
+        // One lumber is still to buy: 100 and the craft
+        ['only the short part counts', { bench: 210 }, RATE, { bag: { lumber: 3 } }, ['lumber'], { buy: 1, make: 1 }],
         // Gathered at 10 a log: 120 a lumber, 580 a bench. A log's own switch is left as it is
         ['no price is never chosen', { log: null }, RATE, {}, ['lumber'], { buy: 1, make: 1 }],
         ['no price, on the plan', { log: null, lumber: 900 }, RATE, {}, [], { make: 2, unpriced: 1 }],
-        // With no price for logs the lumber costs nobody knows what, and so does the bench
-        ['an input of unknown cost', { log: null }, 0, {}, [], { unpriced: 1, unknown: 2 }],
+        // Logs the player cannot gather have no price: the lumber costs nobody knows what, and so does the bench
+        ['an input of unknown cost', { log: null }, 0, { blocked: ['woodcutting'] }, [], { unpriced: 1, unknown: 2 }],
+        ['an estimated price', { log: '~5' }, RATE, {}, ['lumber'], { buy: 1, make: 1 }],
+        ['a craft whose parts are at one', { lumber: '~5' }, RATE, {}, ['log'], { buy: 1, make: 1, unknown: 1 }],
+        [
+            'an input at one, which only its price can tell',
+            { log: '~5' },
+            0,
+            { blocked: ['woodcutting'] },
+            [],
+            { unknown: 3 },
+        ],
         ['a level too low', {}, 0, { blocked: ['crafting'] }, ['bench'], { buy: 1 }],
         [
             'a level too low and no price',
@@ -629,6 +661,72 @@ describe('buy or make', () => {
             ...{ buy: 0, make: 0, unpriced: 0, unknown: 0 },
             ...counts,
         });
+    });
+
+    it.each([
+        ['a bench of held lumber', { bench: 300 }, 0, { bag: { lumber: 4 } }, [], { side: 'make', materials: 0 }],
+        // The other 3 lumber are bought
+        [
+            'the short part alone',
+            { bench: 300 },
+            0,
+            { bag: { lumber: 1 } },
+            ['lumber'],
+            { side: 'make', materials: 300, why: 'tie', ungathered: false },
+        ],
+        ['free logs', {}, 0, {}, [], { side: 'make', materials: 0, seconds: 58, ungathered: true }],
+        ['timed logs', {}, RATE, {}, [], { side: 'make', materials: 0, seconds: 58, ungathered: false }],
+        ['a part at an estimate', { lumber: '~5' }, 0, {}, ['lumber'], { why: 'estimated', roughMaterials: true }],
+        ['its own price an estimate', { bench: '~5' }, 0, {}, ['bench'], { why: 'estimated', side: 'buy' }],
+    ])('judges %s by what is left to pay', (_name, prices, rate, holdings, buys, expected) => {
+        Object.assign(game.prices, prices);
+        const state = timed(holdings);
+        const options = { rate, buys: set(...buys) };
+        const plan = buildCraftPlan([more('bench', 1)], state, options);
+
+        expect(judgePlan([more('bench', 1)], state, plan, options)(item('bench'))).toMatchObject(expected);
+    });
+
+    it('names the estimated in the total', () => {
+        game.prices.lumber = '~7';
+        const { buy } = buildCraftPlan([more('bench', 1)], timed(), { buys: set('lumber') });
+
+        expect(buyTotal(buy)).toEqual({ total: 28, unpriced: [], estimated: [item('lumber')], short: 1 });
+    });
+
+    /** Recipes of recipes from a seeded draw: `size` crafts, each of up to three earlier items */
+    function tangle(size, seed) {
+        let last = seed;
+        const draw = (most) => (last = (last * 48271) % 2147483647) % most;
+        const gameData = { ...tradable, itemDetailMap: {}, actionDetailMap: {} };
+        const prices = {};
+        const names = Array.from({ length: size }, (_, at) => `m${at}`);
+        for (const [at, name] of names.entries()) {
+            gameData.itemDetailMap[item(name)] = { name, isTradable: true };
+            prices[name] = [null, `~${1 + draw(500)}`][draw(12)] ?? (draw(12) ? 1 + draw(at * 90 + 60) : null);
+            const parts = Object.fromEntries(
+                Array.from({ length: Math.min(at, 1 + draw(3)) }, () => [names[draw(at)], 1 + draw(4)])
+            );
+            gameData.actionDetailMap[`/actions/${at < 6 ? 'woodcutting' : 'crafting'}/${name}`] =
+                at < 6 ? gather('woodcutting', name, 1) : craft('crafting', name, parts);
+        }
+        const targets = [names.at(-1), names.at(-2), names.at(-5)].map((name) => more(name, 1 + draw(5)));
+        return { targets, prices, state: { ...timed({ bag: { m7: draw(9), m9: draw(9) } }), gameData } };
+    }
+
+    it('changes nothing on a second press, whatever the recipes share', () => {
+        for (let seed = 1; seed <= 60; seed++) {
+            const drawn = tangle(14, seed * 7919);
+            game.gameData = drawn.state.gameData;
+            game.prices = drawn.prices;
+            const rate = seed % 2 ? RATE : 0;
+            const buys = new Set(seed % 3 ? [] : [item('m8'), item('m11')]);
+            const first = cheapestSwitches(drawn.targets, drawn.state, { rate, buys });
+            for (const [itemHrid, on] of first.changes) buys[on ? 'add' : 'delete'](itemHrid);
+            const again = cheapestSwitches(drawn.targets, drawn.state, { rate, buys });
+
+            expect([seed, again]).toEqual([seed, { ...first, changes: [] }]);
+        }
     });
 
     it('leaves alone what only drops, and prices what it goes into by it', () => {
@@ -677,7 +775,7 @@ describe('buy or make', () => {
             [item('lumber'), 5],
             [item('milk'), 2],
         ]);
-        expect(buyTotal(buy)).toEqual({ total: 500, unpriced: [item('milk')], short: 2 });
+        expect(buyTotal(buy)).toEqual({ total: 500, unpriced: [item('milk')], estimated: [], short: 2 });
         expect(missingBuyTotal(bill)).toMatchObject({ total: 500, unpriced: ['milk'] });
     });
 });

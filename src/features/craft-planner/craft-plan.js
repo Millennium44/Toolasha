@@ -514,51 +514,25 @@ function timeLeft({ gather, steps, other }, queued) {
 }
 
 /**
- * How an item is had without buying it, whatever the player chose, for what that costs.
+ * How an item is had without buying it, whatever the player chose.
  * @param {Object} state - From {@link readCraftPlanState}
  * @param {string} itemHrid
- * @returns {{kind: 'craft'|'gather'|'other', level: Object|null, levelUnknown: boolean}} A craft adds `perCraft`,
- *   `seconds` (one craft, null when unknown) and `inputs(crafts)`; a gathered item `seconds(processed)`, for one unit,
- *   quicker for one wanted to craft the item Processing makes of it; any other item `shop`, its price in coins at a
- *   coin shop, or null
+ * @returns {{kind: 'craft'|'gather'|'other', level: Object|null, levelUnknown: boolean, shop?: number|null}} `shop`: the
+ *   price in coins at a coin shop of an item nothing makes or gathers, or null
  */
 export function wayToGet(state, itemHrid) {
     const { gameData } = state;
     const made = findProducingAction(itemHrid, { actionDetailMap: gameData.actionDetailMap });
     if (made) {
-        const { action, output } = made;
-        const check = state.eligibility(action);
-        const bonus = state.artisanBonus(action.type) ?? 0;
+        const check = state.eligibility(made.action);
         return {
             kind: 'craft',
-            level: check.status === 'blocked' ? levelNeeded(action, check) : null,
+            level: check.status === 'blocked' ? levelNeeded(made.action, check) : null,
             levelUnknown: check.status === 'unknown',
-            perCraft: output.count || 1,
-            seconds: state.craftSeconds?.(action) ?? null,
-            inputs: (crafts) => [
-                ...(action.inputItems || []).map((input) => [
-                    input.itemHrid,
-                    artisanInputTotal(input.count, bonus, crafts, ARTISAN_MATERIAL_MODE.WORST_CASE),
-                ]),
-                ...(action.upgradeItemHrid ? [[action.upgradeItemHrid, crafts]] : []),
-            ],
         };
     }
     const spot = spotFor(state, itemHrid);
-    if (spot) {
-        const rate = spot.action ? state.gatherRate(spot.action, itemHrid) : null;
-        return {
-            kind: 'gather',
-            level: spot.level,
-            levelUnknown: spot.levelUnknown,
-            seconds: (processed = null) => {
-                const into = rate?.processedItemHrid === processed ? processed : null;
-                const saved = into ? rate.processed * (wayToGet(state, into).inputs?.(1)[0]?.[1] || 0) : 0;
-                const perHour = rate ? rate.gathered - rate.processed * rate.ratio + saved : 0;
-                return perHour > 0 ? 3600 / perHour : null;
-            },
-        };
-    }
+    if (spot) return { kind: 'gather', level: spot.level, levelUnknown: spot.levelUnknown };
     const shops = sourcesOf(gameData, itemHrid)
         .filter((source) => source.type === 'coinShop')
         .map((source) => source.costs.reduce((sum, cost) => sum + (cost.count || 0), 0))

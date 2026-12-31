@@ -1013,7 +1013,7 @@ export const settingsGroups = {
                 shorthand: true,
                 default: 0,
                 min: 0,
-                help: 'Your time value: what an hour earns elsewhere, in gold (3m, 500k, 1.5b). The crafting plan uses it with its time cost on. Craft routes of upgrades and Equipment Watch, "Instead of buying/selling" and retransmute (or what it earns, if more) always do. At 0 time is free, with no retransmute figure.',
+                help: 'Your time value: gold an hour earns elsewhere (3m, 500k). The crafting plan and Craft Planner use it with time counted. Craft routes of upgrades and Equipment Watch, "Instead of buying/selling" and retransmute (or what it earns, if more) always do. At 0 time is free, with no retransmute figure.',
             },
             actionPanel_craftingPlanThinMarket: {
                 id: 'actionPanel_craftingPlanThinMarket',

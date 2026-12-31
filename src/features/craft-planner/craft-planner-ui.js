@@ -391,6 +391,8 @@ const craftPlanner = {
         this.form = emptyForm();
         this.addOpen = false;
         this.targetsOpen = false;
+        /** The estimated items are named under the total */
+        this.estimatesOpen = false;
         this.stale = false;
         /** A redraw of the whole window is waiting, not of the lists alone */
         this.full = false;
@@ -488,9 +490,41 @@ const craftPlanner = {
         if (keys && !keys.includes(`${CRAFT_TARGETS_KEY}_${this.owner}`)) return;
         // The load in flight may have read before this write: read again once it is done
         if (this.loadState === 'loading') this.reread = true;
-        // A walk goes on behind a closed window, a phone's above all, and follows the record too
-        else if (this._visible() || isCraftWalkRunning()) this._load({ quiet: true });
+        // A walk or a market list goes on behind a closed window, a phone's above all, and follows the record too
+        else if (this._visible() || this._inUse()) this._load({ quiet: true });
         else this.loadState = 'none';
+    },
+
+    /** What was started from the plan follows it: the walk, and the open market list */
+    _planChanged() {
+        refreshCraftWalk();
+        missingMaterialsButton()?.recountMaterialsList?.(BILL_OWNER);
+    },
+
+    /** Whether something started from the plan goes on, which a closed window does not end */
+    _inUse() {
+        return isCraftWalkRunning() || missingMaterialsButton()?.openBillOwner?.() === BILL_OWNER;
+    },
+
+    /**
+     * The saved targets and what is bought, for as long as something started now goes on: as this window holds them
+     * at the time, or the last it held for this character.
+     * @returns {{targets: () => Array<Object>, buys: () => Set<string>}}
+     */
+    _follow() {
+        const who = this.owner;
+        let last = { targets: [], record: null };
+        const now = () => {
+            if (this.owner === who && this.loadState === 'loaded') {
+                last = { targets: this._targets(), record: this.record };
+            }
+            return last;
+        };
+        now();
+        return {
+            targets: () => now().targets,
+            buys: () => boughtItems(now().record),
+        };
     },
 
     async _load({ quiet = false } = {}) {
@@ -513,7 +547,7 @@ const craftPlanner = {
             if (quiet && JSON.stringify(record) === JSON.stringify(this.record)) return;
             this.record = record;
             this.loadState = 'loaded';
-            refreshCraftWalk();
+            this._planChanged();
         }
         // A reread changes the lists alone, which waits for a hidden tab and for a press to end
         if (quiet) this._touch(0);
@@ -548,7 +582,7 @@ const craftPlanner = {
                 : 'Not saved: storage could not be written. Nothing was changed.';
         }
         // Whether or not it was saved: a target not saved yet carries its own edits
-        refreshCraftWalk();
+        this._planChanged();
         this._render();
         return Boolean(record);
     },
@@ -691,12 +725,7 @@ const craftPlanner = {
     _startWalk() {
         const who = dataManager.getCurrentCharacterId();
         if (who !== this.owner) return;
-        const atPress = this._targets();
-        const recordAtPress = this.record;
-        // The targets as the window holds them now; the ones at the press once it holds none for this character
-        const held = () => this.owner === who && this.loadState === 'loaded';
-        const targets = () => (held() ? this._targets() : atPress);
-        const buys = () => boughtItems(held() ? this.record : recordAtPress);
+        const { targets, buys } = this._follow();
         if (!startCraftWalk(targets, buys)) {
             this._touch(0);
             return;
@@ -1223,15 +1252,22 @@ const craftPlanner = {
         let opened = false;
         try {
             // What is short now: the rows on screen can be older than the bag the bill counts from
-            const plan = buildCraftPlan(this._targets(), undefined, { buys: boughtItems(this.record) });
-            const lines = billLines(plan.buy);
+            const { targets, buys } = this._follow();
+            const recount = () => {
+                if (who !== dataManager.getCurrentCharacterId()) return null;
+                const plan = buildCraftPlan(targets(), undefined, { buys: buys() });
+                return plan.ready ? billLines(plan.buy) : null;
+            };
+            const lines = recount() || [];
             if (!lines.length) {
                 this._touch(0);
                 return;
             }
             // A phone's window covers the market
             if (isMobileMode()) this.panel?.hide({ remember: false });
-            opened = Boolean(await missingMaterialsButton()?.openMaterialsList?.(lines, { ownerId: BILL_OWNER }));
+            opened = Boolean(
+                await missingMaterialsButton()?.openMaterialsList?.(lines, { ownerId: BILL_OWNER, recount })
+            );
         } catch (error) {
             console.error('[CraftPlanner] The market list could not be opened:', error);
         }
@@ -1278,14 +1314,17 @@ const craftPlanner = {
         return box;
     },
 
-    _costText({ side, why, way, price, units, seconds, materials }) {
+    _costText({ side, why, way, price, estimated, units, seconds, materials, roughMaterials, ungathered }) {
         const time = seconds === null || way.levelUnknown ? 'time unknown' : duration(seconds);
-        const parts = [price === null ? 'no price' : `to buy: ${formatKMB(price * units)}`];
+        const coins = (sum, rough) => `${rough ? '⚠ about ' : ''}${formatKMB(sum)}`;
+        const parts = [price === null ? 'no price' : `to buy: ${coins(price * units, estimated)}`];
         if (way.level) parts.push('your level is too low to make it');
         else if (way.kind === 'gather') parts.push(`gather: ${time}`);
         else if (way.kind === 'craft') {
-            const cost = materials === null ? 'materials of unknown cost' : `${formatKMB(materials)} of materials`;
+            const cost =
+                materials === null ? 'materials of unknown cost' : `${coins(materials, roughMaterials)} of materials`;
             parts.push(`make: ${time} + ${cost}`);
+            if (ungathered) parts.push('gathering time not counted');
         } else if (way.shop) parts.push(`coin shop: ${formatKMB(way.shop * units)}`);
         const counted = this._rate() ? ' with your time counted' : '';
         const verdicts = {
@@ -1293,6 +1332,7 @@ const craftPlanner = {
             tie: `both cost the same${counted}`,
             free: 'gathering costs only time',
             unknown: 'cannot be compared',
+            estimated: 'not compared: a price is only an estimate',
         };
         parts.push(side === 'buy' && why === 'cheaper' ? `buying is cheaper${counted}` : verdicts[why]);
         return parts.filter(Boolean).join(' · ');
@@ -1340,23 +1380,51 @@ const craftPlanner = {
             const shown = uncounted.slice(0, NAMED_UNCOUNTED).join(', ');
             box.appendChild(el('div', { color: QUIET }, `not counted: ${shown}${more > 0 ? `, +${more} more` : ''}`));
         }
-        if (bill) heads.appendChild(el('span', {}, `TO BUY: ${bill.text}`));
+        if (bill?.estimated) {
+            const named = `estimated from the game's item value, no listing: ${bill.estimated}`;
+            const total = el('button', {
+                padding: '0',
+                border: 'none',
+                background: 'none',
+                color: 'inherit',
+                font: 'inherit',
+                cursor: 'pointer',
+                minHeight: hasCoarsePointer() || isMobileMode() ? '32px' : '16px',
+            });
+            total.type = 'button';
+            total.textContent = `TO BUY: ${bill.text}`;
+            // Hover names them; a tap has no hover, and shows the line
+            total.title = named;
+            total.dataset.craftKey = 'estimated';
+            total.setAttribute('aria-expanded', String(this.estimatesOpen));
+            total.addEventListener('click', () => {
+                this.estimatesOpen = !this.estimatesOpen;
+                this._redrawPlan();
+            });
+            heads.appendChild(total);
+            if (this.estimatesOpen) box.appendChild(el('div', { color: QUIET }, named));
+        } else if (bill) heads.appendChild(el('span', {}, `TO BUY: ${bill.text}`));
         if (bill?.unpriced) box.appendChild(el('div', { color: QUIET }, `not priced: ${bill.unpriced}`));
         return box;
     },
 
     /**
      * What the bought items cost and the names of those with no price
-     * @returns {{text: string, unpriced?: string}|null} Null with nothing short on Buy
+     * @returns {{text: string, unpriced?: string, estimated?: string}|null} Null with nothing short on Buy
      */
     _buildBill(rows) {
         if (!rows.some((row) => row.short > 0)) return null;
         if (!marketAPI.isLoaded()) return { text: 'prices are not loaded yet' };
-        const { total, unpriced, short } = buyTotal(rows);
-        if (!unpriced.length) return { text: formatKMB(total) };
-        const named = unpriced.map((itemHrid) => targetName({ type: 'item', itemHrid })).join(', ');
+        const { total, unpriced, estimated, short } = buyTotal(rows);
+        const names = (hrids) => hrids.map((itemHrid) => targetName({ type: 'item', itemHrid })).join(', ');
+        if (unpriced.length === short) return { text: 'no price', unpriced: names(unpriced) };
         // Without the unpriced ones the sum is a floor, as Missing Mats shows it
-        return { text: unpriced.length === short ? 'no price' : `≥ ${formatKMB(total)}`, unpriced: named };
+        const floor = unpriced.length ? '≥ ' : '';
+        return {
+            text: `${estimated.length ? '⚠ about ' : ''}${floor}${formatKMB(total)}`,
+            unpriced: names(unpriced),
+            estimated: names(estimated),
+        };
     },
 
     /**
@@ -1479,7 +1547,7 @@ const craftPlanner = {
                 '✕',
                 () => {
                     if (this._unsaved(this.owner).delete(target.id)) {
-                        refreshCraftWalk();
+                        this._planChanged();
                         this.panel?.render();
                     } else this._change(removeTarget(target.id));
                 },

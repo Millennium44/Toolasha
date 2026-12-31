@@ -380,6 +380,36 @@ describe('a craft bill opened with buy orders resting (#1024)', () => {
         expect(missingNow(container)).toBe(600);
     });
 
+    test('a list its caller recounts follows the queue and the caller’s plan', async () => {
+        const HIDE = '/items/hide';
+        state.items[HIDE] = { name: 'Hide', isTradable: true };
+        setListings([]);
+        const container = buildMarketplaceDom();
+        const missing = (hrid) =>
+            container.querySelector(`[data-item-hrid="${hrid}"]`)?.getAttribute('data-missing-quantity');
+        // 20 needed, 6 of them queued to be made
+        let now = [{ itemHrid: LOGS, count: 14 }];
+        await openMaterialsList(now, { ownerId: 'craft-planner', recount: () => now });
+        expect(missing(LOGS)).toBe('14');
+
+        await fire(() => {
+            state.inventory = [{ itemHrid: LOGS, count: 6, enhancementLevel: 0 }];
+            now = [{ itemHrid: LOGS, count: 20 }];
+        });
+        expect(missing(LOGS)).toBe('14');
+
+        // The queue alone, then the plan alone
+        now = [{ itemHrid: LOGS, count: 23 }];
+        for (const { event, handler } of [...state.dataListeners]) if (event === 'actions_updated') handler({});
+        expect(missing(LOGS)).toBe('17');
+        now = [{ itemHrid: HIDE, count: 3 }];
+        missingMaterials.recountMaterialsList('craft-planner');
+        expect([missing(LOGS), missing(HIDE)]).toEqual(['0', '3']);
+        now = null;
+        missingMaterials.recountMaterialsList('craft-planner');
+        expect(missing(HIDE)).toBe('3');
+    });
+
     test('a bill line with no onOrder is exactly what it was', async () => {
         const container = buildMarketplaceDom();
         setListings([order({ filledQuantity: 100, unclaimedItemCount: 100 })]);

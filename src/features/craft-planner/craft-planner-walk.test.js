@@ -51,7 +51,12 @@ vi.mock('../../core/data-manager.js', () => ({
         characterData: {},
         getCurrentCharacterId: () => 'c1',
         getInitClientData: () => GAME,
-        getInventory: () => [{ itemHrid: item('log'), count: game.logs, enhancementLevel: 0 }],
+        getInventory: () =>
+            ['log', 'lumber'].map((name) => ({
+                itemHrid: item(name),
+                count: name === 'log' ? game.logs : game.lumber,
+                enhancementLevel: 0,
+            })),
         getCurrentActions: () => game.actions,
         getActionDetails: (hrid) => GAME.actionDetailMap[hrid],
         getItemDetails: (hrid) => GAME.itemDetailMap[hrid],
@@ -81,7 +86,7 @@ vi.mock('../../api/marketplace.js', () => ({
 }));
 vi.mock('../../utils/market-data.js', async (importOriginal) => ({
     ...(await importOriginal()),
-    getItemPriceInfo: (hrid) => ({ price: hrid === item('lumber') ? 100 : null, estimated: false }),
+    getItemPriceInfo: (hrid) => ({ price: hrid === item('lumber') ? 100 : null, estimated: game.estimated }),
 }));
 vi.mock('../../utils/bundle-bridge.js', async (importOriginal) => ({
     ...(await importOriginal()),
@@ -167,7 +172,7 @@ beforeEach(() => {
     vi.useFakeTimers();
     game.actions = [];
     game.opened = [];
-    Object.assign(game, { bills: [], loaded: true, settings: {}, logs: 16, typed: [] });
+    Object.assign(game, { bills: [], loaded: true, settings: {}, logs: 16, typed: [], lumber: 0, estimated: false });
 });
 afterEach(() => {
     craftPlanner.disable();
@@ -200,14 +205,59 @@ describe('buy or make', () => {
 
         press('Shop for these');
         await settle();
-        expect(game.bills).toEqual([[[{ itemHrid: item('lumber'), count: 12 }], { ownerId: 'craft-planner' }]]);
+        expect(game.bills).toEqual([
+            [[{ itemHrid: item('lumber'), count: 12 }], { ownerId: 'craft-planner', recount: expect.any(Function) }],
+        ]);
 
         press('Set all cheapest');
         await settle();
-        // The 24 logs have no price: they stay where they are, and the lumber cannot be compared
+        // The logs can be gathered, which is free with no time counted, so the lumber is made. They have no price
         expect(document.querySelector('[data-craft-cheapest]').textContent).toBe(
-            '0 on Buy, 0 on Make, 1 that could not be compared left as it was'
+            '0 on Buy, 1 on Make, 1 without a price left as it was'
         );
+    });
+
+    it('asks the open list for as much once queued lumber is in the bag, and for what the plan needs since', async () => {
+        game.settings = { ...canBuy, inventoryReservations: false };
+        game.actions = [{ id: 1, ordinal: 0, actionHrid: '/actions/crafting/lumber', hasMaxCount: true, maxCount: 6 }];
+        game.actions[0].currentCount = 0;
+        await open(5);
+        press('▸ Lumber');
+        press('Buy');
+        await settle();
+        press('Shop for these');
+        await settle();
+        const [[lines, { recount }]] = game.bills;
+        // 20 for 5 benches, 6 of them being made; the list takes what is in the bag off by itself
+        expect(lines).toEqual([{ itemHrid: item('lumber'), count: 14 }]);
+
+        Object.assign(game, { actions: [], lumber: 6, logs: 4 });
+        expect(recount()).toEqual([{ itemHrid: item('lumber'), count: 20 }]);
+
+        press('Make');
+        await settle();
+        expect(recount()).toEqual([]);
+    });
+
+    it('says a total rests on an estimate, names it on a press, and compares nothing by it', async () => {
+        Object.assign(game, { settings: canBuy, estimated: true });
+        await open(3);
+        press('▸ Lumber');
+        press('Buy');
+        await settle();
+
+        expect(button('TO BUY').textContent).toBe('TO BUY: ⚠ about 1.2K');
+        expect(document.querySelector('[data-craft-switch]').textContent).toContain('to buy: ⚠ about 1.2K');
+        expect(document.querySelector('[data-craft-time]').textContent).not.toContain('no listing');
+        press('TO BUY');
+        expect(document.querySelector('[data-craft-time]').textContent).toContain('no listing: Lumber');
+
+        press('Set all cheapest');
+        await settle();
+        expect(document.querySelector('[data-craft-cheapest]').textContent).toContain(
+            '0 on Make, 1 that could not be compared left as it was'
+        );
+        expect(text('BUY')).toContain('Lumber');
     });
 
     it('says prices are not loaded, with no total', async () => {
