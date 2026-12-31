@@ -714,6 +714,7 @@ describe('a step that says buy can go and buy', () => {
         await vi.waitFor(() => expect(text()).toContain('Gather or get 1 material'));
         expect(press('Buy', 'Observatory')).toBe(false);
         expect(text()).not.toMatch(/priced|market|price/i);
+        expect(goalPlannerPanel.refreshEl.title).not.toMatch(/market|price/i);
         ledger.ironCow = false;
     });
 
