@@ -236,8 +236,8 @@ export function planReturn(copy) {
                 then: describeValue(definition, usable.value),
                 nowValue: now[id],
                 value: usable.value,
-                // Undefined for a copy that records no marks: the setting's own then stays as it is
-                typed: copy.values[settingsHistory.typedKey]?.includes(id),
+                // Undefined for a copy that does not say: the setting's own mark then stays as it is
+                typed: settingsHistory.typedIn(copy, id),
                 shared: shared.has(id),
             });
         }

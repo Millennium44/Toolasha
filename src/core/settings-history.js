@@ -601,6 +601,26 @@ class SettingsHistory {
     }
 
     /**
+     * Whether a copy holds a setting's value as typed by the player.
+     * @param {{values: Object}} copy
+     * @param {string} id - Setting id
+     * @returns {boolean|undefined} Undefined when the copy does not say, and the setting's own mark stays
+     */
+    typedIn(copy, id) {
+        const marked = copy.values[TYPED_KEY];
+        if (marked) return marked.includes(id);
+        // A copy from a build with no marks holds no Pro switch either. There the former default stood for an
+        // untouched field, so the current one in it was typed
+        if (Object.hasOwn(copy.values, 'enhanceSim_proCustom')) return undefined;
+        for (const group of Object.values(settingsGroups)) {
+            const definition = group.settings[id];
+            if (!definition?.formerDefaults) continue;
+            return canonicalValue(copy.values[id]) === canonicalValue(definition.default) ? true : undefined;
+        }
+        return undefined;
+    }
+
+    /**
      * The change a before-copy was kept for has run.
      * @param {string|number} characterId
      * @param {{at: number}|null} token - From {@link saveBefore}; null when none was kept

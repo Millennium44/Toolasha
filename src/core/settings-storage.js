@@ -751,6 +751,30 @@ const SHARED_SCOPE_JOINED_IDS = ['characterSelect_activityStatus'];
 const SHARED_SCOPE_CONFLICT_KEY = 'settings_shared_scope_conflicts';
 
 /**
+ * Written on every entry this build creates for a setting whose default has changed (`formerDefaults` in the
+ * schema). A stored entry without it was written by an older build, which held the former default for an untouched
+ * field: the current default in it is therefore a value the player typed. Older builds ignore the field.
+ */
+const DEFAULTS_REV = 2;
+
+/**
+ * Whether a stored entry holds a value the player typed on a build from before the default changed.
+ * @param {string} id - Setting id
+ * @param {Object} stored - The stored entry
+ * @returns {boolean}
+ */
+function typedOnOlderBuild(id, stored) {
+    if (stored.defaultsRev !== undefined) return false;
+    for (const group of Object.values(settingsGroups)) {
+        const definition = group.settings[id];
+        if (definition) {
+            return Boolean(definition.formerDefaults) && canonical(stored.value) === canonical(definition.default);
+        }
+    }
+    return false;
+}
+
+/**
  * Merge one stored entry onto a freshly built schema entry.
  *
  * Shared by the per-character merge and the account-wide overlay, so the two
@@ -762,7 +786,9 @@ const SHARED_SCOPE_CONFLICT_KEY = 'settings_shared_scope_conflicts';
  */
 function mergeStoredEntry(target, savedValue) {
     if (!target || !savedValue || typeof savedValue !== 'object') return;
-    if (savedValue.typed === true) target.typed = true;
+    // Cleared too: the target may be the entry in hand, whose mark another tab has since reset
+    if (savedValue.typed === true || typedOnOlderBuild(target.id, savedValue)) target.typed = true;
+    else delete target.typed;
     // A non-boolean setting never keeps `.isTrue`: config's setters write
     // whichever field an entry already has, so a stray one would take the next
     // choice and leave `.value` at its default after a reload.
@@ -982,6 +1008,8 @@ class SettingsStorage {
                     desc: settingDef.label,
                     type: settingDef.type || 'checkbox',
                 };
+
+                if (settingDef.formerDefaults) settings[settingId].defaultsRev = DEFAULTS_REV;
 
                 // Set default value
                 if (isBooleanType(settingDef.type)) {
@@ -1738,6 +1766,7 @@ class SettingsStorage {
                     desc: settingDef.label,
                     type: settingDef.type || 'checkbox',
                 };
+                if (settingDef.formerDefaults) settings[settingId].defaultsRev = DEFAULTS_REV;
 
                 if (isBooleanType(settingDef.type)) {
                     settings[settingId].isTrue = settingDef.default ?? false;
