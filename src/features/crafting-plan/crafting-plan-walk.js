@@ -471,7 +471,9 @@ function stepLabel(step) {
     const warn = step.warn ? ` ⚠ ${step.warn}` : '';
     // A step that has been queued has nothing left to press: it says so, and keeps any warning in view
     if (step.done) return `${step.kind === 'craft' ? 'Queued' : 'Done'} ✓ ${queuedMore(step) || base}${warn}`;
-    if (step.nothingNow) return `${verb} ${step.itemName}: nothing more of it can be queued now${warn}`;
+    if (step.nothingNow) {
+        return `${step.gather ? 'gather' : verb} ${step.itemName}: nothing more of it can be queued now${warn}`;
+    }
     if (step.alreadyQueued) return `${base}, already queued${warn}`;
     // The count box, said truthfully for the steps that type one: "filled" only when the box was read back showing it
     const countNote =
@@ -896,8 +898,9 @@ class CraftingPlanWalk {
         // An old count is not offered
         step.nothingNow = !fresh;
         if (!fresh) return;
-        const { count, actions, label, perCraft, upgradeItemHrid } = fresh;
-        Object.assign(step, { count, actions, label, perCraft, upgradeItemHrid });
+        // A gathering step's items go with its count: its label and the end line are worded from them
+        const { count, actions, label, perCraft, upgradeItemHrid, itemName, gather } = fresh;
+        Object.assign(step, { count, actions, label, perCraft, upgradeItemHrid, itemName, gather });
     }
 
     /**

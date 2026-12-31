@@ -8,6 +8,7 @@ const game = vi.hoisted(() => ({
     opened: [],
     events: new Map(),
     logs: 16,
+    typed: [],
     socket: new Map(),
 }));
 
@@ -97,6 +98,18 @@ vi.mock('../../utils/item-navigation.js', () => ({
     navigateToAction: (hrid) => game.opened.push(hrid) > 0,
     navigateToAlchemyItem: () => ({ opened: false }),
 }));
+// The game's redrawn panel: the box is the opened action's
+vi.mock('../../utils/action-panel-helper.js', async (importOriginal) => ({
+    ...(await importOriginal()),
+    findActionInput: (panel) => panel.querySelector('input'),
+    resolveDetailPanel: () => ({ actionHrid: game.opened.at(-1) }),
+}));
+vi.mock('../../utils/react-input.js', () => ({
+    setReactInputValue: (input, value) => {
+        input.value = String(value);
+        game.typed.push(value);
+    },
+}));
 vi.mock('./craft-planner-buttons.js', () => ({ startPlanButtons: () => () => {} }));
 
 const { default: craftPlanner } = await import('./craft-planner-ui.js');
@@ -134,6 +147,7 @@ beforeEach(() => {
     game.actions = [];
     game.opened = [];
     game.logs = 16;
+    game.typed = [];
 });
 afterEach(() => {
     craftPlanner.disable();
@@ -211,6 +225,87 @@ describe('walk what can start', () => {
 
         expect(craftingPlanWalk.active).toBe(false);
         expect(strip()).toContain(end);
+    });
+
+    /** What is typed into the box of the action the walk just opened */
+    async function box() {
+        document.querySelector('[class*="SkillActionDetail_skillActionDetail"]')?.remove();
+        document.body.insertAdjacentHTML(
+            'beforeend',
+            '<div class="SkillActionDetail_skillActionDetail__a"><input value="1" /></div>'
+        );
+        await vi.advanceTimersByTimeAsync(2000);
+        return document.querySelector('[class*="SkillActionDetail_skillActionDetail"] input').value;
+    }
+    const TREE = '/actions/woodcutting/tree';
+    const LUMBER = '/actions/crafting/lumber';
+
+    /** 2 benches from 8 logs: gather 9, then 8 lumber, then the benches */
+    async function walkFromEight() {
+        game.logs = 8;
+        await open();
+        press('▶ Walk gathering and crafts (3)');
+    }
+
+    it('shows a queued gathering step as queued, types no count and offers every craft once', async () => {
+        await walkFromEight();
+        expect(await box()).toBe('9');
+        await queue(TREE, 9);
+        press('Next');
+        expect(strip()).toContain('Step 2 of 3: craft 8 Lumber');
+
+        press('‹');
+
+        expect(strip()).toBe('Step 1 of 3: Queued ✓ gather at Tree, count 9 (about 9 Log)');
+        expect(await box()).toBe('1');
+        press('›');
+        await queue(LUMBER, 8);
+        press('Next');
+        expect(strip()).toContain('Step 3 of 3: craft 2 Bench');
+    });
+
+    it('types a skipped gathering count again, and offers the crafts it feeds once it is queued', async () => {
+        await walkFromEight();
+        press('Skip');
+        expect(strip()).toContain('craft 4 Lumber');
+
+        press('‹');
+
+        expect(await box()).toBe('9');
+        await queue(TREE, 9);
+        press('Next');
+        expect(strip()).toContain('craft 8 Lumber');
+        await queue(LUMBER, 8);
+        press('Next');
+        expect(strip()).toContain('craft 2 Bench');
+    });
+
+    it('counts no craft on a gathering step left open, and returns to it', async () => {
+        game.logs = 0;
+        await open();
+        press('▶ Walk gathering and crafts (3)');
+
+        press('›');
+
+        expect(strip()).toContain('craft Lumber: nothing more of it can be queued now');
+        expect(await box()).toBe('1');
+        press('Skip');
+        expect(strip()).toContain('gather at Tree, count 17');
+        expect(await box()).toBe('17');
+    });
+
+    it('counts an open gathering step again after crafts were queued', async () => {
+        await walkFromEight();
+        press('›');
+        expect(strip()).toContain('craft 4 Lumber');
+        await queue(LUMBER, 4);
+        // 4 more logs came in: 4 are still short instead of 8
+        game.logs = 12;
+
+        press('‹');
+
+        expect(strip()).toContain('gather at Tree, count 5 (about 5 Log)');
+        expect(await box()).toBe('5');
     });
 
     it('keeps a craft that uses up an item it does not hold waiting, gathering or not', () => {
