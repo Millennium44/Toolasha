@@ -4,6 +4,7 @@
  * Manages equipment, abilities, consumables, skill levels, and house rooms.
  */
 
+import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
 import webSocketHook from '../../core/websocket.js';
 import { simEntityLabelHtml, simSkillHrid, simScrollItemHrid } from './sim-entity-label.js';
@@ -26,6 +27,7 @@ import {
 } from './combat-sim-adapter.js';
 import bundledLoadoutSnapshot from '../combat/loadout-snapshot.js';
 import { loadoutSnapshot } from '../../utils/bundle-bridge.js';
+import { savedCombatLoadout } from '../../utils/loadout-equipment.js';
 import { applyTouchTarget } from '../../utils/touch-target.js';
 import { runningCombatAction } from '../../utils/combat-actions.js';
 import { abilitySlotUnlocks, moveAbilitySlot } from './ability-order.js';
@@ -939,6 +941,7 @@ export class SimEditor {
      */
     _forgetAppliedLoadouts(playerHrid) {
         if (playerHrid === undefined) {
+            this._loadoutFromSetting = false;
             this._loadoutBaselineDTOs = null;
             this._loadoutAppliedNames = null;
             this._loadoutAppliedIds = null;
@@ -1004,9 +1007,11 @@ export class SimEditor {
      * that share a name.
      *
      * @param {string|Object} loadoutName - Snapshot name to apply, or the snapshot itself
+     * @param {{remember?: boolean}} [options] - remember: false for a loadout the player did not pick (the
+     *   setting's, on a first opening), which must not be saved as their pick
      * @returns {boolean} True when a snapshot of that name was applied
      */
-    applyLoadoutByName(loadoutName) {
+    applyLoadoutByName(loadoutName, { remember = true } = {}) {
         if (!loadoutName || !this._editedDTOs) return false;
         // The combat editor takes combat loadouts only: an All Skills (or skilling) loadout is not combat gear,
         // and a remembered pick of one must not be re-applied or re-saved
@@ -1027,7 +1032,8 @@ export class SimEditor {
         this._selectedLoadoutName = typeof loadoutName === 'object' ? loadoutName.name || '' : loadoutName;
         this._selectedLoadoutId =
             typeof loadoutName === 'object' && loadoutName.id != null ? String(loadoutName.id) : '';
-        this._saveLoadoutMemory();
+        this._loadoutFromSetting = !remember;
+        if (remember) this._saveLoadoutMemory();
         this.renderEditor();
         return true;
     }
@@ -1088,6 +1094,9 @@ export class SimEditor {
      * Goes through `applyLoadoutByName` rather than reaching into the DTO, so a
      * restored selection is the same state a manual pick leaves behind — and a
      * snapshot that no longer exists silently leaves current gear in place.
+     *
+     * A character that has never picked here (nothing saved, which is not the saved '' of Current Gear) gets the
+     * "Default loadout" setting's loadout instead.
      * @private
      */
     async _restoreLoadoutMemory() {
@@ -1101,7 +1110,11 @@ export class SimEditor {
         // character's own memory.
         const owner = dataManager.getCurrentCharacterId?.() ?? null;
         try {
-            const saved = await readScoped(LOADOUT_MEMORY_KEY, 'settings', '');
+            const saved = await readScoped(LOADOUT_MEMORY_KEY, 'settings', null);
+            if (saved === null) {
+                if ((dataManager.getCurrentCharacterId?.() ?? null) === owner) this._applySettingLoadout();
+                return;
+            }
             if (typeof saved !== 'string' || !saved) return;
             const savedId = await readScoped(LOADOUT_ID_MEMORY_KEY, 'settings', '');
             if ((dataManager.getCurrentCharacterId?.() ?? null) !== owner) return;
@@ -1111,6 +1124,41 @@ export class SimEditor {
             this.applyLoadoutByName(byId && byId.name === saved ? byId : saved);
         } catch (error) {
             console.error('[SimEditor] Failed to restore the loadout selection:', error);
+        }
+    }
+
+    /**
+     * Put the "Default loadout" setting's loadout on a first opening, without saving it as a pick. Loadouts that
+     * have not loaded yet are waited for, without holding up the editor.
+     * @private
+     */
+    _applySettingLoadout() {
+        const name = config.getSettingValue('combatSim_defaultLoadout', '');
+        if (!name || !this._remembersLoadout()) return;
+        const store = loadoutSnapshot() || bundledLoadoutSnapshot;
+        const putOn = () => {
+            const snap = savedCombatLoadout(store.getAllSnapshots?.(), name);
+            return Boolean(snap) && this.applyLoadoutByName(snap, { remember: false });
+        };
+        if (!putOn() && store.snapshotsReady === false && store.whenReady) this._applyWhenLoaded(store, putOn);
+    }
+
+    /**
+     * {@link _applySettingLoadout} once the loadouts have loaded: only over the build it was waiting on, and only
+     * while nothing has been edited or picked.
+     * @private
+     */
+    async _applyWhenLoaded(store, putOn) {
+        const owner = dataManager.getCurrentCharacterId?.() ?? null;
+        const scenario = this._scenarioToken;
+        try {
+            await store.whenReady();
+            const picked = await readScoped(LOADOUT_MEMORY_KEY, 'settings', null);
+            if ((dataManager.getCurrentCharacterId?.() ?? null) !== owner) return;
+            if (this._scenarioToken !== scenario || picked !== null || !this._isUntouchedParty()) return;
+            putOn();
+        } catch (error) {
+            console.error('[SimEditor] Failed to apply the default loadout:', error);
         }
     }
 
@@ -1168,6 +1216,8 @@ export class SimEditor {
 
             this._originalDTOs = structuredClone(dtoMap);
             this._editedDTOs = structuredClone(dtoMap);
+            // The setting's loadout is not a selection to carry over: the restore below puts it on again
+            if (this._loadoutFromSetting) this._selectedLoadoutName = '';
             this._forgetAppliedLoadouts();
             this._editedPlayerInfo = playerInfo;
             this._selfHrid = selfHrid;
@@ -2867,7 +2917,8 @@ export class SimEditor {
             this.renderEditor();
             return;
         }
-        await this.initEditor({ restoreLoadout: false, onlyIf: () => stillCurrent(), party: true });
+        const restoreLoadout = Boolean(this._loadoutFromSetting);
+        await this.initEditor({ restoreLoadout, onlyIf: () => stillCurrent(), party: true });
     }
 
     /**
@@ -2879,8 +2930,11 @@ export class SimEditor {
     _isUntouchedParty() {
         if (!this._editorInitialized || !this._editedDTOs || !this._originalDTOs) return false;
         if (this._partyKeyAtLoad === null || this._partyKeyAtLoad !== this._partySignature().key) return false;
-        if (this._selectedLoadoutName || this._fetchingLoadouts || this._externalNote) return false;
-        if (this._loadoutAppliedNames && Object.keys(this._loadoutAppliedNames).length) return false;
+        // The setting's loadout is not the player's edit: the roster is compared against it instead
+        const fromSetting = Boolean(this._loadoutFromSetting && this._selectedLoadoutName);
+        if (this._fetchingLoadouts || this._externalNote) return false;
+        if (!fromSetting && this._selectedLoadoutName) return false;
+        if (!fromSetting && this._loadoutAppliedNames && Object.keys(this._loadoutAppliedNames).length) return false;
         if ((this._importSkipped || []).length) return false;
         // Replace, import and remove rewrite the baseline as well as the edit, so the comparison below cannot see them
         if (this._rosterEdited) return false;
@@ -2889,7 +2943,11 @@ export class SimEditor {
         const infoIds = (this._editedPlayerInfo || []).map((p) => p.hrid).join(',');
         const editedIds = Object.keys(this._editedDTOs);
         if (infoIds !== editedIds.join(',') || infoIds !== Object.keys(this._originalDTOs).join(',')) return false;
-        return JSON.stringify(this._editedDTOs) === JSON.stringify(this._originalDTOs);
+        const self = this._selfHrid;
+        const built = fromSetting
+            ? { ...this._originalDTOs, [self]: this._loadoutBaselineDTOs?.[self] }
+            : this._originalDTOs;
+        return JSON.stringify(this._editedDTOs) === JSON.stringify(built);
     }
 
     /**
@@ -2930,7 +2988,8 @@ export class SimEditor {
                 /* a failed write is logged where it happens */
             }
             if (!stillCurrent()) return;
-            await this.initEditor({ restoreLoadout: false, onlyIf: () => stillCurrent(), party: true });
+            const restoreLoadout = Boolean(this._loadoutFromSetting);
+            await this.initEditor({ restoreLoadout, onlyIf: () => stillCurrent(), party: true });
             if (!stillCurrent()) return;
             // Still missing: the write had not landed yet; give it one more beat
             await new Promise((resolve) => setTimeout(resolve, 100));
@@ -5875,6 +5934,7 @@ export class SimEditor {
                 const selectedName = loadoutSelect.value;
                 if (!selectedName) {
                     this._selectedLoadoutName = '';
+                    this._loadoutFromSetting = false;
                     const activePlayer = this._activeEditPlayer;
                     this._forgetAppliedLoadouts(activePlayer);
                     if (this._originalDTOs?.[activePlayer]) {
@@ -5891,6 +5951,7 @@ export class SimEditor {
                     if (snap && this._applyLoadoutToDTO(snap)) {
                         this._selectedLoadoutName = selectedName;
                         this._selectedLoadoutId = snap.id != null ? String(snap.id) : '';
+                        this._loadoutFromSetting = false;
                         this._saveLoadoutMemory();
                     }
                 }

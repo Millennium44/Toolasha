@@ -4,6 +4,7 @@
  * Expandable breakdown on click
  */
 
+import { savedCombatLoadout } from '../../utils/loadout-equipment.js';
 import config from '../../core/config.js';
 import { dockWhenNarrow } from '../../utils/responsive-dock.js';
 import dataManager from '../../core/data-manager.js';
@@ -2155,7 +2156,7 @@ class TaskProfitDisplay {
             getLoadoutSnapshot()
                 .getAllSnapshots()
                 .filter((s) => s.actionTypeHrid === '/action_types/combat');
-        return combat.some((s) => s.name === saved) ? saved : '';
+        return savedCombatLoadout(combat, saved) ? saved : '';
     }
 
     /**

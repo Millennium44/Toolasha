@@ -13,7 +13,8 @@
  * `MAX_COMMUNITY_BUFF_LEVEL` in upgrade-advisor.js.
  */
 
-import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
+import { describe, test, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import config from '../../core/config.js';
 import { resetSpriteSheetCache } from '../../utils/overlay-format.js';
 import { partyLevelGaps } from '../../utils/dungeon-level-gap.js';
 import { combatLevel } from '../../utils/combat-level.js';
@@ -199,6 +200,7 @@ vi.mock('../../utils/bundle-bridge.js', async (importOriginal) => ({
         getAllSnapshots: () => bridge.snapshots,
         getSnapshotById: (id) => bridge.snapshots.find((snap) => snap.id === id) ?? null,
         resolveEquipment: () => [],
+        ...bridge.late,
     }),
 }));
 
@@ -1186,6 +1188,58 @@ describe('the loadout selection is remembered', () => {
         await editor.initEditor();
         return { el, editor };
     };
+
+    const named = (name) => ({ name, actionTypeHrid: '/action_types/combat' });
+
+    it.each([
+        { when: 'never picked', saved: null, setting: 'Tank', worn: 'Tank' },
+        { when: 'picked', saved: 'Mage', setting: 'Tank', worn: 'Mage' },
+        { when: 'picked Current Gear', saved: '', setting: 'Tank', worn: '' },
+        { when: 'setting blank', saved: null, setting: '', worn: '' },
+        { when: 'loadout gone', saved: null, setting: 'Sold', worn: '' },
+        { when: 'setting changed later', saved: null, setting: 'Tank', then: 'Mage', worn: 'Mage' },
+    ])('first opening takes the setting loadout: $when', async ({ saved, setting, then, worn }) => {
+        bridge.snapshots = [named('Tank'), named('Mage')];
+        settings.values.delete('simEditorLoadoutName');
+        if (saved !== null) settings.values.set('simEditorLoadoutName', saved);
+        let value = setting;
+        const spy = vi
+            .spyOn(config, 'getSettingValue')
+            .mockImplementation((key, fallback) => (key === 'combatSim_defaultLoadout' ? value : fallback));
+        let { editor } = await openEditor();
+        if (then) {
+            value = then;
+            ({ editor } = await openEditor());
+        }
+        spy.mockRestore();
+
+        expect(editor.getSelectedLoadoutName()).toBe(worn);
+        // Applying the setting is not a pick
+        expect(settings.values.get('simEditorLoadoutName') ?? null).toBe(saved);
+    });
+
+    it.each([
+        { when: 'untouched', edit: false, worn: 'Tank' },
+        { when: 'edited meanwhile', edit: true, worn: '' },
+    ])('loadouts that load after the editor opens: $when', async ({ edit, worn }) => {
+        settings.values.delete('simEditorLoadoutName');
+        let loaded;
+        const wait = new Promise((resolve) => (loaded = resolve));
+        bridge.snapshots = [];
+        bridge.late = { snapshotsReady: false, whenReady: () => wait };
+        const spy = vi
+            .spyOn(config, 'getSettingValue')
+            .mockImplementation((key, fallback) => (key === 'combatSim_defaultLoadout' ? 'Tank' : fallback));
+        const { editor } = await openEditor();
+        if (edit) editor.getEditedDTOs().player1.attackLevel = 150;
+        bridge.snapshots = [named('Tank')];
+        loaded(true);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        spy.mockRestore();
+        bridge.late = null;
+
+        expect(editor.getSelectedLoadoutName()).toBe(worn);
+    });
 
     test('picking one stores it, and the next opening applies it', async () => {
         bridge.snapshots = [{ name: 'Bruteforce', actionTypeHrid: '/action_types/combat' }];

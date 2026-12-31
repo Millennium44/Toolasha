@@ -4485,8 +4485,7 @@ export const settingsGroups = {
                         ...loadouts.map((s) => ({ value: s.name, label: s.name })),
                     ];
                 },
-                help: 'Loadout the task-card combat estimates use instead of currently equipped gear. Only task cards read it; needs "Show combat estimate on combat tasks" (Tasks).',
-                requires: 'taskCombatEstimate',
+                help: 'Combat loadout for task-card estimates, and for the Combat Simulator until you pick one there. Current Gear: what you wear.',
             },
             combatSim_autoEstimate: {
                 id: 'combatSim_autoEstimate',

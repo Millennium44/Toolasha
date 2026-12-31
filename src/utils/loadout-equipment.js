@@ -120,3 +120,32 @@ export function overlayLoadoutOnWorn(worn, pieces, itemDetailMap) {
     for (const piece of pieces) gear.set(piece.itemLocationHrid, piece);
     return gear;
 }
+
+const COMBAT_ACTION_TYPE = '/action_types/combat';
+
+/**
+ * The combat loadout a saved "Combat Simulator: Default loadout" name stands for. A name that is not one of the
+ * combat loadouts (an All Skills or skilling one saved earlier, or one since deleted) stands for none.
+ * @param {Array<Object>} snapshots - Saved loadouts
+ * @param {string} name - The setting's value
+ * @returns {Object|null} The snapshot
+ */
+export function savedCombatLoadout(snapshots, name) {
+    if (!name) return null;
+    return (snapshots || []).find((s) => s.actionTypeHrid === COMBAT_ACTION_TYPE && s.name === name) ?? null;
+}
+
+/**
+ * The loadout a combat estimate wears when nothing was picked for it: the setting's, else the game's default combat
+ * loadout, else none (what is worn now).
+ * @param {{getAllSnapshots: Function, findSnapshotForSkill?: Function}} store - The loadout store
+ * @param {string} saved - The "Combat Simulator: Default loadout" setting's value
+ * @returns {{snapshot: Object|null, source: 'setting'|'default'|'worn'}}
+ */
+export function resolveCombatLoadout(store, saved) {
+    const set = savedCombatLoadout(store.getAllSnapshots(), saved);
+    if (set) return { snapshot: set, source: 'setting' };
+    const byDefault = store.findSnapshotForSkill?.(COMBAT_ACTION_TYPE) ?? null;
+    if (byDefault) return { snapshot: byDefault, source: 'default' };
+    return { snapshot: null, source: 'worn' };
+}
