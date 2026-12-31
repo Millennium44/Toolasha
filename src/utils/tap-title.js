@@ -11,7 +11,6 @@
 
 import config from '../core/config.js';
 import { hasCoarsePointer } from './mobile.js';
-import { registerEscapeClose } from './panel-escape.js';
 import { markToolashaSurface } from './surface-marker.js';
 
 export const TAP_TITLE_CLASS = 'mwi-tap-title';
@@ -75,19 +74,26 @@ function show(anchor, text) {
     document.addEventListener('pointerdown', onPress, true);
     document.addEventListener('scroll', onScroll, true);
     window.addEventListener('resize', closeTapTitle);
+    // On the way down and stopped there: the marketplace's own Escape would also leave the item
+    const onKey = (event) => {
+        if (event.key !== 'Escape') return;
+        event.preventDefault();
+        event.stopPropagation();
+        closeTapTitle();
+    };
+    window.addEventListener('keydown', onKey, true);
 
     // A redraw replaces the element (or retitles it), and the figures shown would be the old ones
     const observer = new MutationObserver(() => {
         if (!anchor.isConnected || anchor.title !== text) closeTapTitle();
     });
     observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['title'] });
-    const escape = registerEscapeClose(closeTapTitle);
 
     open = {
         anchor,
         release: () => {
             observer.disconnect();
-            escape.release();
+            window.removeEventListener('keydown', onKey, true);
             document.removeEventListener('pointerdown', onPress, true);
             document.removeEventListener('scroll', onScroll, true);
             window.removeEventListener('resize', closeTapTitle);
@@ -107,10 +113,9 @@ export function bindTapTitle(element) {
         element.style.textDecoration = 'underline dotted';
         element.style.cursor = 'pointer';
     }
-    element.addEventListener('click', (event) => {
+    element.addEventListener('click', () => {
         if (!hasCoarsePointer() || !element.title) return;
-        event.preventDefault();
-        event.stopPropagation();
+        // No stopPropagation: nothing in the game listens here, and other open menus close on this click
         const again = open?.anchor === element;
         closeTapTitle();
         if (!again) show(element, element.title);
