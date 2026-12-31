@@ -18,6 +18,7 @@ const mocks = vi.hoisted(() => ({
     gathering: new Map(),
     clientData: null,
     skills: null,
+    bag: [],
 }));
 
 vi.mock('../../core/config.js', () => ({
@@ -42,6 +43,7 @@ vi.mock('../../core/data-manager.js', () => ({
         getCurrentActions: () => mocks.currentActions,
         getInitClientData: () => mocks.clientData,
         getSkills: () => mocks.skills,
+        getInventory: () => mocks.bag,
     },
 }));
 
@@ -162,6 +164,7 @@ beforeEach(() => {
     mocks.gathering = new Map();
     mocks.clientData = null;
     mocks.skills = null;
+    mocks.bag = [];
     document.body.innerHTML = '';
     craftingPlanWalk.isInitialized = false;
     craftingPlanWalk.unregisterHandlers = [];
@@ -1067,28 +1070,66 @@ describe('a craft that upgrades an item not yet in the bag', () => {
         };
     });
 
-    test('waits after Next, then opens by itself when the item arrives', () => {
-        craftingPlanWalk.start(
-            buildWalkSteps(
-                craft('/items/azure_boots', 'Azure Boots', 1, '/actions/azure_boots', 1, [
-                    craft('/items/cheese_boots', 'Cheese Boots', 1, '/actions/cheese_boots', 1),
-                ])
-            )
+    const bootsWalk = (count) =>
+        buildWalkSteps(
+            craft('/items/azure_boots', 'Azure Boots', count, '/actions/azure_boots', count, [
+                craft('/items/cheese_boots', 'Cheese Boots', count, '/actions/cheese_boots', count),
+            ])
         );
-        mocks.currentActions = [{ id: 'q1', actionHrid: '/actions/cheese_boots' }];
-        mocks.wsHandlers.get('actions_updated')({ endCharacterActions: mocks.currentActions });
+    const queueCheese = (rows) => {
+        mocks.currentActions = rows;
+        mocks.wsHandlers.get('actions_updated')({ endCharacterActions: rows });
+    };
+    const next = () => strip().querySelector('[data-role="next"]');
+    const copy = (itemLocationHrid, enhancementLevel = 0) => ({
+        itemHrid: '/items/cheese_boots',
+        itemLocationHrid,
+        enhancementLevel,
+        count: 1,
+    });
 
-        strip().querySelector('[data-role="next"]').click();
-
+    test('waits, says the item is ready, and only the press opens the craft', () => {
+        craftingPlanWalk.start(bootsWalk(1));
+        queueCheese([{ id: 'q1', actionHrid: '/actions/cheese_boots', hasMaxCount: true }]);
+        next().click();
         expect(stripText()).toContain('Waiting for 1 cheese_boots, still being made');
-        expect(mocks.navigatedActions).toEqual(['/actions/cheese_boots']);
 
+        // Nearly the whole idle window passes, then a +3 copy arrives (a worn one would not do)
+        vi.advanceTimersByTime(14 * 60_000);
         mocks.currentActions = [];
-        mocks.inventory.set('/items/cheese_boots', 1);
+        mocks.bag = [copy('/item_locations/feet')];
         mocks.dmHandlers.get('items_updated')();
+        expect(next().hidden).toBe(true);
+        mocks.bag = [copy('/item_locations/inventory', 3)];
+        mocks.dmHandlers.get('items_updated')();
+        vi.advanceTimersByTime(5 * 60_000);
 
+        expect(stripText()).toContain('1 cheese_boots is ready');
+        expect(mocks.navigatedActions).toEqual(['/actions/cheese_boots']);
+        next().click();
         expect(mocks.navigatedActions).toEqual(['/actions/cheese_boots', '/actions/azure_boots']);
         expect(stripText()).toContain('Step 2 of 2: craft 1 Azure Boots');
+    });
+
+    test.each([
+        ['one of five held opens at once', 1, [], 'Step 2 of 2: craft 5 Azure Boots'],
+        [
+            'a maker behind a row with no count never comes',
+            0,
+            [
+                { id: 'g', actionHrid: '/actions/forage', ordinal: 1, hasMaxCount: false },
+                { id: 'q', actionHrid: '/actions/cheese_boots', ordinal: 2, hasMaxCount: true },
+            ],
+            'nothing queued will make it',
+        ],
+    ])('%s', (_name, held, rows, words) => {
+        mocks.bag = held ? [copy('/item_locations/inventory')] : [];
+        craftingPlanWalk.start(bootsWalk(5));
+        queueCheese([...rows, { id: 'new', actionHrid: '/actions/cheese_boots', ordinal: 3, hasMaxCount: true }]);
+        mocks.currentActions = rows;
+        next().click();
+
+        expect(stripText()).toContain(words);
     });
 });
 
@@ -1113,7 +1154,7 @@ describe('gathering a material with Iron Cow Mode on', () => {
         );
 
         expect(stripText()).toContain('Skipped Cheese Boots');
-        expect(stripText()).toContain('Missing 1 cheese_boots: nothing queued makes it');
+        expect(stripText()).toContain('Missing 1 cheese_boots: nothing queued will make it');
         expect(mocks.navigatedActions).toEqual([]);
     });
 
