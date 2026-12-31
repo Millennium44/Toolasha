@@ -628,11 +628,16 @@ class CraftingPlanWalk {
      * @param {(visited: Array<Object>) => Array<Object>} [options.replan] - The steps to follow the ones visited so
      *   far, asked for when a step is queued or skipped; each visited step must be left out
      * @param {(steps: Array<Object>, warn: string) => string} [options.endLine] - The end line, in place of the walk's own
+     * @param {() => string} [options.standing] - A warning kept after the step's line while it applies, '' when it does not
      * @param {string} [starter] - Who started it. Crafting Plan's own surfaces take the default; the Iron Cow
      *   queue walk passes its own name, so turning Crafting Plan off does not end its walk
      * @returns {boolean} Whether a walk started
      */
-    start(steps, starter = CRAFTING_PLAN_STARTER, { finalNote = '', replan = null, endLine = null } = {}) {
+    start(
+        steps,
+        starter = CRAFTING_PLAN_STARTER,
+        { finalNote = '', replan = null, endLine = null, standing = null } = {}
+    ) {
         if (!Array.isArray(steps) || steps.length === 0) return false;
         if (this.refuseStart()) return false;
         // Someone wants this walk running: a deferred disable no longer applies
@@ -652,6 +657,7 @@ class CraftingPlanWalk {
         this.finalNote = finalNote;
         this.replan = replan;
         this.endLine = endLine;
+        this.standing = standing;
         this.index = 0;
         this.active = true;
         this.message = '';
@@ -718,6 +724,7 @@ class CraftingPlanWalk {
         this.finalNote = '';
         this.replan = null;
         this.endLine = null;
+        this.standing = null;
         this.message = message;
         // The hook belonged to the walk that just ended; see its own comment
         this._stepHook = null;
@@ -1069,7 +1076,8 @@ class CraftingPlanWalk {
     _onActionsUpdated(data) {
         const step = this.currentStep();
         // A gather step's line follows its queued row (one with no count says so)
-        if (step?.sourceActionHrid && !step.done) this._render();
+        // And a standing warning follows the whole queue
+        if (this.standing || (step?.sourceActionHrid && !step.done)) this._render();
         if (!step || step.kind !== 'craft' || step.done) return;
         const rows = data?.endCharacterActions;
         if (!Array.isArray(rows)) return;
@@ -1388,11 +1396,12 @@ class CraftingPlanWalk {
             strip.style.left = `${Math.max(8, Math.round((window.innerWidth - width) / 2))}px`;
         };
         applyDefault();
-        const clearance = keepWindowClear(strip, { dock: mobile ? null : applyDefault });
-        this._clearance = clearance;
+        this._keepClear = () => keepWindowClear(strip, { dock: mobile ? null : applyDefault });
+        this._clearance = this._keepClear();
         cleanups.push(() => {
-            clearance.release();
+            this._clearance?.release();
             this._clearance = null;
+            this._keepClear = null;
         });
         if (mobile) {
             this._stripCleanup = () => cleanups.forEach((fn) => fn());
@@ -1462,17 +1471,23 @@ class CraftingPlanWalk {
             strip.querySelector('[data-role="skip"]').hidden = true;
             strip.querySelector('[data-role="next"]').hidden = true;
             strip.querySelector('[data-role="stop"]').textContent = 'Dismiss';
-            this._clearance?.update();
+            // Only Dismiss is left to press: the window has its full size back
+            this._clearance?.release();
+            this._clearance = null;
             return;
         }
 
         const step = this.steps[this.index];
         const strip = this._strip();
+        // The bar of a walk that ended may still be up
+        this._clearance ??= this._keepClear?.();
+        const standing = this.standing?.();
         strip.querySelector('[data-role="label"]').textContent =
             `${step.lead ? `${step.lead} ` : ''}Step ${this.index + 1} of ${this.steps.length}: ` +
             (step.waiting && !step.done
                 ? `${waitingLine(step)} (then craft ${formatWithSeparator(shownCount(step))} ${step.itemName})`
-                : pickLine(step) + stepLabel(step) + endlessGatherNote(step));
+                : pickLine(step) + stepLabel(step) + endlessGatherNote(step)) +
+            (standing ? ` ⚠ ${standing}` : '');
         strip.querySelector('[data-role="skip"]').hidden = false;
         strip.querySelector('[data-role="next"]').hidden = !(step.done || (step.waiting && upgradeHeld(step)));
         strip.querySelector('[data-role="stop"]').textContent = 'Stop';

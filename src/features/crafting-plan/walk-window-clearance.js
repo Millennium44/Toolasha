@@ -14,6 +14,8 @@ import { bringPanelToFront } from '../../utils/panel-z-index.js';
 const STYLE_ID = 'mwi-walk-window-clearance';
 const PANEL = '[class*="SkillActionDetail_skillActionDetail"]';
 const MODAL = '[class*="Modal_modal__"]';
+/** The bar Draggable Modals moves a window by */
+const DRAG_BAR = '.mwi-drag-bar';
 const RESERVE = '--mwi-walk-reserve';
 const CLASSES = ['mwi-walk-clear-top', 'mwi-walk-clear-bottom', 'mwi-walk-clear-panel', 'mwi-walk-clear-still'];
 const DRAG_X = '--mwi-walk-drag-x';
@@ -54,7 +56,8 @@ export function planClearance(height, bar, modal, visible = height) {
 }
 
 /**
- * Keep the action window clear of a bar until released.
+ * Keep the action window clear of a bar until released. Releasing gives the window its full size back and leaves
+ * the bar where and as it was found.
  * @param {HTMLElement} bar - The walk bar
  * @param {{dock?: Function}} [options] - `dock` puts a dragged bar back at its opening spot, without saving it
  * @returns {{update: Function, release: Function}}
@@ -63,7 +66,10 @@ export function keepWindowClear(bar, { dock = null } = {}) {
     const restingZ = bar.style.zIndex;
     let held = null;
     let raised = false;
-    let dragging = false;
+    /** The pointer holding the bar or a window's drag bar; nothing is looked at or moved while it is down */
+    let pressed = null;
+    let resume = null;
+    let released = false;
     /** Where the player had the bar before it was docked, and where it was docked to */
     let docked = null;
 
@@ -75,12 +81,18 @@ export function keepWindowClear(bar, { dock = null } = {}) {
         held = null;
     };
 
+    const atDock = () => bar.style.left === docked.to.left && bar.style.top === docked.to.top;
+
     const undock = () => {
         // A bar dragged since stays where the player put it
-        if (docked && bar.style.left === docked.to.left && bar.style.top === docked.to.top) {
-            Object.assign(bar.style, docked.from);
-        }
+        if (docked && atDock()) Object.assign(bar.style, docked.from);
         docked = null;
+    };
+
+    const lower = () => {
+        if (raised) bar.style.zIndex = restingZ;
+        raised = false;
+        undock();
     };
 
     const findWindow = () => {
@@ -92,13 +104,13 @@ export function keepWindowClear(bar, { dock = null } = {}) {
     };
 
     const update = () => {
-        if (dragging) return;
+        if (released || pressed !== null) return;
+        // A bar moved since it was docked is where the player wants it
+        if (docked && !atDock()) docked = null;
         const modal = findWindow();
         if (held && held !== modal) clear();
         if (!modal) {
-            if (raised) bar.style.zIndex = restingZ;
-            raised = false;
-            undock();
+            lower();
             return;
         }
         if (!raised) {
@@ -142,18 +154,29 @@ export function keepWindowClear(bar, { dock = null } = {}) {
         );
     };
 
-    const press = () => {
-        dragging = true;
+    // Both run before the drag's own listeners (capture on the document). Draggable Modals reads the window's
+    // transform back when its bar is pressed and let go, so the transform set aside here must be off by then
+    const press = (event) => {
+        if (event.button > 0) return;
+        const dragBar = event.target.closest?.(DRAG_BAR);
+        const grip = event.target.closest?.('[data-role="handle"]');
+        if (!dragBar && !(grip && bar.contains(grip))) return;
+        clearTimeout(resume);
+        pressed = event.pointerId;
+        dragBar?.closest(MODAL)?.classList.remove('mwi-walk-clear-still');
     };
-    const release = () => {
-        if (!dragging) return;
-        dragging = false;
-        update();
+    // The drop is saved by a later listener of the same event: docking first would save the docked spot
+    const lift = (event) => {
+        if (event.pointerId !== pressed) return;
+        clearTimeout(resume);
+        resume = setTimeout(() => {
+            pressed = null;
+            update();
+        }, 0);
     };
-    const handle = bar.querySelector('[data-role="handle"]');
-    handle?.addEventListener('pointerdown', press);
-    document.addEventListener('pointerup', release, true);
-    document.addEventListener('pointercancel', release, true);
+    document.addEventListener('pointerdown', press, true);
+    document.addEventListener('pointerup', lift, true);
+    document.addEventListener('pointercancel', lift, true);
     window.addEventListener('resize', update);
     addStyles(CSS, STYLE_ID);
     const timer = setInterval(update, LOOK_MS);
@@ -161,12 +184,16 @@ export function keepWindowClear(bar, { dock = null } = {}) {
     return {
         update,
         release() {
+            if (released) return;
+            released = true;
             clearInterval(timer);
-            handle?.removeEventListener('pointerdown', press);
-            document.removeEventListener('pointerup', release, true);
-            document.removeEventListener('pointercancel', release, true);
+            clearTimeout(resume);
+            document.removeEventListener('pointerdown', press, true);
+            document.removeEventListener('pointerup', lift, true);
+            document.removeEventListener('pointercancel', lift, true);
             window.removeEventListener('resize', update);
             clear();
+            lower();
             removeStyles(STYLE_ID);
         },
     };

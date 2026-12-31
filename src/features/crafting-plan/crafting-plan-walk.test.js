@@ -1349,6 +1349,75 @@ describe('the walk bar and the game’s action window', () => {
         expect(modal().style.transform).toBe(transform);
     });
 
+    const pointer = (node, type, x = 0, y = 0) =>
+        node.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 1, button: 0, clientX: x, clientY: y }));
+
+    test('the set-aside transform is off while the window’s drag bar is held, until after the release', () => {
+        craftingPlanWalk.start([step('/a')], CRAFTING_PLAN_STARTER);
+        openWindow();
+        modal().insertAdjacentHTML('afterbegin', '<div class="mwi-drag-bar"></div>');
+        modal().style.transform = 'translate(12px, -90px)';
+        vi.advanceTimersByTime(400);
+        const bar = modal().firstElementChild;
+        // As Draggable Modals listens: on its bar for the press, on the document for the release
+        const seen = [];
+        const look = () => seen.push(modal().classList.contains('mwi-walk-clear-still'));
+        bar.addEventListener('pointerdown', look);
+        document.addEventListener('pointerup', look);
+
+        pointer(bar, 'pointerdown');
+        vi.advanceTimersByTime(400);
+        look();
+        pointer(bar, 'pointerup');
+        document.removeEventListener('pointerup', look);
+        expect(seen).toEqual([false, false, false]);
+
+        vi.advanceTimersByTime(0);
+        expect(modal().classList.contains('mwi-walk-clear-still')).toBe(true);
+    });
+
+    test('a bar dropped on the window saves where the player put it, not the spot it is docked at', () => {
+        HTMLElement.prototype.getBoundingClientRect.mockImplementation(function () {
+            if (this.id === 'mwi-crafting-walk-strip') {
+                const top = parseFloat(this.style.top) || 0;
+                return rect(top, top + 44, 300, 700);
+            }
+            if (this.className.includes('Modal_modal__')) return rect(20, 748, 370, 650);
+            return rect(0, 0, 0, 0);
+        });
+        craftingPlanWalk.start([step('/a')], CRAFTING_PLAN_STARTER);
+        const opening = strip().style.top;
+        openWindow();
+        vi.advanceTimersByTime(400);
+        const handle = strip().querySelector('[data-role="handle"]');
+
+        pointer(handle, 'pointerdown', 310, parseFloat(opening) + 10);
+        pointer(handle, 'pointermove', 310, 370);
+        pointer(handle, 'pointerup', 310, 370);
+        vi.advanceTimersByTime(0);
+
+        const saves = mocks.geometry.filter(([what]) => what === 'save');
+        expect(saves.map(([, , spot]) => spot.top)).toEqual([360]);
+        expect(strip().style.top).toBe(opening);
+        modal().remove();
+        vi.advanceTimersByTime(400);
+        expect(strip().style.top).toBe('360px');
+    });
+
+    test('a finished walk gives the window back at once, and the next walk takes its room again', () => {
+        craftingPlanWalk.start([step('/a')], CRAFTING_PLAN_STARTER);
+        openWindow();
+        vi.advanceTimersByTime(400);
+
+        press('skip');
+
+        expect(modal().className).toBe('Modal_modal__a');
+        expect(strip().style.zIndex).toBe('150');
+        craftingPlanWalk.start([step('/b')], CRAFTING_PLAN_STARTER);
+        vi.advanceTimersByTime(400);
+        expect(modal().className).toContain('mwi-walk-clear-top');
+    });
+
     test.each([
         ['Stop', () => press('stop')],
         ['Dismiss after the walk is complete', () => [press('skip'), press('stop')]],
