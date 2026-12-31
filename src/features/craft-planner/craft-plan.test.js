@@ -193,6 +193,27 @@ describe('buildCraftPlan', () => {
         expect(summary(plan)).toEqual({ short, steps });
     });
 
+    // The shed asks 10 lumber, a bench is 4 of it
+    it.each([
+        ['a house cost held in full', shed, { bag: { lumber: 10 } }, { have: 10, coming: 0 }],
+        ['a house cost wholly queued', shed, { coming: { lumber: 10 } }, { have: 0, coming: 10 }],
+        ["an item's own part held", more('bench', 1), { bag: { lumber: 9 } }, { have: 4, coming: 0 }],
+    ])('lists %s', (_name, target, holdings, expected) => {
+        const plan = buildCraftPlan([target], stateOf(holdings));
+
+        expect(plan.other.find((row) => row.itemHrid === item('lumber'))).toMatchObject({ ...expected, short: 0 });
+    });
+
+    it.each([
+        ['a house cost partly queued', shed, { coming: { lumber: 6 } }, 6],
+        ['an item target partly queued', more('lumber', 10), { coming: { lumber: 3 } }, 3],
+    ])('says what is queued on the craft step for %s', (_name, target, holdings, coming) => {
+        const plan = buildCraftPlan([target], stateOf({ ...holdings, bag: { log: 40 } }));
+
+        expect(plan.steps[0]).toMatchObject({ itemHrid: item('lumber'), crafts: 10 - coming, coming, collect: 0 });
+        expect(plan.other.map((row) => row.itemHrid)).not.toContain(item('lumber'));
+    });
+
     it('says the level or source it lacks, and what it cannot read', () => {
         const plan = buildCraftPlan(
             [more('cheese', 2), more('gem', 1), more('nothing', 1), { ...shed, targetLevel: 3 }],
