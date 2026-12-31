@@ -1013,7 +1013,7 @@ export const settingsGroups = {
                 shorthand: true,
                 default: 0,
                 min: 0,
-                help: 'Your time value: what an hour earns elsewhere, in gold (3m, 500k, 1.5b). The crafting plan uses it with its time cost on. Craft routes of upgrades and Equipment Watch, "Instead of buying/selling" and retransmute (or what it earns, if more) always do. At 0 time is free, with no retransmute figure.',
+                help: 'Your time value: gold an hour earns elsewhere (3m, 500k). The crafting plan and Craft Planner use it with time counted. Craft routes of upgrades and Equipment Watch, "Instead of buying/selling" and retransmute (or what it earns, if more) always do. At 0 time is free, with no retransmute figure.',
             },
             actionPanel_craftingPlanThinMarket: {
                 id: 'actionPanel_craftingPlanThinMarket',
@@ -5172,8 +5172,9 @@ export const settingsGroups = {
                 type: 'checkbox',
                 default: true,
                 help:
-                    'A window (Ctrl+K → Craft Planner) where you save items and house rooms as targets and see what to ' +
-                    'gather, what to craft in order and what else is needed, from your bag and queue. No prices.',
+                    'A window (Ctrl+K → Craft Planner) where you save items, house rooms and guild shrines as targets and ' +
+                    'see what to gather, craft, buy and get, from your bag and queue. Its walk queues the gathering first, ' +
+                    'then crafts. Adds Plan buttons to craft pages, house rooms and the shrine planner.',
             },
             ironCowFarm: {
                 // Display name is "Iron Bell Farming"; the setting id is kept as

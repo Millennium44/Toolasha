@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const game = vi.hoisted(() => ({
     gameData: null,
@@ -7,6 +7,7 @@ const game = vi.hoisted(() => ({
     efficiency: null,
     skills: [],
     listings: [],
+    prices: {},
 }));
 
 vi.mock('../../core/data-manager.js', () => ({
@@ -27,12 +28,23 @@ vi.mock('../../core/data-manager.js', () => ({
         off: () => {},
     },
 }));
+vi.mock('../../utils/market-data.js', async (importOriginal) => ({
+    ...(await importOriginal()),
+    // A price written `~5` is an estimate
+    getItemPriceInfo: (hrid) => {
+        const price = game.prices[hrid.slice(7)] ?? null;
+        const estimated = typeof price === 'string';
+        return { price: estimated ? Number(price.slice(1)) : price, source: 'book', estimated };
+    },
+}));
 vi.mock('../../utils/efficiency.js', async (importOriginal) => ({
     ...(await importOriginal()),
     getActionEfficiencyContext: () => game.efficiency,
 }));
 
-const { buildCraftPlan, readCraftPlanState } = await import('./craft-plan.js');
+const { buildCraftPlan, defaultShrinePays, readCraftPlanState } = await import('./craft-plan.js');
+const { billLines, buyTotal, cheapestSwitches, judgePlan } = await import('./craft-plan-buying.js');
+const { gatherCount, gatherSteps, gatherYield } = await import('./craft-planner-gather.js');
 const { default: config } = await import('../../core/config.js');
 const { default: storage } = await import('../../core/storage.js');
 const { addTarget, lowerStart, markDone, mergeCraftTargets, shownTargets } = await import('./craft-targets-store.js');
@@ -281,6 +293,10 @@ describe('buildCraftPlan', () => {
 
         expect(raw.gather[0].seconds).toBe(3600);
         expect(forCheese.gather[0]).toMatchObject({ need: 1000, unitsPerHour: 800, seconds: 3600 });
+        // Held milk covers the cheese, so none of what is still short is saved by a dropped cheese
+        const held = stateOf({ bag: { milk: 200 }, rate });
+        const covered = buildCraftPlan([more('cheese', 100), more('milk', 800)], held);
+        expect(covered.gather[0]).toMatchObject({ need: 1000, seconds: 3600 });
     });
 });
 
@@ -454,6 +470,314 @@ it('shows unreadable figures as unknown', () => {
 
     expect(plan.steps[0]).toMatchObject({ artisanUnknown: true, crafts: 1 });
     expect(plan.gather[0]).toMatchObject({ rateUnknown: true, unitsPerHour: null, seconds: null });
+});
+
+describe('time left and paused targets', () => {
+    const timed = (holdings, extra = {}) => ({ ...stateOf(holdings), craftSeconds: () => 10.4, ...extra });
+    // A log or lumber short takes a second (3,600 an hour); a craft 10.4 seconds
+    it.each([
+        ['gather and craft apart, unrounded', [more('bench', 1)], timed(), 8, 52, [], false],
+        ['stacks of three crafts', [more('lumber', 3)], timed(), 6, 31.2, [], false],
+        ['queued work is not timed again', [more('lumber', 8)], timed({ coming: { lumber: 5 } }), 6, 31.2, [], true],
+        ['nothing left', [more('bench', 0)], timed(), null, null, [], false],
+        ['no known source is named', [more('gem', 2)], timed(), null, null, ['gem'], false],
+        [
+            'a craft level too low is named',
+            [more('lumber', 1)],
+            timed({ blocked: ['crafting'] }),
+            2,
+            null,
+            ['lumber'],
+            false,
+        ],
+        [
+            'a craft with no time is named',
+            [more('lumber', 1)],
+            timed({}, { craftSeconds: () => null }),
+            2,
+            null,
+            ['lumber'],
+            false,
+        ],
+        [
+            'a level that cannot be told is named',
+            [more('lumber', 1)],
+            timed({}, { eligibility: () => ({ status: 'unknown' }) }),
+            null,
+            null,
+            ['log', 'lumber'],
+            false,
+        ],
+    ])('%s', (_name, targets, state, gather, craftTime, uncounted, queued) => {
+        const { time } = buildCraftPlan(targets, state);
+
+        expect(time.gather).toEqual(gather);
+        if (craftTime === null) expect(time.craft).toBeNull();
+        else expect(time.craft).toBeCloseTo(craftTime);
+        expect(time.uncounted).toEqual(uncounted.map(item));
+        expect(time.queued).toBe(queued);
+    });
+
+    it('counts nothing for a paused target, and still sees its owned count fall', () => {
+        const paused = { ...more('lumber', 3), mode: 'more', start: 9, pause: { on: true, at: 1 } };
+        const plan = buildCraftPlan([paused, shed], timed({ bag: { lumber: 4 } }));
+
+        expect(plan.targets[0]).toEqual({ index: 0, paused: true, done: false, covered: false, lower: 4 });
+        // The shed takes the 4 held, which the paused target speaks for none of
+        expect(summary(plan)).toEqual(summary(buildCraftPlan([shed], timed({ bag: { lumber: 4 } }))));
+    });
+});
+
+describe('buy or make', () => {
+    const tradable = structuredClone(GAME);
+    for (const [hrid, detail] of Object.entries(tradable.itemDetailMap)) detail.isTradable = hrid !== item('vise');
+    // Processing makes one item of a log: lumber
+    delete tradable.actionDetailMap['/actions/crafting/torch'];
+    // A log takes a second to gather, a craft ten
+    const timed = (holdings) => ({ ...stateOf(holdings), gameData: tradable, craftSeconds: () => 10 });
+    const set = (...names) => new Set(names.map(item));
+    const buyRows = (plan) => plan.buy.map((row) => `${row.itemHrid.slice(7)} ${row.have}+${row.coming}/${row.need}`);
+
+    beforeEach(() => {
+        game.gameData = tradable;
+        game.prices = { log: 5, lumber: 100, bench: 1000 };
+    });
+    afterEach(() => Object.assign(game, { listings: [], actions: [], inventory: [] }));
+
+    it.each([
+        ['a bought middle', [more('bench', 2)], {}, ['lumber'], ['lumber 0+0/8'], {}, ['bench 2/0/0'], 20],
+        // 20 lumber short of 28, for 2 benches (8) and the shed (10) and 10 more
+        [
+            'shared by three, partly held and queued',
+            [more('bench', 2), shed, more('lumber', 10)],
+            { bag: { lumber: 5 }, coming: { lumber: 3 } },
+            ['lumber'],
+            ['lumber 5+3/28'],
+            { coin: 100 },
+            // The 3 being made can be queued behind: 8 lumber are there for both benches
+            ['bench 2/1/2'],
+            20,
+        ],
+        ['a bought target', [more('bench', 2)], { bag: { lumber: 9 } }, ['bench'], ['bench 0+0/2'], {}, [], null],
+        ['a bought raw item', [more('lumber', 3)], {}, ['log'], ['log 0+0/6'], {}, ['lumber 3/0/0'], 30],
+        [
+            'a bought upgrade item is waited for',
+            [more('vise', 1)],
+            { bag: { lumber: 1 } },
+            ['bench'],
+            ['bench 0+0/1'],
+            { lumber: 0 },
+            ['vise 1/0/0'],
+            10,
+        ],
+        [
+            'a bought item in hand',
+            [more('bench', 1)],
+            { bag: { lumber: 4 } },
+            ['lumber'],
+            ['lumber 4+0/4'],
+            {},
+            ['bench 1/1/1'],
+            10,
+        ],
+    ])('plans %s', (_name, targets, holdings, buys, rows, short, steps, craftTime) => {
+        const plan = buildCraftPlan(targets, timed(holdings), { buys: set(...buys) });
+
+        expect(buyRows(plan)).toEqual(rows);
+        expect(summary(plan)).toEqual({ short, steps });
+        expect(plan.time).toMatchObject({
+            gather: null,
+            craft: craftTime,
+            uncounted: short.coin ? [item('coin')] : [],
+        });
+    });
+
+    // 36,000 an hour is 10 a second: a gathered log costs 10, a craft 100
+    const RATE = 36000;
+    it.each([
+        ['gathered inputs are free with time left out', { lumber: 5 }, 0, {}, [], { make: 3 }],
+        // The logs cost 5: 10 a lumber, 40 for the bench
+        [
+            'inputs the player cannot gather are not',
+            { lumber: 9, bench: 30 },
+            0,
+            { blocked: ['woodcutting'] },
+            ['bench'],
+            { buy: 1 },
+        ],
+        // 2 bought logs and a craft make 110, over 100. The logs then drop off
+        ['time counted', {}, RATE, {}, ['lumber'], { buy: 1, make: 1 }],
+        ['a tie stays on Make', { lumber: 110 }, RATE, {}, ['log'], { buy: 1, make: 2 }],
+        ['a tie without time', { lumber: 10 }, 0, {}, [], { make: 3 }],
+        // With the logs bought at 40 it would take 540 to make
+        ['a target cheaper to buy', { bench: 430 }, RATE, {}, ['bench'], { buy: 1 }],
+        // The parts are in the bag, so making costs its own 100 of time, or nothing
+        ['parts in the bag cost nothing', { bench: 300 }, 0, { bag: { lumber: 4 } }, [], { make: 1 }],
+        ['parts on their way cost nothing', { bench: 300 }, RATE, { coming: { lumber: 4 } }, [], { make: 1 }],
+        // One lumber is still to buy: 100 and the craft
+        ['only the short part counts', { bench: 210 }, RATE, { bag: { lumber: 3 } }, ['lumber'], { buy: 1, make: 1 }],
+        // Gathered at 10 a log: 120 a lumber, 580 a bench. A log's own switch is left as it is
+        ['no price is never chosen', { log: null }, RATE, {}, ['lumber'], { buy: 1, make: 1 }],
+        ['no price, on the plan', { log: null, lumber: 900 }, RATE, {}, [], { make: 2, unpriced: 1 }],
+        // Logs the player cannot gather have no price: the lumber costs nobody knows what, and so does the bench
+        ['an input of unknown cost', { log: null }, 0, { blocked: ['woodcutting'] }, [], { unpriced: 1, unknown: 2 }],
+        ['an estimated price', { log: '~5' }, RATE, {}, ['lumber'], { buy: 1, make: 1 }],
+        ['a craft whose parts are at one', { lumber: '~5' }, RATE, {}, ['log'], { buy: 1, make: 1, unknown: 1 }],
+        [
+            'an input at one, which only its price can tell',
+            { log: '~5' },
+            0,
+            { blocked: ['woodcutting'] },
+            [],
+            { unknown: 3 },
+        ],
+        ['a level too low', {}, 0, { blocked: ['crafting'] }, ['bench'], { buy: 1 }],
+        [
+            'a level too low and no price',
+            { bench: null },
+            RATE,
+            { blocked: ['crafting'] },
+            ['lumber'],
+            { buy: 1, unpriced: 1 },
+        ],
+        ['an unknown time', {}, RATE, { rate: { gathered: 0, processed: 0, ratio: 0 } }, [], { unknown: 3 }],
+        // Processing turns some logs into lumber as they drop: 20 of logs and 100 of time, not 25 and 100
+        [
+            'logs quicker for what Processing makes',
+            { log: null, lumber: 122 },
+            RATE,
+            { rate: { gathered: 3600, processed: 360, ratio: 2, processedItemHrid: item('lumber') } },
+            [],
+            { make: 2, unpriced: 1 },
+        ],
+        ['only what is short', {}, RATE, { bag: { lumber: 4 } }, [], { make: 1 }],
+    ])('sets the cheapest: %s', (_name, prices, rate, holdings, bought, counts) => {
+        Object.assign(game.prices, prices);
+
+        const result = cheapestSwitches([more('bench', 1)], timed(holdings), { rate, buys: new Set() });
+
+        expect(result).toEqual({
+            changes: bought.map((name) => [item(name), true]),
+            ...{ buy: 0, make: 0, unpriced: 0, unknown: 0 },
+            ...counts,
+        });
+    });
+
+    it.each([
+        ['a bench of held lumber', { bench: 300 }, 0, { bag: { lumber: 4 } }, [], { side: 'make', materials: 0 }],
+        // The other 3 lumber are bought
+        [
+            'the short part alone',
+            { bench: 300 },
+            0,
+            { bag: { lumber: 1 } },
+            ['lumber'],
+            { side: 'make', materials: 300, why: 'tie', ungathered: false },
+        ],
+        ['free logs', {}, 0, {}, [], { side: 'make', materials: 0, seconds: 58, ungathered: true }],
+        ['timed logs', {}, RATE, {}, [], { side: 'make', materials: 0, seconds: 58, ungathered: false }],
+        ['a part at an estimate', { lumber: '~5' }, 0, {}, ['lumber'], { why: 'estimated', roughMaterials: true }],
+        ['its own price an estimate', { bench: '~5' }, 0, {}, ['bench'], { why: 'estimated', side: 'buy' }],
+    ])('judges %s by what is left to pay', (_name, prices, rate, holdings, buys, expected) => {
+        Object.assign(game.prices, prices);
+        const state = timed(holdings);
+        const options = { rate, buys: set(...buys) };
+        const plan = buildCraftPlan([more('bench', 1)], state, options);
+
+        expect(judgePlan([more('bench', 1)], state, plan, options)(item('bench'))).toMatchObject(expected);
+    });
+
+    it('names the estimated in the total', () => {
+        game.prices.lumber = '~7';
+        const { buy } = buildCraftPlan([more('bench', 1)], timed(), { buys: set('lumber') });
+
+        expect(buyTotal(buy)).toEqual({ total: 28, unpriced: [], estimated: [item('lumber')], short: 1 });
+    });
+
+    /** Recipes of recipes from a seeded draw: `size` crafts, each of up to three earlier items */
+    function tangle(size, seed) {
+        let last = seed;
+        const draw = (most) => (last = (last * 48271) % 2147483647) % most;
+        const gameData = { ...tradable, itemDetailMap: {}, actionDetailMap: {} };
+        const prices = {};
+        const names = Array.from({ length: size }, (_, at) => `m${at}`);
+        for (const [at, name] of names.entries()) {
+            gameData.itemDetailMap[item(name)] = { name, isTradable: true };
+            prices[name] = [null, `~${1 + draw(500)}`][draw(12)] ?? (draw(12) ? 1 + draw(at * 90 + 60) : null);
+            const parts = Object.fromEntries(
+                Array.from({ length: Math.min(at, 1 + draw(3)) }, () => [names[draw(at)], 1 + draw(4)])
+            );
+            gameData.actionDetailMap[`/actions/${at < 6 ? 'woodcutting' : 'crafting'}/${name}`] =
+                at < 6 ? gather('woodcutting', name, 1) : craft('crafting', name, parts);
+        }
+        const targets = [names.at(-1), names.at(-2), names.at(-5)].map((name) => more(name, 1 + draw(5)));
+        return { targets, prices, state: { ...timed({ bag: { m7: draw(9), m9: draw(9) } }), gameData } };
+    }
+
+    it('changes nothing on a second press, whatever the recipes share', () => {
+        for (let seed = 1; seed <= 60; seed++) {
+            const drawn = tangle(14, seed * 7919);
+            game.gameData = drawn.state.gameData;
+            game.prices = drawn.prices;
+            const rate = seed % 2 ? RATE : 0;
+            const buys = new Set(seed % 3 ? [] : [item('m8'), item('m11')]);
+            const first = cheapestSwitches(drawn.targets, drawn.state, { rate, buys });
+            for (const [itemHrid, on] of first.changes) buys[on ? 'add' : 'delete'](itemHrid);
+            const again = cheapestSwitches(drawn.targets, drawn.state, { rate, buys });
+
+            expect([seed, again]).toEqual([seed, { ...first, changes: [] }]);
+        }
+    });
+
+    it('leaves alone what only drops, and prices what it goes into by it', () => {
+        const withGem = structuredClone(tradable);
+        withGem.actionDetailMap['/actions/crafting/bench'].inputItems.push({ itemHrid: item('gem'), count: 1 });
+        game.prices.gem = 2000;
+
+        // The bench would take a gem of 2,000 and sells at 1,000; with it bought nothing else is asked for
+        const state = { ...timed(), gameData: withGem };
+        const of = (name) => cheapestSwitches([more(name, 1)], state, { rate: 0, buys: new Set() });
+        expect(of('gem')).toMatchObject({ changes: [], buy: 0, unknown: 1 });
+        expect(of('bench')).toMatchObject({ changes: [[item('bench'), true]], buy: 1, unknown: 0 });
+    });
+
+    it('puts back on Make what is dearer to buy now, and leaves what has no price where it is', () => {
+        game.prices.log = null;
+        const options = { rate: RATE, buys: set('lumber', 'log') };
+        game.prices.lumber = 900;
+
+        // The log is bought at a price nobody knows, so what it goes into cannot be compared
+        expect(cheapestSwitches([more('lumber', 1)], timed(), options).changes).toEqual([]);
+        expect(cheapestSwitches([more('lumber', 1)], timed(), { rate: RATE, buys: set('lumber') }).changes).toEqual([
+            [item('lumber'), false],
+        ]);
+    });
+
+    it('shops for what is short, at the total Missing Mats shows', async () => {
+        const { materialsFromList, missingBuyTotal } = await import('../actions/missing-materials-button.js');
+        Object.assign(game.prices, { milk: null });
+        game.inventory = [{ itemHrid: item('lumber'), count: 5, enhancementLevel: 0 }];
+        // One bench queued: 4 of the 5 lumber are spoken for
+        game.actions = [
+            { ordinal: 0, actionHrid: '/actions/crafting/bench', hasMaxCount: true, maxCount: 1, currentCount: 0 },
+        ];
+        game.listings = [
+            { itemHrid: item('lumber'), isSell: false, unclaimedItemCount: 2, orderQuantity: 2, filledQuantity: 2 },
+        ];
+        game.efficiency = { totalEfficiency: 0, efficiencyMultiplier: 1, actionTime: 6 };
+        const targets = [more('bench', 3), more('cheese', 1)];
+        const { buy } = buildCraftPlan(targets, undefined, { buys: set('lumber', 'milk') });
+
+        const bill = materialsFromList(billLines(buy), 'craft-planner');
+
+        // 2 benches are left to make: 8 lumber, of which 1 is free and 2 are to collect
+        expect(bill.map(({ itemHrid, missing }) => [itemHrid, missing])).toEqual([
+            [item('lumber'), 5],
+            [item('milk'), 2],
+        ]);
+        expect(buyTotal(buy)).toEqual({ total: 500, unpriced: [item('milk')], estimated: [], short: 2 });
+        expect(missingBuyTotal(bill)).toMatchObject({ total: 500, unpriced: ['milk'] });
+    });
 });
 
 describe('readCraftPlanState', () => {
@@ -658,5 +982,239 @@ describe('readCraftPlanState', () => {
 
         vi.restoreAllMocks();
         _resetReservations();
+    });
+});
+
+describe('shrine targets', () => {
+    const BLUE = '/items/blue_guild_credit';
+    const PURPLE = '/items/purple_guild_credit';
+    const TOKEN = '/items/guild_token';
+    const TEMPO = '/guild_buffs/tempo_skilling';
+    const converts = (...list) => ({
+        guildCreditConversions: list.map(([creditItemHrid, itemCount, creditCount]) => ({
+            creditItemHrid,
+            itemCount,
+            creditCount,
+        })),
+    });
+    const level = (guildTokenCost, blue, purple) => ({
+        guildTokenCost,
+        creditCosts: [{ itemHrid: BLUE, count: blue }, ...(purple ? [{ itemHrid: PURPLE, count: purple }] : [])],
+    });
+    const gameData = {
+        ...GAME,
+        itemDetailMap: {
+            ...GAME.itemDetailMap,
+            // Not the built-in rate (1 for 10), so the published one is what gets read
+            [TOKEN]: { name: 'guild token', ...converts([BLUE, 3, 8]) },
+            [item('log')]: { name: 'log', ...converts([BLUE, 3, 2]) },
+            [item('milk')]: { name: 'milk', ...converts([BLUE, 1, 100]) },
+            [item('cheese')]: { name: 'cheese', ...converts([PURPLE, 1, 5]) },
+            [item('gem')]: { name: 'gem', ...converts([BLUE, 1, 1], [PURPLE, 1, 1]) },
+        },
+        guildBuffDetailMap: {
+            [TEMPO]: { levelCosts: { 1: level(5, 100), 2: level(7, 20, 12), 3: level(9, 40, 3) } },
+        },
+    };
+    const shrineState = ({ current = 1, guild = 'ok', ...holdings } = {}) => ({
+        ...stateOf(holdings),
+        gameData,
+        shrine: () => ({ guild, level: () => current }),
+    });
+    const shrine = (targetLevel, pays = { [BLUE]: item('log'), [PURPLE]: item('cheese') }) => ({
+        type: 'shrine',
+        buffHrid: TEMPO,
+        targetLevel,
+        pays,
+    });
+    const shorts = (plan) => summary(plan).short;
+
+    it.each([
+        // Level 2 only: 7 tokens, 20 blue = 10 exchanges of 3 logs, 12 purple = 3 cheese (6 milk)
+        ['levels above the current one', [shrine(2)], {}, { guild_token: 7, log: 30, milk: 6 }],
+        // 7 blue held leaves 13: 7 exchanges. 1 cheese held of 3. 3 tokens held of 7
+        [
+            'held credits, tokens and items come off first',
+            [shrine(2)],
+            { bag: { blue_guild_credit: 7, guild_token: 3, cheese: 1, log: 1 } },
+            { guild_token: 4, log: 20, milk: 4 },
+        ],
+        // 20 blue = 1 milk for 100: the 80 left over pay level 3's 40, and the 3 purple left over pay its 3
+        [
+            'what an exchange leaves over pays the next target',
+            [shrine(2, { [BLUE]: item('milk'), [PURPLE]: item('cheese') }), shrine(3)],
+            {},
+            { guild_token: 16, milk: 7 },
+        ],
+        [
+            'one item paying two colors is asked for both',
+            [shrine(2, { [BLUE]: item('gem'), [PURPLE]: item('gem') })],
+            { bag: { gem: 2 } },
+            { guild_token: 7, gem: 30 },
+        ],
+        // 20 blue = 3 exchanges of 3 tokens, on the 7 the level costs
+        [
+            'tokens picked',
+            [shrine(2, { [BLUE]: 'tokens', [PURPLE]: item('cheese') })],
+            {},
+            { guild_token: 16, milk: 6 },
+        ],
+        ['a level already reached', [shrine(1)], {}, {}],
+    ])('%s', (_name, targets, holdings, short) => {
+        expect(shorts(buildCraftPlan(targets, shrineState(holdings)))).toEqual(short);
+    });
+
+    it('leaves a color with no pick, or one that no longer converts, open', () => {
+        const [result] = buildCraftPlan([shrine(2, { [PURPLE]: item('log') })], shrineState()).targets;
+
+        expect(result).toMatchObject({ done: false, covered: false });
+        expect(result.shrine.colors).toEqual([
+            { creditHrid: BLUE, owed: 20, pick: null, item: null },
+            { creditHrid: PURPLE, owed: 12, pick: item('log'), item: null },
+        ]);
+    });
+
+    it.each([
+        ['no guild', { guild: 'none' }, 'You are not in a guild'],
+        ['guild data not loaded', { guild: 'unloaded' }, 'Guild data not loaded'],
+        ['a buff level nothing has sent', { current: null }, 'Guild data not loaded'],
+    ])('asks for nothing with %s', (_name, holdings, reason) => {
+        const plan = buildCraftPlan([shrine(2)], shrineState(holdings));
+
+        expect(plan.unknown[0].reason).toContain(reason);
+        expect(shorts(plan)).toEqual({});
+    });
+
+    // Levels 1 and 2 cost 120 blue (180 logs, 2 milk or 120 gems) and 12 purple (3 cheese or 12 gems). Milk needs
+    // a level the player lacks, so cheese cannot be made from what they can gather
+    it.each([
+        ['something gathered; no craft with a part out of reach', {}, {}, { [BLUE]: item('log') }],
+        ['a craft of gathered parts', { blocked: [] }, {}, { [PURPLE]: item('cheese'), [BLUE]: item('milk') }],
+        ['an item held in enough copies', { bag: { gem: 120 } }, {}, { [BLUE]: item('gem'), [PURPLE]: item('gem') }],
+        [
+            'the held item it takes the smallest share of',
+            { bag: { cheese: 3, gem: 1000 } },
+            {},
+            { [BLUE]: item('gem'), [PURPLE]: item('gem') },
+        ],
+        ['a held item too few to cover', { bag: { gem: 11 } }, {}, { [BLUE]: item('log') }],
+        ['a held item a loadout names', { bag: { gem: 120 } }, { used: ['gem'] }, { [BLUE]: item('log') }],
+        ['tokens where ticked', {}, { tokens: [BLUE, PURPLE] }, { [BLUE]: 'tokens', [PURPLE]: 'tokens' }],
+    ])('starts with %s', (_name, holdings, { used = [], tokens = [] }, pays) => {
+        const state = shrineState({ current: 0, blocked: ['milking'], ...holdings });
+        state.inUse = () => new Set(used.map(item));
+
+        expect(defaultShrinePays(state, TEMPO, 2, new Set(tokens))).toEqual(pays);
+    });
+
+    // 20 blue and 12 purple are owed. Gem gives 1 a piece; relic 15,000, and the charm is worn equipment
+    it.each([
+        ['the item wasting least, however many it takes', { gem: 120, bar: 100 }, item('gem')],
+        ['no equipment and nothing worth far more than is owed', { relic: 1, charm: 5 }, undefined],
+    ])('starts with %s', (_name, bag, pick) => {
+        const state = shrineState({ current: 0, blocked: ['milking', 'woodcutting'], bag });
+        state.gameData = {
+            ...gameData,
+            itemDetailMap: {
+                ...gameData.itemDetailMap,
+                [item('relic')]: {
+                    name: 'Relic',
+                    guildCreditConversions: [{ creditItemHrid: BLUE, itemCount: 1, creditCount: 15000 }],
+                },
+                [item('bar')]: {
+                    name: 'Bar',
+                    guildCreditConversions: [{ creditItemHrid: BLUE, itemCount: 1, creditCount: 50 }],
+                },
+                [item('charm')]: {
+                    name: 'Charm',
+                    equipmentDetail: { type: '/equipment_types/charm' },
+                    guildCreditConversions: [{ creditItemHrid: BLUE, itemCount: 1, creditCount: 20 }],
+                },
+            },
+        };
+
+        expect(defaultShrinePays(state, TEMPO, 2)[BLUE]).toBe(pick);
+    });
+
+    it('says the level the guild has built when the target is above it', () => {
+        const state = shrineState();
+        state.shrine = () => ({ guild: 'ok', level: () => 1, built: () => 2 });
+        const [below, above] = buildCraftPlan([shrine(2), shrine(3)], state).targets;
+
+        expect([below.shrine.built, above.shrine.built]).toEqual([null, 2]);
+    });
+});
+
+describe('gathering steps', () => {
+    const drop = (name, dropRate = 1, minCount = 1, maxCount = 3) => ({
+        itemHrid: item(name),
+        dropRate,
+        minCount,
+        maxCount,
+    });
+    const plain = { gathering: 0, abundance: 0, processing: 0, repeats: 1 };
+    const tea = { ...plain, processing: 0.15, repeats: 2.5 };
+
+    // Each count was checked against 20,000 simulated runs: short in about 1 of 20 or fewer
+    it.each([
+        ['a need of 1', drop('log'), 1, plain, 2],
+        ['no efficiency read', drop('log'), 100, { ...plain, repeats: 0 }, 55],
+        ['a huge need, little over the average', drop('log'), 100000, plain, 50151],
+        ['a rare drop', drop('log', 0.05, 1, 1), 1, plain, 70],
+        ['Processing with a need of 1', drop('log'), 1, tea, 5],
+        ['Processing', drop('log'), 500, tea, 318],
+        [
+            'gathering bonus and Abundance',
+            drop('log'),
+            200,
+            { ...plain, gathering: 0.3, abundance: 0.05, repeats: 1.4 },
+            80,
+        ],
+    ])('counts %s', (_name, table, need, odds, count) => {
+        expect(gatherCount({ dropTable: [table] }, item('log'), need, odds)).toBe(count);
+    });
+
+    // The unit: what the walk types is what the queued row is credited with
+    it('is credited by the plan with what it was counted for', () => {
+        game.gameData = GAME;
+        game.inventory = [];
+        game.actions = [];
+        game.efficiency = {
+            actionTime: 6,
+            efficiencyMultiplier: 2.5,
+            totalGathering: 0.3,
+            processingBonus: 0.15,
+        };
+        const state = readCraftPlanState();
+        const [row] = buildCraftPlan([more('log', 500)], state).gather;
+        const action = GAME.actionDetailMap[row.actionHrid];
+        const count = gatherCount(action, row.itemHrid, row.short, row.odds);
+        game.actions = [
+            { id: 1, ordinal: 0, actionHrid: row.actionHrid, hasMaxCount: true, maxCount: count, currentCount: 0 },
+        ];
+
+        const coming = readCraftPlanState().coming.get(row.itemHrid);
+
+        expect(row.odds).toEqual({ gathering: 0.3, abundance: 0, processing: 0.15, repeats: 2.5 });
+        expect(coming).toBeGreaterThanOrEqual(500);
+        expect(coming).toBe(gatherYield(action, row.itemHrid, count, row.odds));
+    });
+
+    it('makes one step of an action, counted for the item that needs most', () => {
+        const gameData = { actionDetailMap: { farm: { dropTable: [drop('log'), drop('milk', 0.5)] } } };
+        const row = (name, extra) => ({ itemHrid: item(name), actionHrid: 'farm', odds: plain, short: 10, ...extra });
+        const gather = [row('log'), row('milk'), row('gem', { level: { level: 5 } }), row('gem', { odds: null })];
+
+        expect(gatherSteps({ gather }, gameData)).toEqual([
+            {
+                actionHrid: 'farm',
+                count: gatherCount(gameData.actionDetailMap.farm, item('milk'), 10, plain),
+                items: [
+                    { itemHrid: item('log'), odds: plain },
+                    { itemHrid: item('milk'), odds: plain },
+                ],
+            },
+        ]);
+        expect(gatherSteps({ gather, behind: ['farm'] }, gameData)).toEqual([]);
     });
 });

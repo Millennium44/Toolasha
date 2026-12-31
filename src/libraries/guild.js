@@ -67,7 +67,7 @@ import achievementFinisher from '../features/collection/achievement-finisher.js'
 import dungeonShopPlanner from '../features/inventory/dungeon-shop-planner.js';
 
 // The Craft Planner window. Only the entrypoint's registry reads it; here because this library has the room
-import craftPlanner from '../features/craft-planner/craft-planner-ui.js';
+import craftPlanner, { craftPlannerHandoff } from '../features/craft-planner/craft-planner-ui.js';
 
 // The talisman window features, moved out of the ui bundle for the same reason. No ui module imports them; the
 // Talismans ranking (actions and simui) reaches the reroll advisor at call time through Toolasha.Guild.
@@ -122,6 +122,8 @@ toolashaRoot.Guild = {
     ironCowFarmPanel,
     patchChanges,
     craftPlanner,
+    // The shrine planner's "Plan" button: craftPlanner above may be only its registration record
+    craftPlannerHandoff,
     chatCommands,
     chatProfileLink,
     partyBadgeSplit,

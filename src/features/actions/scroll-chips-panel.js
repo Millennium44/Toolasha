@@ -37,7 +37,9 @@ const RECHECK_DELAY_MS = 100;
  * buttons, and the container that holds the "Do ... times" rows (which can be empty, so it is
  * recognized by its own class as well as by what is in it).
  */
-const TOOLASHA_BLOCK_SELECTOR = '.mwi-collapsible-section, .mwi-quick-input-btn, .mwi-quick-input-rows';
+// The Craft Planner's button sits under the quantity field, ahead of the sections
+const TOOLASHA_BLOCK_SELECTOR =
+    '.mwi-collapsible-section, .mwi-quick-input-btn, .mwi-quick-input-rows, [data-craft-plan="action"]';
 
 /**
  * The profit section is also a `.mwi-collapsible-section`, but it belongs below the chips: the row

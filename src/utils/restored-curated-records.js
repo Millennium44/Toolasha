@@ -137,6 +137,24 @@ function restampLayouts(map, now) {
     );
 }
 
+/** A Craft Planner target's amount and pause, stamped at least `floor` */
+function restampCraftChoices(target, floor) {
+    const own = target.type === 'item' ? target.count : target.targetLevel;
+    // An older build's merge can hold the old number beside a newer edit
+    const value = Number.isSafeInteger(target.edit?.value) ? target.edit.value : own;
+    // The new stamp must not read as an edit made after a done mark that says no count of its own
+    let doneOf;
+    if (target.doneAt && target.doneOf === undefined) {
+        if (!target.edit) doneOf = target.count;
+        else if (target.doneAt >= target.edit.at) doneOf = Math.min(target.count, target.reached - target.start);
+    }
+    return {
+        ...(doneOf === undefined ? {} : { doneOf }),
+        ...(Number.isSafeInteger(value) ? { edit: { value, at: atLeast(target.edit?.at, floor) } } : {}),
+        pause: { on: Boolean(target.pause?.on), at: atLeast(target.pause?.at, floor) },
+    };
+}
+
 /**
  * @param {Object} record - Stored Craft Planner targets, `{targets, removed}`
  * @param {number} now
@@ -152,13 +170,35 @@ function restampCraftTargets(record, now) {
                 ? {
                       ...target,
                       addedAt: atLeast(target.addedAt, floor),
+                      // The backup's amount and pause, edited or not: one with no stamp would lose to any the gist has
+                      ...restampCraftChoices(target, floor),
                       // The backup's start, not one the gist changed since
-                      ...(target.startAt ? { startAt: atLeast(target.startAt, floor) } : {}),
+                      // One never changed has no stamp yet, and would lose to any the gist has
+                      ...(target.start !== undefined ? { startAt: atLeast(target.startAt, floor) } : {}),
+                      // A shrine target's picks too, each by its own stamp
+                      ...(target.pays
+                          ? {
+                                paysAt: Object.fromEntries(
+                                    Object.keys(target.pays).map((key) => [key, atLeast(target.paysAt?.[key], floor)])
+                                ),
+                            }
+                          : {}),
                   }
                 : target,
         ])
     );
-    return { ...record, targets };
+    // Buy or make, and whether time counts: the backup's, over any switch the gist holds of the same item
+    const stamped = (choice) =>
+        choice && typeof choice === 'object' ? { ...choice, at: atLeast(choice.at, floor) } : choice;
+    const buys = record.buys && typeof record.buys === 'object' && !Array.isArray(record.buys) ? record.buys : null;
+    return {
+        ...record,
+        targets,
+        ...(buys
+            ? { buys: Object.fromEntries(Object.entries(buys).map(([hrid, choice]) => [hrid, stamped(choice)])) }
+            : {}),
+        ...(record.countTime ? { countTime: stamped(record.countTime) } : {}),
+    };
 }
 
 /**

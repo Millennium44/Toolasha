@@ -89,6 +89,11 @@ vi.mock('../../utils/action-panel-helper.js', () => ({
     resolveDetailPanel: () => ({ actionHrid: mocks.panelActionHrid }),
 }));
 
+vi.mock('../../core/storage.js', () => ({ default: { get: async () => ({}), set: async () => true } }));
+
+const { draggableModals } = await import('../ui/draggable-modals.js');
+const { bringPanelToFront, registerFloatingPanel, unregisterFloatingPanel } =
+    await import('../../utils/panel-z-index.js');
 const {
     default: craftingPlanWalk,
     buildWalkSteps,
@@ -918,6 +923,21 @@ describe('walking a plan', () => {
     });
 });
 
+test("a short step's warning is still said when nothing is left to follow it", () => {
+    const rows = [[step('/b')], []];
+    craftingPlanWalk.start([{ ...step('/a'), count: 5, verifyCount: true }], CRAFTING_PLAN_STARTER, {
+        replan: () => rows.shift() || [],
+    });
+    mocks.wsHandlers.get('actions_updated')({
+        endCharacterActions: [{ id: 1, actionHrid: '/a', hasMaxCount: true, maxCount: 2 }],
+    });
+    craftingPlanWalk.next();
+
+    expect(document.getElementById('mwi-crafting-walk-strip').textContent).toContain(
+        '2 queued, not the 5 filled in, so later steps may run short.'
+    );
+});
+
 describe('turning Crafting Plan off while another surface walks', () => {
     const steps = () => [
         { key: 'craft:/a', kind: 'craft', itemHrid: '/items/x', itemName: 'X', actionHrid: '/a', count: 1, actions: 1 },
@@ -1111,6 +1131,20 @@ describe('a craft that upgrades an item not yet in the bag', () => {
         expect(stripText()).toContain('Step 2 of 2: Pick your +3 cheese_boots in the game');
     });
 
+    test('a waiting step that was skipped does not keep an abandoned walk open', () => {
+        // The upgrade item is being made by a row that is none of the walk's steps
+        queueCheese([{ id: 'q1', actionHrid: '/actions/cheese_boots', hasMaxCount: true }]);
+        craftingPlanWalk.start([
+            buildWalkSteps(craft('/items/azure_boots', 'Azure Boots', 1, '/actions/azure_boots', 1))[0],
+            step('/after'),
+        ]);
+        strip().querySelector('[data-role="skip"]').click();
+
+        vi.advanceTimersByTime(20 * 60_000);
+
+        expect(stripText()).toContain('long wait');
+    });
+
     test('with only a +1 held, only a row that uses it counts as queued', () => {
         mocks.bag = [copy('/item_locations/inventory', 1)];
         craftingPlanWalk.start([
@@ -1197,6 +1231,27 @@ describe('gathering a material with Iron Cow Mode on', () => {
         expect(stripText()).toContain('needs Milking 25');
     });
 
+    test('one row at a gathering spot marks one of its materials queued, not all of them', () => {
+        mocks.gathering.set('/items/hide', '/actions/milking/cow');
+        craftingPlanWalk.start([material('/items/milk', 'Milk'), material('/items/hide', 'Hide')]);
+        press('forward');
+        mocks.currentActions = [{ id: 'g1', actionHrid: '/actions/milking/cow', hasMaxCount: true, maxCount: 2 }];
+        mocks.wsHandlers.get('actions_updated')({ endCharacterActions: mocks.currentActions });
+
+        press('back');
+
+        expect(stripText()).toContain('Step 1 of 2: gather 2 Milk');
+        expect(stripText()).not.toContain('already queued');
+    });
+
+    test('the get-it-yourself line survives the walk planning again before the next step', () => {
+        const plan = () => [material('/items/hide', 'Hide'), material('/items/milk', 'Milk')];
+
+        craftingPlanWalk.start(plan(), CRAFTING_PLAN_STARTER, { replan: plan });
+
+        expect(stripText()).toContain('Skipped Hide: get it yourself. Step 2 of 2');
+    });
+
     test('Skip on a gather already queued does not call it skipped, and one with no count says so', () => {
         craftingPlanWalk.start([material('/items/milk', 'Milk')]);
         mocks.currentActions = [{ id: 'g1', actionHrid: '/actions/milking/cow', hasMaxCount: false }];
@@ -1245,5 +1300,414 @@ describe('the walk bar and count box', () => {
             expect(strip().querySelector(`[data-role="${role}"]`).style.minHeight).toBe(height);
         }
         spy.mockRestore();
+    });
+});
+
+test.each([
+    [
+        'fewer',
+        { hasMaxCount: true, maxCount: 20 },
+        ['Queued ✓ craft 24 X', '20 queued, not the 24 filled in', 'may run short'],
+    ],
+    ['more', { hasMaxCount: true, maxCount: 25 }, ['Queued ✓ 25 × X']],
+    ['no count', { hasMaxCount: false }, ['with no count, not the 24 filled in', 'will not stop by itself']],
+])('a row with %s than typed is said as it is', (_case, row, said) => {
+    craftingPlanWalk.start(
+        [{ ...step('/a'), count: 24, actions: 24, verifyCount: true }, step('/b')],
+        CRAFTING_PLAN_STARTER
+    );
+    mocks.wsHandlers.get('actions_updated')({ endCharacterActions: [{ id: 1, actionHrid: '/a', ...row }] });
+
+    for (const part of said) expect(stripText()).toContain(part);
+    expect(stripText().includes('may run short')).toBe(_case === 'fewer');
+});
+
+describe('the walk bar and the game’s action window', () => {
+    let barRect;
+    const rect = (top, bottom, left, right) => ({
+        top,
+        bottom,
+        left,
+        right,
+        width: right - left,
+        height: bottom - top,
+    });
+    const modal = () => document.querySelector('[class*="Modal_modal__"]');
+    const openWindow = () =>
+        document.body.insertAdjacentHTML(
+            'beforeend',
+            '<div class="Modal_modal__a"><div class="SkillActionDetail_skillActionDetail__a"></div></div>'
+        );
+    const press = (role) => strip().querySelector(`[data-role="${role}"]`).click();
+
+    beforeEach(() => {
+        barRect = rect(56, 100, 300, 700);
+        vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function () {
+            if (this.id === 'mwi-crafting-walk-strip') return barRect;
+            if (this.className.includes('Modal_modal__')) return rect(20, 748, 370, 650);
+            return rect(0, 0, 0, 0);
+        });
+    });
+
+    afterEach(() => vi.restoreAllMocks());
+
+    test.each([
+        ['at the top', [56, 100, 300, 700], 'mwi-walk-clear-top', '100px'],
+        ['at the bottom', [600, 704, 8, 1016], 'mwi-walk-clear-bottom', `${768 - 600}px`],
+        ['beside the window', [300, 344, 0, 360], null, ''],
+    ])('a bar %s takes only its own side from the window', (_case, at, side, reserve) => {
+        craftingPlanWalk.start([step('/a')], CRAFTING_PLAN_STARTER);
+        barRect = rect(...at);
+        openWindow();
+        vi.advanceTimersByTime(400);
+
+        expect([...modal().classList].filter((name) => name.startsWith('mwi-walk'))).toEqual(side ? [side] : []);
+        expect(modal().style.getPropertyValue('--mwi-walk-reserve')).toBe(reserve);
+        expect(Number(strip().style.zIndex)).toBeGreaterThanOrEqual(9000);
+    });
+
+    test('a bar dragged across the window is put back at its opening spot until the window closes', () => {
+        craftingPlanWalk.start([step('/a')], CRAFTING_PLAN_STARTER);
+        const opening = strip().style.top;
+        strip().style.top = '360px';
+        barRect = rect(360, 404, 300, 700);
+        openWindow();
+        vi.advanceTimersByTime(400);
+        expect(strip().style.top).toBe(opening);
+
+        modal().remove();
+        vi.advanceTimersByTime(400);
+        expect(strip().style.top).toBe('360px');
+        expect(strip().style.zIndex).toBe('9100');
+        expect(mocks.geometry.filter(([what]) => what === 'save')).toEqual([]);
+    });
+
+    test.each([
+        ['towards the bar is set aside', 'translate(12px, -90px)', true],
+        ['away from it is left', 'translate(12px, 90px)', false],
+    ])('a window dragged %s', (_case, transform, aside) => {
+        craftingPlanWalk.start([step('/a')], CRAFTING_PLAN_STARTER);
+        openWindow();
+        modal().style.transform = transform;
+        vi.advanceTimersByTime(400);
+
+        expect(modal().classList.contains('mwi-walk-clear-still')).toBe(aside);
+        expect(modal().style.transform).toBe(transform);
+    });
+
+    const pointer = (node, type, x = 0, y = 0) =>
+        node.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 1, button: 0, clientX: x, clientY: y }));
+
+    test('the set-aside transform is off while the window’s drag bar is held, until after the release', () => {
+        craftingPlanWalk.start([step('/a')], CRAFTING_PLAN_STARTER);
+        openWindow();
+        modal().insertAdjacentHTML('afterbegin', '<div class="mwi-drag-bar"></div>');
+        modal().style.transform = 'translate(12px, -90px)';
+        vi.advanceTimersByTime(400);
+        const bar = modal().firstElementChild;
+        // As Draggable Modals listens: on its bar for the press, on the document for the release
+        const seen = [];
+        const look = () => seen.push(modal().classList.contains('mwi-walk-clear-still'));
+        bar.addEventListener('pointerdown', look);
+        document.addEventListener('pointerup', look);
+
+        pointer(bar, 'pointerdown');
+        vi.advanceTimersByTime(400);
+        look();
+        pointer(bar, 'pointerup');
+        document.removeEventListener('pointerup', look);
+        expect(seen).toEqual([false, false, false]);
+
+        vi.advanceTimersByTime(0);
+        expect(modal().classList.contains('mwi-walk-clear-still')).toBe(true);
+    });
+
+    test('neither the spot a bar is dropped on the window nor the one it is docked at is saved', () => {
+        HTMLElement.prototype.getBoundingClientRect.mockImplementation(function () {
+            if (this.id === 'mwi-crafting-walk-strip') {
+                const top = parseFloat(this.style.top) || 0;
+                const left = parseFloat(this.style.left) || 0;
+                return rect(top, top + 44, left, left + 400);
+            }
+            if (this.className.includes('Modal_modal__')) return rect(20, 748, 370, 650);
+            return rect(0, 0, 0, 0);
+        });
+        craftingPlanWalk.start([step('/a')], CRAFTING_PLAN_STARTER);
+        const opening = strip().style.top;
+        openWindow();
+        vi.advanceTimersByTime(400);
+        const x = parseFloat(strip().style.left) + 10;
+        const handle = strip().querySelector('[data-role="handle"]');
+
+        pointer(handle, 'pointerdown', x, parseFloat(opening) + 10);
+        pointer(handle, 'pointermove', x, 370);
+        pointer(handle, 'pointerup', x, 370);
+        vi.advanceTimersByTime(0);
+
+        const saves = () => mocks.geometry.filter(([what]) => what === 'save');
+        expect(saves()).toEqual([]);
+        expect(strip().style.top).toBe(opening);
+        // A click on the grip of the docked bar, the pointer shaking a little
+        pointer(handle, 'pointerdown', x, parseFloat(opening) + 10);
+        pointer(handle, 'pointermove', x + 1, parseFloat(opening) + 11);
+        pointer(handle, 'pointerup', x + 1, parseFloat(opening) + 11);
+        vi.advanceTimersByTime(0);
+        expect(saves()).toEqual([]);
+        modal().remove();
+        vi.advanceTimersByTime(400);
+        expect(strip().style.top).toBe('360px');
+        // With no window to drop it on, a spot is the player's to keep
+        pointer(handle, 'pointerdown', x, 370);
+        pointer(handle, 'pointermove', x, 410);
+        pointer(handle, 'pointerup', x, 410);
+        expect(saves().map(([, , spot]) => spot.top)).toEqual([400]);
+    });
+
+    test.each([
+        [
+            'dragged by its own drag bar',
+            (bar) => {
+                pointer(bar, 'pointerdown', 500, 300);
+                pointer(bar, 'pointermove', 500, 100);
+                pointer(bar, 'pointerup', 500, 100);
+                vi.advanceTimersByTime(0);
+            },
+        ],
+        ['left where the bar allowed it', () => (modal().style.transform = 'translate(0px, -100px)')],
+    ])('a window %s is still reachable once the bar is gone', (_case, move) => {
+        // The window stands lower, and shorter, while the bar is at the top
+        HTMLElement.prototype.getBoundingClientRect.mockImplementation(function () {
+            if (this.id === 'mwi-crafting-walk-strip') return barRect;
+            if (!this.className.includes('Modal_modal__')) return rect(0, 0, 0, 0);
+            const natural = this.classList.contains('mwi-walk-clear-top') ? 100 : 30;
+            const still = this.classList.contains('mwi-walk-clear-still');
+            const y = still ? 0 : Number(this.style.transform.match(/,\s*(-?[\d.]+)px/)?.[1] || 0);
+            return rect(natural + y, natural + y + 500, 370, 650);
+        });
+        craftingPlanWalk.start([step('/a')], CRAFTING_PLAN_STARTER);
+        openWindow();
+        modal().insertAdjacentHTML('afterbegin', '<div class="Modal_modalContent__a"><h2>Craft</h2></div>');
+        draggableModals.initialized = true;
+        draggableModals._makeDraggable(modal(), modal().firstElementChild);
+        vi.advanceTimersByTime(400);
+
+        move(modal().querySelector('.mwi-drag-bar'));
+        press('stop');
+
+        expect(modal().style.transform).toBe('translate(0px, -30px)');
+        draggableModals.initialized = false;
+        draggableModals.offsets = {};
+    });
+
+    test('the bar is over a panel raised during the walk, and under a game dialog that is no action window', () => {
+        const other = document.body.appendChild(document.createElement('div'));
+        registerFloatingPanel(other);
+        craftingPlanWalk.start([step('/a')], CRAFTING_PLAN_STARTER);
+
+        for (let raise = 0; raise < 120; raise++) bringPanelToFront(other);
+
+        expect(Number(strip().style.zIndex)).toBeGreaterThan(Number(other.style.zIndex));
+        document.body.insertAdjacentHTML('beforeend', '<div class="Modal_modal__b">Buy?</div>');
+        vi.advanceTimersByTime(400);
+        expect(strip().style.zIndex).toBe('150');
+        unregisterFloatingPanel(other);
+    });
+
+    test.each([
+        ['low enough to stay on screen beside the bar', -20, 'translate(0px, -20px)'],
+        ['that would leave the screen beside the bar', -65, 'translate(0px, -40px)'],
+    ])('a window placed at an offset %s', (_case, offset, shown) => {
+        // The bar is low, so the window is shortened from below and stands higher; DM holds the saved offset on it
+        barRect = rect(700, 744, 300, 700);
+        HTMLElement.prototype.getBoundingClientRect.mockImplementation(function () {
+            if (this.id === 'mwi-crafting-walk-strip') return barRect;
+            if (!this.className.includes('Modal_modal__')) return rect(0, 0, 0, 0);
+            const natural = this.classList.contains('mwi-walk-clear-bottom') ? 40 : 90;
+            const y = Number(this.style.transform.match(/,\s*(-?[\d.]+)px/)?.[1] || 0);
+            return rect(natural + y, natural + y + 500, 370, 650);
+        });
+        craftingPlanWalk.start([step('/a')], CRAFTING_PLAN_STARTER);
+        openWindow();
+        modal().style.transform = `translate(0px, ${offset}px)`;
+        vi.advanceTimersByTime(800);
+
+        expect(modal().style.transform).toBe(shown);
+
+        press('stop');
+        expect(modal().style.transform).toBe(`translate(0px, ${offset}px)`);
+    });
+
+    test('a finished walk gives the window back at once, and the next walk takes its room again', () => {
+        craftingPlanWalk.start([step('/a')], CRAFTING_PLAN_STARTER);
+        openWindow();
+        vi.advanceTimersByTime(400);
+
+        press('skip');
+
+        expect(modal().className).toBe('Modal_modal__a');
+        // In front of whatever else floats, so Dismiss can be reached
+        expect(strip().style.zIndex).toBe('9100');
+        craftingPlanWalk.start([step('/b')], CRAFTING_PLAN_STARTER);
+        vi.advanceTimersByTime(400);
+        expect(modal().className).toContain('mwi-walk-clear-top');
+        // With the window gone the bar rests where the other panels do, not where its end line was raised to
+        modal().remove();
+        vi.advanceTimersByTime(400);
+        expect(strip().style.zIndex).toBe('9100');
+    });
+
+    test.each([
+        ['Stop', () => press('stop')],
+        ['Dismiss after the walk is complete', () => [press('skip'), press('stop')]],
+        ['turning the feature off', () => craftingPlanWalk.disable()],
+    ])('%s gives the window its full height back', (_case, end) => {
+        craftingPlanWalk.start([step('/a')], CRAFTING_PLAN_STARTER);
+        openWindow();
+        vi.advanceTimersByTime(400);
+        expect(modal().className).toContain('mwi-walk-clear-top');
+
+        end();
+        vi.advanceTimersByTime(400);
+
+        expect(strip()).toBeNull();
+        expect(modal().className).toBe('Modal_modal__a');
+        expect(modal().getAttribute('style') || '').toBe('');
+        expect(document.getElementById('mwi-walk-window-clearance')).toBeNull();
+    });
+});
+
+describe('back and forward between steps', () => {
+    const press = (role) => strip().querySelector(`[data-role="${role}"]`).click();
+    const arrow = (role) => strip().querySelector(`[data-role="${role}"]`);
+    let rowId = 0;
+    const queue = (actionHrid, maxCount = 5) =>
+        mocks.wsHandlers.get('actions_updated')({
+            endCharacterActions: [{ id: ++rowId, actionHrid, hasMaxCount: true, maxCount }],
+        });
+    /** The game redraws its panel for the opened action */
+    const panel = (actionHrid) => {
+        document.querySelector('[class*="SkillActionDetail_skillActionDetail"]')?.remove();
+        mocks.panelActionHrid = actionHrid;
+        document.body.insertAdjacentHTML(
+            'beforeend',
+            '<div class="SkillActionDetail_skillActionDetail__a"><input value="1" /></div>'
+        );
+        vi.advanceTimersByTime(200);
+        return document.querySelector('input').value;
+    };
+    const three = () => ['/a', '/b', '/c'].map((hrid, at) => ({ ...step(hrid), count: at + 5, actions: at + 5 }));
+
+    test.each([
+        ['skipped', () => press('skip'), 'Step 1 of 3: craft 5 X', '5', 'Queued ✓ craft 5 X'],
+        ['queued', () => [queue('/a'), press('next')], 'Step 1 of 3: Queued ✓ craft 5 X', '1', 'Queued ✓ 10 × X'],
+    ])('back to a %s step opens it again', (_case, leave, line, typed, afterPress) => {
+        craftingPlanWalk.start(three());
+        expect(arrow('back').disabled).toBe(true);
+        leave();
+
+        press('back');
+
+        expect(stripText()).toBe(line);
+        expect(mocks.navigatedActions.at(-1)).toBe('/a');
+        expect(panel('/a')).toBe(typed);
+        queue('/a');
+        expect(stripText()).toContain(afterPress);
+    });
+
+    test('a waiting step stays waiting while another is shown, and a row is credited to its own step', () => {
+        const [first, second] = three();
+        craftingPlanWalk.start([{ ...first, upgradeItemHrid: '/items/boot' }, second]);
+        press('forward');
+        press('back');
+        expect(stripText()).toContain('Missing 1 boot');
+        press('forward');
+        mocks.navigatedActions = [];
+        mocks.bag = [{ itemHrid: '/items/boot', itemLocationHrid: '/item_locations/inventory', count: 1 }];
+        mocks.dmHandlers.get('items_updated')();
+        expect(stripText()).toBe('Step 2 of 2: craft 6 X');
+        expect(arrow('next').hidden).toBe(true);
+        expect(mocks.navigatedActions).toEqual([]);
+
+        queue('/a');
+        expect(stripText()).toBe('Step 2 of 2: craft 6 X');
+        press('back');
+
+        expect(stripText()).toBe('Step 1 of 2: Queued ✓ craft 5 X');
+        expect(mocks.navigatedActions.at(-1)).toBe('/a');
+    });
+
+    test('forward leaves a step open, and it gets its turn before the walk ends', () => {
+        craftingPlanWalk.start(three());
+        press('forward');
+        press('forward');
+        expect(arrow('forward').disabled).toBe(true);
+        queue('/c');
+        press('next');
+        expect(stripText()).toBe('Step 1 of 3: craft 5 X');
+        press('skip');
+        expect(stripText()).toBe('Step 2 of 3: craft 6 X');
+
+        queue('/b');
+
+        expect(craftingPlanWalk.active).toBe(false);
+        expect(stripText()).toContain('X was skipped');
+        expect(arrow('arrows').style.display).toBe('none');
+    });
+
+    test('quick back and forward types only the shown step’s count, once its own panel is there', () => {
+        craftingPlanWalk.start(three());
+        press('forward');
+        press('back');
+        press('forward');
+
+        expect(panel('/a')).toBe('1');
+        expect(panel('/b')).toBe('6');
+        expect(mocks.filled).toHaveLength(1);
+    });
+
+    test('forward in a walk that plans again does not type a count that rests on the step left open', () => {
+        const [first, second] = three();
+        // The second craft uses what the first makes
+        const replan = (visited) => [first, second].filter((s) => s === first && !visited.some((v) => v.key === s.key));
+        craftingPlanWalk.start([first, second], CRAFTING_PLAN_STARTER, { replan });
+
+        press('forward');
+
+        expect(stripText()).toBe('Step 2 of 2: craft X: nothing more of it can be queued now');
+        expect(panel('/b')).toBe('1');
+    });
+
+    test('a late reply for the step left behind does not go over a count typed meanwhile', () => {
+        const [first, second] = three();
+        const replan = (visited) =>
+            [first, { ...second, count: visited.some((v) => v.done) ? 9 : 2, actions: 9 }].filter(
+                (s) => !visited.some((v) => v.key === s.key)
+            );
+        craftingPlanWalk.start([first, { ...second }], CRAFTING_PLAN_STARTER, { replan });
+        press('forward');
+        panel('/b');
+        const input = document.querySelector('[class*="SkillActionDetail_skillActionDetail"] input');
+        mocks.filled = [];
+        input.value = '4';
+
+        queue('/a');
+        vi.advanceTimersByTime(2000);
+
+        expect(stripText()).toContain('Step 2 of 2: craft 9 X');
+        expect(mocks.filled).toEqual([]);
+        expect(input.value).toBe('4');
+    });
+
+    test('a walk that plans again keeps what became of earlier steps and recounts an open one', () => {
+        const [first, second] = three();
+        const replan = (visited) =>
+            [{ ...first, count: 2, actions: 2 }, { ...second }].filter((s) => !visited.some((v) => v.key === s.key));
+        craftingPlanWalk.start([first, second], CRAFTING_PLAN_STARTER, { replan });
+        press('skip');
+
+        press('back');
+
+        expect(stripText()).toBe('Step 1 of 2: craft 2 X');
+        expect(panel('/a')).toBe('2');
     });
 });

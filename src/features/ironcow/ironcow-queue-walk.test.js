@@ -320,8 +320,8 @@ describe('the count the server kept, and opening Alchemy on the item', () => {
 
         // It was the last step: the walk ends done, with the warning still on screen
         expect(craftingPlanWalk.currentStep()).toBeNull();
-        expect(document.body.textContent).toContain('The game queued 3,000 instead of the 5,000 typed');
-        expect(document.body.textContent).toContain('the queue is short');
+        expect(document.body.textContent).toContain('3,000 queued, not the 5,000 filled in');
+        expect(document.body.textContent).toContain('later steps may run short.');
     });
 
     test('on a step that is not the last, the warning stays on the Queued state beside Next', () => {
@@ -331,7 +331,7 @@ describe('the count the server kept, and opening Alchemy on the item', () => {
 
         expect(craftingPlanWalk.currentStep().key).toBe('ironbell:forage');
         expect(document.body.textContent).toContain('Queued ✓');
-        expect(document.body.textContent).toContain('The game queued 3,000 instead of the 5,000 typed');
+        expect(document.body.textContent).toContain('3,000 queued, not the 5,000 filled in');
         expect(nextButton().hidden).toBe(false);
         expect(mocks.navigatedActions).toEqual([FORAGE_ACTION]);
     });
