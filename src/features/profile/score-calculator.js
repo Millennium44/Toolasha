@@ -173,7 +173,7 @@ export async function calculateCombatScore(profileData) {
         };
 
         // Talisman prices are read here too, before anything suspends; the maths runs after the equipment passes
-        const talismanPrices = talismanPriceInputs(profileData);
+        const talismanPrices = profileData?.profile?.slottedTalismans?.length > 0 ? talismanPriceInputs() : null;
 
         // 3. Calculate Combat Equipment Score (async - runs first)
         const combatEquipmentResult = await calculateEquipmentScore(profileData, 'combat', pricingContext);
@@ -544,11 +544,8 @@ async function calculateTalismanScore(profileData, prices) {
             .split('/')
             .pop();
         if (type !== 'combat' && type !== 'skilling') continue;
-        const grades = talisman.modifiers
-            .map((m) => m?.grade)
-            .filter((grade) => Number.isFinite(grade))
-            .sort((a, b) => b - a);
-        const worth = await talismanWorth({ grades, ...prices, pacer });
+        const worth = await worthOfTalisman(talisman, prices, pacer);
+        const { grades } = worth;
         const unpriced = !(worth.cost > 0);
         const into = result[type];
         into.score += worth.cost / 1_000_000;
@@ -571,12 +568,37 @@ async function calculateTalismanScore(profileData, prices) {
 }
 
 /**
- * The coin figures a talisman's worth is built from, read once per score.
- * @param {Object} profileData - Profile data
- * @returns {Object|null} The price half of `talismanWorth`'s input; null when there is no talisman to price
+ * One talisman's worth: the figure the score counts and the talisman tooltip shows.
+ * @param {{modifiers: Array<{grade: number}>}} talisman - A talisman record
+ * @param {Object} prices - From {@link talismanPriceInputs}
+ * @param {{run: Function}} [pacer] - Shared across one score's talismans
+ * @returns {Promise<{grades: number[], cost: number, incomplete: boolean}>} `grades` best first
  */
-function talismanPriceInputs(profileData) {
-    if (!(profileData?.profile?.slottedTalismans?.length > 0)) return null;
+async function worthOfTalisman(talisman, prices, pacer) {
+    const grades = talisman.modifiers
+        .map((m) => m?.grade)
+        .filter((grade) => Number.isFinite(grade))
+        .sort((a, b) => b - a);
+    return { grades, ...(await talismanWorth({ grades, ...prices, pacer })) };
+}
+
+/**
+ * What one talisman costs to make, for a talisman on screen (the talisman tooltip reaches this over the bundle
+ * bridge). No slot or type is needed: a chat link's record has neither an id nor a slot.
+ * @param {{modifiers: Array<{grade: number}>}} talisman - A talisman record
+ * @returns {Promise<{cost: number, incomplete: boolean}|null>} Null when nothing about it has a price
+ */
+export async function talismanCostToMake(talisman) {
+    if (!Array.isArray(talisman?.modifiers) || talisman.modifiers.length === 0) return null;
+    const { cost, incomplete } = await worthOfTalisman(talisman, talismanPriceInputs());
+    return cost > 0 ? { cost, incomplete } : null;
+}
+
+/**
+ * The coin figures a talisman's worth is built from, read once per score.
+ * @returns {Object} The price half of `talismanWorth`'s input
+ */
+function talismanPriceInputs() {
     const info = dataManager.getInitClientData()?.talismanInfo;
     const maxGrade = Number(info?.maxGrade) || 6;
     const maxLines = Number(info?.maxModifierCount) || 4;

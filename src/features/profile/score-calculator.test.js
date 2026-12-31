@@ -113,7 +113,7 @@ vi.mock('../../utils/enhancement-calculator.js', async (importOriginal) => {
     };
 });
 
-const { calculateCombatScore } = await import('./score-calculator.js');
+const { calculateCombatScore, talismanCostToMake } = await import('./score-calculator.js');
 const { TALISMAN_INFO } = await import('../../__fixtures__/talisman-reroll.js');
 const { talismanWorth } = await import('../../utils/talisman-worth.js');
 
@@ -824,6 +824,16 @@ describe('slotted talismans', () => {
 
     beforeEach(() => {
         mocks.clientData.talismanInfo = TALISMAN_INFO;
+    });
+
+    test("the tooltip's cost is the score's figure, for a chat link with neither id nor slot", async () => {
+        mocks.askPrices = PRICES;
+        const { slotIndex: _slot, ...linked } = talisman(1, [5, 4, 3, 1]);
+        const worth = await talismanCostToMake(linked);
+        const scored = await score([talisman(1, [5, 4, 3, 1])]);
+        expect(worth.cost / M).toBeCloseTo(scored.talismanCombat, 6);
+        mocks.askPrices = {};
+        expect(await talismanCostToMake(linked)).toBeNull();
     });
 
     test.each([

@@ -56,6 +56,13 @@ export function scaledLineText(hrid, grade, power, modifierDetailMap) {
     return `→ ${formatScaledValue(scaled.value, scaled.detail.isPercent === true)}`;
 }
 
+/** The worn belt's Talisman Power right now (0 without a belt) */
+export function wornTalismanPower() {
+    const initData = dataManager.getInitClientData?.();
+    const belt = dataManager.getEquipment?.()?.get(BELT_LOCATION) || null;
+    return getTalismanPower(belt, initData?.itemDetailMap, initData?.enhancementLevelTotalBonusMultiplierTable);
+}
+
 /**
  * The React key of a row: its own fiber's, else the nearest keyed fiber above it, so a key that sits on a wrapping
  * component (the row rendered by a child component keyed by the map) still counts. The climb stops at the list
@@ -182,13 +189,6 @@ class TalismanWindowValues {
         }, RENDER_DEBOUNCE_MS);
     }
 
-    /** The worn belt's Talisman Power right now (0 without a belt) */
-    currentPower() {
-        const initData = dataManager.getInitClientData?.();
-        const belt = dataManager.getEquipment?.()?.get(BELT_LOCATION) || null;
-        return getTalismanPower(belt, initData?.itemDetailMap, initData?.enhancementLevelTotalBonusMultiplierTable);
-    }
-
     render() {
         if (!this.initialized) return;
         const modal = this.watchedModal;
@@ -197,7 +197,7 @@ class TalismanWindowValues {
             return;
         }
         const modifierDetailMap = dataManager.getInitClientData?.()?.talismanModifierDetailMap;
-        const power = this.currentPower();
+        const power = wornTalismanPower();
         const rows = Array.from(modal.querySelectorAll(ROW_SELECTOR));
 
         let keys = null;

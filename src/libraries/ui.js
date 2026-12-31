@@ -175,6 +175,7 @@ import equipmentMismatchWarning from '../features/equipment/equipment-mismatch-w
 
 // The belt-scaled value beside each line of the game's talisman window
 import talismanWindowValues from '../features/equipment/talisman-window-values.js';
+import talismanTooltip from '../features/equipment/talisman-tooltip.js';
 import talismanRollButtons from '../features/equipment/talisman-roll-buttons.js';
 
 // The reroll advisor in the game's talisman window
@@ -297,6 +298,7 @@ toolashaRoot.UI = {
     combatLevelPanel,
     equipmentMismatchWarning,
     talismanWindowValues,
+    talismanTooltip,
     talismanRollButtons,
     talismanRerollAdvisor,
     combatText,

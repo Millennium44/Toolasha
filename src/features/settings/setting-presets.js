@@ -473,6 +473,7 @@ export const LEFT_OUT = {
     market_bulkSellTransmuteHint: 'child of the default-off Bulk Sell Assistant',
     skillingOptimizer_talismans: 'needs talismans the player may not have; a preset leaves it as it is',
     combatSim_talismanLineRanking: 'needs talismans the player may not have; a preset leaves it as it is',
+    talismanTooltip: 'needs talismans the player may not have; a preset leaves it as it is',
     talismanWindowValues: 'needs talismans the player may not have; a preset leaves it as it is',
     talismanRollButtonNames: 'needs talismans the player may not have; a preset leaves it as it is',
     talismanRerollAdvisor: 'needs talismans the player may not have; a preset leaves it as it is',

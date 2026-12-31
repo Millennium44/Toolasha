@@ -119,6 +119,8 @@ import chestKeyMarketButton from '../features/inventory/chest-key-market-button.
 
 // Profile (combat score)
 import combatScore from '../features/profile/combat-score.js';
+// The talisman tooltip (ui) asks the score's own talisman worth through bundle-bridge's talismanCostToMake()
+import { talismanCostToMake } from '../features/profile/score-calculator.js';
 import characterCardButton from '../features/profile/character-card-button.js';
 import eliteAchievementReminder from '../features/profile/elite-achievement-reminder.js';
 
@@ -201,6 +203,7 @@ toolashaRoot.Combat = {
     abilityDictionaryButton,
     chestKeyMarketButton,
     combatScore,
+    talismanCostToMake,
     characterCardButton,
     eliteAchievementReminder,
     combatSim,

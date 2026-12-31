@@ -5007,6 +5007,14 @@ export const settingsGroups = {
                 default: true,
                 help: 'Beside each modifier line in the talisman window, the value your worn Talisman Belt turns it into (Talisman Power included), for example +4.5% → +5.66%',
             },
+            talismanTooltip: {
+                id: 'talismanTooltip',
+                label: "Talisman tooltips: Cost to make and your belt's values",
+                type: 'checkbox',
+                default: true,
+                needsPrices: true,
+                help: 'Hovering or tapping any talisman (chat links and profiles too) adds what it costs to make, counted as the build score counts it, and beside each line the value your worn Talisman Belt turns it into.',
+            },
             talismanRollButtonNames: {
                 id: 'talismanRollButtonNames',
                 label: 'Talisman window: Clearer names on the reroll buttons',
