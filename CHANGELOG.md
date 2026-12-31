@@ -10,6 +10,18 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 A new window (Ctrl+K, "Craft Planner") for planning crafts and house rooms. Save them as targets, each item as "10 more" or "have 10", and see what to gather, what to craft in order and what else you need, based on your bag and queue. It shows no prices, so Iron Cows can use it too, and Go opens the action for you.
 
+### Craft Planner can walk your crafts
+
+"Walk what can start" opens each craft you can queue now, one press at a time, with the count filled in. New "Plan" buttons on craft pages and house rooms add a target and open the planner.
+
+### Guild shrines in the Craft Planner
+
+Add a shrine level as a Craft Planner target, from the planner or the shrine planner's new Plan button, and pick which items or tokens pay for each credit color. Credits, tokens and picked items you already hold are taken off, and the rest goes into your gather and craft lists.
+
+### Walk bar stays clear of the action window
+
+Skip and Stop can be pressed while an action window is open, on phone and desktop. Queuing more than the walk typed is no longer reported as a short queue.
+
 ### A second press for a far-off market price
 
 Selling far under the usual price, or buying far over it, now needs a second press of the game's button. The check is on by default, and you can change how far off a price has to be (20%) in Settings.
@@ -21,10 +33,6 @@ When a craft upgrades an item you are still making, the crafting walk now waits,
 ### Iron Cow plans say gather or get, not buy
 
 For Iron Cows, the crafting plan, Goal Planner and shrine planner no longer tell you to buy materials or open the marketplace. They say what to gather, and where to get the rest when that is known.
-
-### Craft Planner
-
-A new window (Ctrl+K, "Craft Planner") for planning crafts and house rooms. Save them as targets, each item as "10 more" or "have 10", and see what to gather, what to craft in order and what else you need, based on your bag and queue. It shows no prices, so Iron Cows can use it too, and Go opens the action for you.
 
 ### Compare talisman targets by gain and cost
 
