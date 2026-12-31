@@ -6,6 +6,7 @@ const game = vi.hoisted(() => ({
     actions: [],
     efficiency: null,
     skills: [],
+    listings: [],
 }));
 
 vi.mock('../../core/data-manager.js', () => ({
@@ -16,7 +17,7 @@ vi.mock('../../core/data-manager.js', () => ({
         getCurrentActions: () => game.actions,
         getActionDetails: (hrid) => game.gameData.actionDetailMap[hrid],
         getItemDetails: (hrid) => game.gameData.itemDetailMap[hrid],
-        getMarketListings: () => [],
+        getMarketListings: () => game.listings,
         getHouseRoomLevel: () => 0,
         getEquipment: () => new Map(),
         getActionDrinkSlots: () => [],
@@ -374,7 +375,8 @@ it('plans followed to their end finish every target and make nothing extra', () 
             const plan = buildCraftPlan(list, state());
             for (const entry of plan.targets) {
                 if (entry.reached !== undefined) markDone(list[entry.index].id, entry.reached)(record);
-                else if (entry.lower !== undefined) lowerStart(list[entry.index].id, entry.lower)(record);
+                else if (entry.lower !== undefined)
+                    lowerStart(list[entry.index].id, entry.lower, list[entry.index].startAt)(record);
             }
             return plan;
         };
@@ -552,6 +554,40 @@ describe('readCraftPlanState', () => {
         const target = { type: 'item', itemHrid: item('bench'), count: 1, mode: 'more', start: 1 };
         expect(buildCraftPlan([target], state).targets[0].done).toBe(false);
         expect(buildCraftPlan([{ ...target, mode: 'have' }], state).targets[0].done).toBe(true);
+    });
+
+    const bench = { itemHrid: item('bench'), count: 30, itemLocationHrid: '/item_locations/inventory' };
+    const listing = (fields) => ({
+        isSell: true,
+        itemHrid: item('bench'),
+        enhancementLevel: 0,
+        orderQuantity: 10,
+        filledQuantity: 0,
+        unclaimedItemCount: 0,
+        status: '/market_listing_status/active',
+        ...fields,
+    });
+    it.each([
+        ['enhanced to +1', [{ ...bench, enhancementLevel: 1 }], [], undefined],
+        ['listed for sale', [{ ...bench, count: 20 }], [listing({})], undefined],
+        [
+            'returned and not collected',
+            [{ ...bench, count: 20 }],
+            [listing({ unclaimedItemCount: 10, status: '/market_listing_status/expired' })],
+            undefined,
+        ],
+        ['sold in part', [{ ...bench, count: 20 }], [listing({ filledQuantity: 4 })], 26],
+    ])('lowers a start only for copies no longer owned: %s', (_case, inventory, listings, lower) => {
+        game.inventory = inventory;
+        game.actions = [];
+        game.listings = listings;
+        const target = { type: 'item', itemHrid: item('bench'), count: 1, mode: 'more', start: 30 };
+
+        const [entry] = buildCraftPlan([target], readCraftPlanState()).targets;
+
+        expect(entry.lower).toBe(lower);
+        expect(entry.done).toBe(false);
+        game.listings = [];
     });
 
     it('leaves out what the reservation ledger claims for another plan', async () => {
