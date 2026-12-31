@@ -46,6 +46,10 @@ For Iron Cows, the crafting plan, Goal Planner and shrine planner no longer tell
 
 A new window (Ctrl+K, "Craft Planner") for planning crafts and house rooms. Save them as targets, each item as "10 more" or "have 10", and see what to gather, what to craft in order and what else you need, based on your bag and queue. Go opens the action for you, and Iron Cows can use it too, without any prices.
 
+### Scroll Simulation button keeps its place
+
+On a loadout, the Scroll Simulation button no longer jumps to the left after you have opened one before. It also no longer stays behind on the loadout list.
+
 ### Compare talisman targets by gain and cost
 
 Suggest in the talisman window now also lists targets for the talisman you have open, such as "Any 3 of 8 at G3, one at G6", with the gain from your last ranking, the cost from here and the gain per 1B. Aim picks one. It also says whether a new talisman would cost less than rerolling this one.

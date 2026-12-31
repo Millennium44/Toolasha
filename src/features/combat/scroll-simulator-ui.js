@@ -367,8 +367,17 @@ const popup = new ScrollSimPopup();
 
 // ─── Loadout panel button ───────────────────────────────────────
 
+/** The panel shows a loadout or the list: put the button in its place, or take it away. */
+function placeButton(node) {
+    const panel = node.closest('[class*="LoadoutsPanel_selectedLoadout"]') || node.parentElement;
+    const navButtons = panel?.querySelector('[class*="LoadoutsPanel_navButtons"]');
+    // The game reuses this row between a loadout and the list, so a button left in it would stay on the list and
+    // come first in the next loadout
+    document.getElementById(BUTTON_ID)?.remove();
+    if (navButtons) injectButton(navButtons);
+}
+
 function injectButton(navButtons) {
-    if (document.getElementById(BUTTON_ID)) return;
     if (!config.getSetting('simulateScrollEffects')) return;
 
     // Hide for combat loadouts — scroll buffs don't apply to combat
@@ -404,11 +413,11 @@ let unregisterSettingChange = null;
 let unregisterObserver = null;
 
 function initialize() {
-    unregisterObserver = domObserver.onClass('ScrollSimulatorUI', 'LoadoutsPanel_buttonsContainer', (node) => {
-        const panel = node.closest('[class*="LoadoutsPanel_selectedLoadout"]') || node.parentElement;
-        const navButtons = panel?.querySelector('[class*="LoadoutsPanel_navButtons"]');
-        if (navButtons) injectButton(navButtons);
-    });
+    unregisterObserver = domObserver.onClass(
+        'ScrollSimulatorUI',
+        ['LoadoutsPanel_buttonsContainer', 'LoadoutsPanel_characterLoadouts'],
+        placeButton
+    );
 
     registerCommand({
         name: 'Scroll Simulator',

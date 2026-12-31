@@ -70,3 +70,37 @@ describe('a combat and a skilling loadout sharing a name', () => {
         expect(buttonFor('')).toBe(false);
     });
 });
+
+test('back to the list and into a loadout again, the button leaves the list and keeps its place', () => {
+    game.snapshots = [milking];
+    document.body.innerHTML = '<div class="LoadoutsPanel_loadoutsPanel__p"><div></div><div></div></div>';
+    const [row, body] = document.querySelector('[class*="LoadoutsPanel_loadoutsPanel"]').children;
+    const names = () => [...row.children].map((child) => child.textContent);
+    // The game keeps the row's node: it removes its own children and adds the next view's
+    const show = (rowClass, bodyClass, own) => {
+        for (const child of [...row.children]) if (child.dataset.game) child.remove();
+        row.className = rowClass;
+        body.className = bodyClass;
+        for (const [text, className] of own) {
+            const button = document.createElement('button');
+            Object.assign(button, { textContent: text, className });
+            button.dataset.game = '1';
+            row.appendChild(button);
+        }
+        game.mount(body);
+    };
+    const loadout = () =>
+        show('LoadoutsPanel_navButtons__c', 'LoadoutsPanel_buttonsContainer__d', [
+            ['View All Loadouts', 'Button_button__x'],
+            ['Delete Loadout', 'Button_button__x Button_warning__y'],
+        ]);
+
+    scrollSimulatorUI.initialize();
+    loadout();
+    expect(names()).toEqual(['View All Loadouts', 'Scroll Simulation', 'Delete Loadout']);
+    show('LoadoutsPanel_newLoadoutInputs__e', 'LoadoutsPanel_characterLoadouts__f', [['Create Loadout', '']]);
+    expect(names()).toEqual(['Create Loadout']);
+    loadout();
+    expect(names()).toEqual(['View All Loadouts', 'Scroll Simulation', 'Delete Loadout']);
+    scrollSimulatorUI.disable();
+});
