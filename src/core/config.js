@@ -1455,15 +1455,16 @@ class Config {
      *
      * Set one by one, the first save fills every id the stored map lacks from the map in hand, which by then holds
      * the values set after it: they land as defaults filled in, and lose to any other device in a sync.
-     * @param {Array<[string, *]>} changes - Setting key and value pairs
+     * @param {Array<[string, *, {typed?: boolean}=]>} changes - Setting key, value and optionally `_markTyped`'s options
      * @returns {Promise<boolean>} Whether they were all stored; false with nothing changed while no map is in hand
      */
     async setSettings(changes) {
         const known = changes.filter(([key]) => this.settingsMap[key]);
         if (known.length === 0) return changes.length === 0;
         this._noteNewDay();
-        for (const [key, value] of known) {
+        for (const [key, value, options] of known) {
             this._writeSettingField(this.settingsMap[key], value);
+            this._markTyped(this.settingsMap[key], options);
             if (this._heldSharedSettings) delete this._heldSharedSettings[key];
             this._markDirty(key);
         }

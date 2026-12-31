@@ -8,7 +8,7 @@
 
 import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
-import settingsHistory from '../../core/settings-history.js';
+import settingsHistory, { TYPED_KEY } from '../../core/settings-history.js';
 import settingsStorage from '../../core/settings-storage.js';
 import storage from '../../core/storage.js';
 import { settingsGroups } from '../../core/settings-schema.js';
@@ -236,6 +236,8 @@ export function planReturn(copy) {
                 then: describeValue(definition, usable.value),
                 nowValue: now[id],
                 value: usable.value,
+                // Undefined for a copy that records no marks: the setting's own then stays as it is
+                typed: copy.values[TYPED_KEY]?.includes(id),
                 shared: shared.has(id),
             });
         }
@@ -330,10 +332,17 @@ async function returnTo(characterId, copy, shownKey, isClosed) {
     // A setting changed while the copy saved (a sync, a click) is in neither the copy nor the list on screen
     if (!same(currentValues(), inHand)) return stop('changed');
     // No await from the checks above to the last write
-    const stored = await config.setSettings(plan.changes.map(({ id, value }) => [id, value]));
+    const stored = await config.setSettings(plan.changes.map(({ id, value, typed }) => [id, value, { typed }]));
     if (stored) {
         const after = { ...before };
-        for (const { id, value } of plan.changes) after[id] = value;
+        const marked = new Set(before[TYPED_KEY]);
+        for (const { id, value, typed } of plan.changes) {
+            after[id] = value;
+            if (typed === true) marked.add(id);
+            else if (typed === false) marked.delete(id);
+        }
+        if (marked.size > 0) after[TYPED_KEY] = [...marked].sort();
+        else delete after[TYPED_KEY];
         await settingsHistory.commitBefore(characterId, token, { after, returnedTo: copy.at });
     }
     return { status: 'done', changes: plan.changes, stored };

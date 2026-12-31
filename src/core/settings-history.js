@@ -103,12 +103,19 @@ function fingerprint(values) {
 }
 
 /**
+ * The one key of a copy's values that is not a setting id: the ids whose value the player typed (`entry.typed`), so
+ * returning to a copy brings the mark back with the value. Absent when there are none, as in every older copy.
+ */
+export const TYPED_KEY = '_typed';
+
+/**
  * Every setting's value, id to value, without credentials and without rows that hold no value.
  * @param {(id: string) => (Object|undefined)} entryOf - A setting's entry in hand
  * @returns {Object} Setting id → value, its own copy
  */
 export function valuesOf(entryOf) {
     const values = {};
+    const typed = [];
     for (const group of Object.values(settingsGroups)) {
         for (const [id, definition] of Object.entries(group.settings || {})) {
             if (LEFT_OUT_TYPES.has(definition.type)) continue;
@@ -117,8 +124,10 @@ export function valuesOf(entryOf) {
             const value = Object.hasOwn(entry, 'value') ? entry.value : entry.isTrue;
             if (value === undefined || typeof value === 'function') continue;
             values[id] = value && typeof value === 'object' ? JSON.parse(JSON.stringify(value)) : value;
+            if (entry.typed === true) typed.push(id);
         }
     }
+    if (typed.length > 0) values[TYPED_KEY] = typed.sort();
     return values;
 }
 
@@ -248,6 +257,8 @@ function commitCopy(record, token, { after, replaced = false, returnedTo } = {})
  */
 function stillHolds(copy, values) {
     const defaults = defaultValues();
+    // Marks all cleared since is a change too, and the loop below only sees what `values` holds
+    if (Object.hasOwn(copy.values, TYPED_KEY) && !Object.hasOwn(values, TYPED_KEY)) return false;
     return Object.entries(values).every(([id, value]) => {
         const then = Object.hasOwn(copy.values, id) ? copy.values[id] : defaults[id];
         return canonicalValue(then) === canonicalValue(value);
