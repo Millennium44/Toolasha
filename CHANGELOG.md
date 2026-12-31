@@ -30,6 +30,10 @@ Add a shrine level as a Craft Planner target, from the planner or the shrine pla
 
 Skip and Stop can be pressed while an action window is open, on phone and desktop. Queuing more than the walk typed is no longer reported as a short queue.
 
+### Profit/h shows what each item makes or loses
+
+Hover a Profit/h figure, or tap it on a phone, to see profit per item, items per hour, cost, tax and price, and why a faster enhancer loses more per hour at a losing price. The order-book column also updates when your gear, skills or drinks change.
+
 ### A second press for a far-off market price
 
 Selling far under the usual price, or buying far over it, now needs a second press of the game's button. The check is on by default, and you can change how far off a price has to be (20%) in Settings.
