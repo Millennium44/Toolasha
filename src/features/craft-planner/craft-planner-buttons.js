@@ -41,10 +41,12 @@ function planButton(kind, onPress) {
     return node;
 }
 
-/** What other features put after the count box; none of it belongs between the box and the button */
-const SECTIONS = '.mwi-collapsible-section, .mwi-quick-input-rows, .mwi-quick-input-btn';
+/** What never belongs between the count box and the button: other features' sections, and the game's own buttons */
+const SECTIONS =
+    '.mwi-collapsible-section, .mwi-quick-input-rows, .mwi-quick-input-btn, ' +
+    '[class*="SkillActionDetail_buttonsContainer"]';
 
-/** Whether the button still follows the count box with no Toolasha section in between */
+/** Whether the button still follows the count box with none of those in between */
 function underBox(box, node) {
     for (let next = box.nextElementSibling; next; next = next.nextElementSibling) {
         if (next === node) return true;
