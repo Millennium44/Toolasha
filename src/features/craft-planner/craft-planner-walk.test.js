@@ -49,7 +49,7 @@ const GAME = {
 vi.mock('../../core/data-manager.js', () => ({
     default: {
         characterData: {},
-        getCurrentCharacterId: () => 'c1',
+        getCurrentCharacterId: () => game.character || 'c1',
         getInitClientData: () => GAME,
         getInventory: () =>
             ['log', 'lumber'].map((name) => ({
@@ -77,7 +77,7 @@ vi.mock('../../core/data-manager.js', () => ({
 vi.mock('../../core/config.js', () => ({
     default: {
         getSetting: (key) => game.settings[key] ?? true,
-        getSettingValue: (_key, fallback) => fallback,
+        getSettingValue: (key, fallback) => game.settings[key] ?? fallback,
         Z_FLOATING_PANEL: 100,
     },
 }));
@@ -172,7 +172,16 @@ beforeEach(() => {
     vi.useFakeTimers();
     game.actions = [];
     game.opened = [];
-    Object.assign(game, { bills: [], loaded: true, settings: {}, logs: 16, typed: [], lumber: 0, estimated: false });
+    Object.assign(game, {
+        character: null,
+        bills: [],
+        loaded: true,
+        settings: {},
+        logs: 16,
+        typed: [],
+        lumber: 0,
+        estimated: false,
+    });
 });
 afterEach(() => {
     craftPlanner.disable();
@@ -180,6 +189,32 @@ afterEach(() => {
     craftingPlanWalk.disable();
     document.body.replaceChildren();
     vi.useRealTimers();
+});
+
+describe('the window on a phone, hidden for the walk', () => {
+    const shown = () => Boolean(craftPlanner.panel.panel?.isConnected) && craftPlanner.panel.isOpen();
+
+    it.each([
+        ['comes back when the walk is stopped', () => craftingPlanWalk.stop(''), true],
+        ['comes back under the end line', () => [press('Skip'), press('Skip')], true],
+        [
+            'stays closed once the player has closed it',
+            () => [craftPlanner.panel.show(), craftPlanner.panel.hide()],
+            false,
+        ],
+        ['stays closed for another character', () => (game.character = 'c2'), false],
+    ])('%s', async (_case, act, back) => {
+        game.settings = { mobileMode: 'on' };
+        await open();
+        press('▶ Walk');
+        expect(shown()).toBe(false);
+
+        act();
+        craftingPlanWalk.stop('');
+        await settle();
+
+        expect(shown()).toBe(back);
+    });
 });
 
 describe('buy or make', () => {
@@ -334,7 +369,9 @@ describe('buy or make in a walk that gathers', () => {
         expect(strip()).toContain('Step 2 of 2: craft 1 Bench');
         await queue(BENCH, 1);
 
-        expect(strip()).toContain('Queued ✓ 4 Lumber, 1 Bench. Lumber waits for Log (to buy); Bench waits for Lumber.');
+        expect(strip()).toContain(
+            'Queued ✓ 4 Lumber, 1 Bench. Lumber waits for Log (to buy); Bench can be queued once you have Lumber.'
+        );
         expect(game.opened).not.toContain(TREE);
     });
 
@@ -501,7 +538,7 @@ describe('walk what can start', () => {
             'fewer than asked',
             4,
             'Step 2 of 2: craft 1 Bench',
-            'Queued ✓ 4 Lumber, 1 Bench. More Lumber can be queued; Bench waits for Lumber.',
+            'Queued ✓ 4 Lumber, 1 Bench. More Lumber can be queued; Bench can be queued once you have Lumber.',
             ['/actions/crafting/lumber', '/actions/crafting/bench'],
         ],
         [
@@ -534,7 +571,7 @@ describe('walk what can start', () => {
             'with fewer, which is all that is counted on',
             8,
             ['craft 4 Lumber', 'craft 1 Bench'],
-            'Queued ✓ about 8 Log, 4 Lumber, 1 Bench. Lumber waits for Log; Bench waits for Lumber; more Log can',
+            'Queued ✓ about 8 Log, 4 Lumber, 1 Bench. Lumber can be queued once you have Log; Bench can be queued once you have Lumber; more Log can',
         ],
         ['with no count, which ends the walk', null, [], 'Queued ✓ Log with no count.'],
         ['not at all', 'skip', [], 'Nothing queued. Skipped: Log. Lumber waits for Log; Bench waits for Lumber.'],

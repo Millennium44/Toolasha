@@ -150,6 +150,7 @@ function stillWaiting(targets, steps, buys) {
     const plan = buildCraftPlan(targets, undefined, { skip: new Set(steps.map((step) => step.actionHrid)), buys });
     const toBuy = new Set(plan.buy.filter((row) => row.short > 0).map((row) => row.itemHrid));
     const named = new Set();
+    const done = new Set(steps.filter((step) => step.done).map((step) => step.itemName));
     const partName = (itemHrid) => {
         if (!toBuy.has(itemHrid)) return itemName(itemHrid);
         named.add(itemHrid);
@@ -164,7 +165,12 @@ function stillWaiting(targets, steps, buys) {
                 return `${name} needs ${skill} ${step.level.level}`;
             }
             if (step.behind) return `${name} is queued behind an endless action, so it will not start`;
-            if (step.waitsFor.length) return `${name} waits for ${step.waitsFor.map(partName).join(' and ')}`;
+            if (step.waitsFor.length) {
+                const parts = step.waitsFor.map(partName).join(' and ');
+                // A part this walk queued is still being made, and a craft cannot be queued before it is held
+                const coming = step.waitsFor.every((hrid) => done.has(itemName(hrid)) && !toBuy.has(hrid));
+                return coming ? `${name} can be queued once you have ${parts}` : `${name} waits for ${parts}`;
+            }
             return `more ${name} can be queued`;
         });
     const materials = [...plan.gather, ...plan.other]

@@ -1075,6 +1075,23 @@ describe('the window', () => {
         if (problem) expect(body()).toContain(problem);
     });
 
+    it('saves a typed number when the title bar is pressed, which keeps the focus', async () => {
+        save(item);
+        await open();
+        const input = amountField();
+        input.focus();
+        input.value = '15';
+
+        // The header starts a drag, so the browser leaves the focus where it was
+        const title = [...craftPlanner.panel.panel.querySelectorAll('*')].find(
+            (node) => !node.children.length && node.textContent === 'Craft Planner'
+        );
+        title.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, cancelable: true, button: 0 }));
+        await settle();
+
+        expect(stored()[0].count).toBe(15);
+    });
+
     it('leaves a number being typed through a bag change and another save, then saves it', async () => {
         save(item, target('b', { itemHrid: '/items/lumber', addedAt: 2 }));
         await open();
@@ -1142,7 +1159,7 @@ describe('the window', () => {
 
         await open();
 
-        expect(body()).toContain('TIME LEFT: what is queued');
+        expect(body()).toContain('TIME LEFT: only what is queued');
     });
 
     it('lets no wheel step a number that has the focus', async () => {

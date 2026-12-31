@@ -299,6 +299,8 @@ const craftPlanner = {
         // The close button and Escape go through this handle
         const hide = this.panel.hide;
         this.panel.hide = (options) => {
+            // Closed by the player: a walk's end does not bring it back
+            if (options?.remember !== false) this.hidForWalk = null;
             this._flushLows();
             hide(options);
         };
@@ -330,7 +332,10 @@ const craftPlanner = {
             this._touch(gear ? 0 : BAG_INTERVAL_MS, SETTLE_MS);
         });
         listen('market_listings_updated', () => this._touch(BAG_INTERVAL_MS, SETTLE_MS));
-        listen('character_switching', () => this._flushLows());
+        listen('character_switching', () => {
+            this.hidForWalk = null;
+            this._flushLows();
+        });
         listen('character_switched', () => this._reset());
         this.offs.push(onReservationsChanged(() => this._touch(BAG_INTERVAL_MS)));
         this.offs.push(onProfitPriceInputsChange(() => this._touch(BAG_INTERVAL_MS)));
@@ -344,6 +349,16 @@ const craftPlanner = {
         };
         document.addEventListener('visibilitychange', shown);
         this.offs.push(() => document.removeEventListener('visibilitychange', shown));
+        // A press that starts a drag keeps the focus, so an amount typed here would stay unsaved: leave it as a
+        // press anywhere else does
+        const dragStarted = (event) => {
+            const active = document.activeElement;
+            if (!event.defaultPrevented || !active?.dataset?.craftAmount) return;
+            if (this.panel.panel?.contains(active) && !active.contains(event.target)) active.blur();
+        };
+        document.addEventListener('pointerdown', dragStarted);
+        this.offs.push(() => document.removeEventListener('pointerdown', dragStarted));
+        this.offs.push(craftingPlanWalk.onEnd?.(() => this._reopenAfterWalk()));
         const released = () => {
             if (!this.pressing) return;
             this.pressing = false;
@@ -379,6 +394,7 @@ const craftPlanner = {
     _reset() {
         this._flushLows();
         this._endMakingWay();
+        this.hidForWalk = null;
         this.generation += 1;
         clearTimeout(this.lowTimer);
         this.lowTimer = null;
@@ -730,7 +746,20 @@ const craftPlanner = {
             this._touch(0);
             return;
         }
+        // A phone's window is hidden for the walk, and a phone has no key to call it back
+        if (isMobileMode() && this.panel?.isOpen()) this.hidForWalk = who;
         this._showActionWindow();
+    },
+
+    /** The walk is over: put back the window it hid, unless the player or a character change has moved on */
+    _reopenAfterWalk() {
+        const who = this.hidForWalk;
+        if (!who || craftingPlanWalk.active) return;
+        this.hidForWalk = null;
+        if (!this.panel || who !== dataManager.getCurrentCharacterId()) return;
+        this.panel.show({ remember: false });
+        this.panel.render();
+        clampPanelToViewport(this.panel.panel);
     },
 
     /** Keep this window from covering the action window a Go or a walk step opens */
@@ -1367,7 +1396,7 @@ const craftPlanner = {
         const heads = el('div', { display: 'flex', flexWrap: 'wrap', gap: '2px 16px', fontWeight: '600' });
         if (parts.length || time.queued || bill) box.appendChild(heads);
         // Queued work still has to run, whether or not anything else can be timed
-        if (!parts.length && time.queued) heads.appendChild(el('span', {}, 'TIME LEFT: what is queued'));
+        if (!parts.length && time.queued) heads.appendChild(el('span', {}, 'TIME LEFT: only what is queued'));
         if (parts.length) {
             const total = parts.reduce((sum, [, seconds]) => sum + seconds, 0);
             const queued = time.queued ? ' + what is queued' : '';
