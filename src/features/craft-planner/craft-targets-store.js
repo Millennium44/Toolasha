@@ -4,8 +4,8 @@
  * `{v: 1, targets: {[id]: {id, type, addedAt, pos, posAt, ...}}, removed: {[id]: removedAt}}`
  *
  * Every change is one `storage.update` of the edit onto what is stored, so two tabs or devices keep each other's
- * targets, and a removal is a tombstone so no older copy brings the target back. A target of a type this build does
- * not know is carried along untouched.
+ * targets, and a removal is a tombstone so no older copy brings the target back; only a target stamped as added after
+ * the removal (a restored backup) outlives it. A target of a type this build does not know is carried along untouched.
  */
 
 import storage from '../../core/storage.js';
@@ -28,18 +28,22 @@ const isReadable = (value) =>
  * copies of a target the one moved last wins, field by field.
  * @param {Object|null} local
  * @param {Object|null} incoming
- * @returns {Object} The record
+ * @returns {Object} The record; a stored value that cannot be read is handed back as it is
  */
 export function mergeCraftTargets(local, incoming) {
+    if (!isReadable(local)) return local;
+    if (!isReadable(incoming)) return local ? mergeCraftTargets(local, null) : incoming;
     const a = isRecord(local) ? local : {};
     const b = isRecord(incoming) ? incoming : {};
     const removed = pruneTombstones(unionTombstones(a.removed, b.removed));
     const targets = {};
     for (const id of [...new Set([...Object.keys(a.targets || {}), ...Object.keys(b.targets || {})])].sort()) {
-        if (removed[id]) continue;
         const copies = [a.targets?.[id], b.targets?.[id]].filter(isRecord);
         copies.sort((x, y) => (x.posAt || 0) - (y.posAt || 0) || JSON.stringify(x).localeCompare(JSON.stringify(y)));
-        if (copies.length) targets[id] = Object.assign({}, ...copies);
+        if (!copies.length) continue;
+        const addedAt = Math.max(...copies.map((copy) => Number(copy.addedAt) || 0));
+        if (removed[id] >= addedAt) continue;
+        targets[id] = Object.assign({}, ...copies, { addedAt });
     }
     return { ...a, ...b, v: Math.max(a.v || 1, b.v || 1), targets, removed };
 }
@@ -83,7 +87,7 @@ export const addTarget = (target) => (record) => {
 
 /** Edit: remove a target for good */
 export const removeTarget = (id) => (record) => {
-    record.removed[id] = stampAfter([record.targets[id]?.posAt]);
+    record.removed[id] = stampAfter([record.targets[id]?.addedAt, record.targets[id]?.posAt]);
     delete record.targets[id];
 };
 

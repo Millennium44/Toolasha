@@ -170,19 +170,23 @@ function artisanFor(gameData, actionType, context) {
 
 /**
  * Run the counted rows of the queue against the bag, in the order the game will: a craft whose materials are not
- * there when its turn comes is dropped and uses nothing, and an upgrade craft needs its item when it is queued.
+ * there when its turn comes is dropped and uses nothing, and an upgrade craft needs its item when it is queued. An
+ * endless gathering or combat row never ends, so nothing behind it brings anything.
  * @param {Object} gameData
  * @param {Array<Object>} actions - The queue
  * @param {Map<string, number>} held - +0 items in the bag
- * @returns {{coming: Map<string, number>, crafts: Map<Object, number>}} What the rows will add, and how many of each
- *   craft row's actions will run
+ * @returns {{coming: Map<string, number>, crafts: Map<Object, number>, behind: Array<string>}} What the rows will
+ *   add, how many of each craft row's actions will run, and the counted rows that never get a turn
  */
 function runQueue(gameData, actions, held) {
     const stock = new Map(held);
     const coming = new Map();
     const crafts = new Map();
     const move = (map, itemHrid, units) => map.set(itemHrid, (map.get(itemHrid) || 0) + units);
+    const behind = [];
+    let stopped = false;
     const add = (itemHrid, units) => {
+        if (stopped) return;
         move(stock, itemHrid, units);
         move(coming, itemHrid, units);
     };
@@ -191,8 +195,14 @@ function runQueue(gameData, actions, held) {
     for (const queued of [...actions].sort(compareActionQueueOrder)) {
         const action = gameData.actionDetailMap[queued?.actionHrid];
         const left = queued?.hasMaxCount && !queued.isDone ? queued.maxCount - queued.currentCount : 0;
-        if (!action || !(left > 0)) continue;
+        if (!action) continue;
         const gathering = GATHERING_TYPES.includes(action.type);
+        if (!queued.hasMaxCount && !queued.isDone && (gathering || action.type === '/action_types/combat')) {
+            stopped = true;
+            continue;
+        }
+        if (!(left > 0)) continue;
+        if (stopped) behind.push(queued.actionHrid);
         const upgrade = action.upgradeItemHrid;
         if (!gathering && !action.inputItems?.length && !upgrade) continue;
 
@@ -235,7 +245,7 @@ function runQueue(gameData, actions, held) {
         for (const [itemHrid, units] of perCraft) move(stock, itemHrid, -units * count);
         for (const output of count > 0 ? action.outputItems || [] : []) add(output.itemHrid, count * output.count);
     }
-    return { coming, crafts };
+    return { coming, crafts, behind };
 }
 
 /**
@@ -253,7 +263,7 @@ export function readCraftPlanState() {
         if (row.enhancementLevel > 0 || (row.itemLocationHrid && row.itemLocationHrid !== INVENTORY_LOCATION)) continue;
         held.set(row.itemHrid, (held.get(row.itemHrid) || 0) + (row.count || 0));
     }
-    const { coming, crafts } = runQueue(gameData, actions, held);
+    const { coming, crafts, behind } = runQueue(gameData, actions, held);
     const use = calculateQueuedMaterialsForAction(null, {
         artisanMode: ARTISAN_MATERIAL_MODE.WORST_CASE,
         craftsOf: (row, left) => crafts.get(row) ?? left,
@@ -284,6 +294,7 @@ export function readCraftPlanState() {
         coming,
         bought,
         endless: endlessRows.map((row) => row.actionHrid),
+        behind,
         endlessInputs: unlimitedRowInputs(),
         houseLevel: (roomHrid) => (loaded ? dataManager.getHouseRoomLevel(roomHrid) : null),
         eligibility: (action) => actionStartEligibility(action),
@@ -440,6 +451,16 @@ function plan(targets, state) {
     const onWay = new Map(
         [...coming].map(([hrid, units]) => [hrid, Math.max(0, units - (state.bought?.get(hrid) || 0))])
     );
+    // Bought and unclaimed units are part of `coming`, and are taken from it first
+    const uncollected = new Map(state.bought);
+    const collecting = (itemHrid, units) => {
+        const bought = Math.min(uncollected.get(itemHrid) || 0, units);
+        uncollected.set(itemHrid, (uncollected.get(itemHrid) || 0) - bought);
+        return bought;
+    };
+    // What targets take for themselves, which no craft below them may be offered
+    const drawnHeld = new Map();
+    const drawnLater = new Map();
     /** Take up to `units` from the bag, then from what the queue will bring */
     const take = (itemHrid, units) => {
         const held = Math.min(bag.get(itemHrid) || 0, units);
@@ -451,7 +472,7 @@ function plan(targets, state) {
 
     const rows = new Map();
     const rowOf = (itemHrid) => {
-        if (!rows.has(itemHrid)) rows.set(itemHrid, { itemHrid, need: 0, have: 0, coming: 0, short: 0 });
+        if (!rows.has(itemHrid)) rows.set(itemHrid, { itemHrid, need: 0, have: 0, coming: 0, collect: 0, short: 0 });
         return rows.get(itemHrid);
     };
     const craftOf = (key) => {
@@ -470,7 +491,7 @@ function plan(targets, state) {
 
     const steps = new Map();
     const usedBy = new Map();
-    const result = { ...empty, ready: true, endless: state.endless };
+    const result = { ...empty, ready: true, endless: state.endless, behind: state.behind || [] };
 
     const plannedLevels = new Map();
 
@@ -489,6 +510,7 @@ function plan(targets, state) {
             row.need += units;
             row.have += held;
             row.coming += later;
+            row.collect += collecting(itemHrid, later);
             row.short += units - held - later;
             if (units > held + later) covered = false;
         };
@@ -503,9 +525,17 @@ function plan(targets, state) {
                     const row = rowOf(itemHrid);
                     row.need += queued;
                     row.coming += queued;
+                    row.collect += collecting(itemHrid, queued);
                 }
             }
             roots.push([MORE + itemHrid, count - queued]);
+        }
+
+        for (const [itemHrid, units] of asked.roots) {
+            const held = Math.min(bag.get(itemHrid) || 0, units);
+            drawnHeld.set(itemHrid, (drawnHeld.get(itemHrid) || 0) + held);
+            const later = Math.min(coming.get(itemHrid) || 0, units - held);
+            drawnLater.set(itemHrid, (drawnLater.get(itemHrid) || 0) + later);
         }
 
         const expanded = expandCrafts(roots, {
@@ -558,6 +588,10 @@ function plan(targets, state) {
 
     // Each step takes its parts before the next one looks. `startStock` is the bag alone; `onWay` is what queued
     // rows and the steps above will have made by the time a craft queued now gets its turn
+    for (const [itemHrid, units] of drawnHeld) startStock.set(itemHrid, (startStock.get(itemHrid) || 0) - units);
+    for (const [itemHrid, units] of drawnLater) {
+        onWay.set(itemHrid, Math.max(0, (onWay.get(itemHrid) || 0) - units));
+    }
     const queueStock = new Map(startStock);
     for (const step of leavesFirst(steps)) {
         const { action } = step;

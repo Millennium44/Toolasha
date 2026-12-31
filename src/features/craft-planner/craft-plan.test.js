@@ -261,6 +261,20 @@ describe('buildCraftPlan', () => {
     });
 });
 
+it('offers no craft the stock a target above takes for itself', () => {
+    const plan = buildCraftPlan([shed, more('bench', 1)], stateOf({ bag: { lumber: 10, coin: 100 } }));
+
+    expect(summary(plan).steps).toEqual(['lumber 4/0/0', 'bench 1/0/0']);
+});
+
+it('tells bought units to collect from queued ones', () => {
+    const state = { ...stateOf({ coming: { log: 7 } }), bought: new Map([[item('log'), 5]]) };
+
+    const plan = buildCraftPlan([more('lumber', 10)], state);
+
+    expect(plan.gather[0]).toMatchObject({ coming: 7, collect: 5 });
+});
+
 it('shows unreadable figures as unknown', () => {
     const state = { ...stateOf(), artisanBonus: () => null, gatherRate: () => null };
 
@@ -364,6 +378,19 @@ describe('readCraftPlanState', () => {
         game.actions = [row('/actions/crafting/vise', 1, { maxCount: 1, primaryItemHash })];
 
         expect(readCraftPlanState().coming.get(item('vise'))).toBe(1);
+    });
+
+    it('counts nothing behind a gathering row that never ends', () => {
+        game.inventory = [];
+        game.actions = [
+            row('/actions/woodcutting/tree', 1, { hasMaxCount: false }),
+            row('/actions/woodcutting/tree', 2),
+        ];
+
+        const state = readCraftPlanState();
+
+        expect(state.coming.get(item('log'))).toBeUndefined();
+        expect(buildCraftPlan([more('lumber', 1)], state).behind).toEqual(['/actions/woodcutting/tree']);
     });
 
     it('leaves out what the reservation ledger claims for another plan', async () => {

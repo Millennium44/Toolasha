@@ -105,6 +105,8 @@ const craftPlanner = {
     generation: 0,
     timer: null,
     timerDue: 0,
+    /** Targets whose save failed, by character: kept until saved, removed or the page closes */
+    unsavedBy: new Map(),
 
     initialize() {
         if (this.panel || !config.getSetting(CRAFT_PLANNER_SETTING)) return;
@@ -149,6 +151,15 @@ const craftPlanner = {
         };
         document.addEventListener('visibilitychange', shown);
         this.offs.push(() => document.removeEventListener('visibilitychange', shown));
+        const released = () => {
+            if (!this.pressing) return;
+            this.pressing = false;
+            if (this.stale) this._touch(0);
+        };
+        for (const event of ['pointerup', 'pointercancel']) {
+            document.addEventListener(event, released, true);
+            this.offs.push(() => document.removeEventListener(event, released, true));
+        }
     },
 
     disable() {
@@ -168,12 +179,13 @@ const craftPlanner = {
         this.owner = null;
         this.record = null;
         this.loadState = 'none';
-        this.unsaved = new Map();
         this.message = null;
         this.form = emptyForm();
         this.addOpen = false;
         this.targetsOpen = false;
         this.stale = false;
+        this.reread = false;
+        this.pressing = false;
         this.lastBuilt = 0;
         this.planEl = null;
     },
@@ -205,7 +217,8 @@ const craftPlanner = {
 
     /** Replace the lists alone, keeping the form, the scroll position and the focused button */
     _redrawPlan() {
-        if (document.hidden) {
+        // A list replaced under a press would swallow the click
+        if (document.hidden || this.pressing) {
             this.stale = true;
             return;
         }
@@ -221,10 +234,12 @@ const craftPlanner = {
     },
 
     _onWrite({ storeName, keys, origin } = {}) {
-        if (origin === 'local' || this.loadState !== 'loaded') return;
+        if (origin === 'local' || (this.loadState !== 'loaded' && this.loadState !== 'loading')) return;
         if (storeName && storeName !== 'settings') return;
         if (keys && !keys.includes(`${CRAFT_TARGETS_KEY}_${this.owner}`)) return;
-        if (this._visible()) this._load({ quiet: true });
+        // The load in flight may have read before this write: read again once it is done
+        if (this.loadState === 'loading') this.reread = true;
+        else if (this._visible()) this._load({ quiet: true });
         else this.loadState = 'none';
     },
 
@@ -249,22 +264,30 @@ const craftPlanner = {
             this.record = record;
             this.loadState = 'loaded';
         }
-        this.panel?.render();
+        // A reread changes the lists alone, which waits for a hidden tab and for a press to end
+        if (quiet) this._touch(0);
+        else this.panel?.render();
+        if (this.reread) {
+            this.reread = false;
+            if (this.loadState === 'loaded') this._load({ quiet: true });
+        }
     },
 
     /** Save one edit, along with any target whose save failed before */
     async _change(edit, added = null) {
         const who = this.owner;
         const generation = this.generation;
-        const edits = [...this.unsaved.values()].map(addTarget);
-        const record = await changeCraftTargets(who, ...edits, edit);
+        const unsaved = this._unsaved(who);
+        const carried = [...unsaved.values()];
+        const record = await changeCraftTargets(who, ...carried.map(addTarget), edit);
+        // Settled before the character check: a save that failed must not lose its target to a switch
+        if (record) for (const target of carried) unsaved.delete(target.id);
+        else if (added) unsaved.set(added.id, added);
         if (generation !== this.generation || who !== dataManager.getCurrentCharacterId()) return;
         if (record) {
             this.record = record;
-            this.unsaved.clear();
             this.message = null;
         } else {
-            if (added) this.unsaved.set(added.id, added);
             this.message = added
                 ? 'Not saved: storage could not be written. The target stays here until this page closes.'
                 : 'Not saved: storage could not be written. Nothing was changed.';
@@ -272,9 +295,14 @@ const craftPlanner = {
         this.panel?.render();
     },
 
+    _unsaved(characterId) {
+        if (!this.unsavedBy.has(characterId)) this.unsavedBy.set(characterId, new Map());
+        return this.unsavedBy.get(characterId);
+    },
+
     _targets() {
         // A write that answered failure can still land: what the record holds is saved
-        const unsaved = [...this.unsaved.values()]
+        const unsaved = [...this._unsaved(this.owner).values()]
             .filter((target) => !this.record?.targets[target.id])
             .map((target) => ({ ...target, unsaved: true }));
         return [...shownTargets(this.record), ...unsaved];
@@ -472,6 +500,7 @@ const craftPlanner = {
         this.lastBuilt = Date.now();
         this.builtVersion = dataManager.getBuffStateVersion?.();
         this.stale = false;
+        box.addEventListener('pointerdown', () => (this.pressing = true));
         const targets = this._targets();
         if (!targets.length) {
             box.appendChild(panelNote('No targets yet. Add an item or a house room above.'));
@@ -537,7 +566,7 @@ const craftPlanner = {
             const remove = button(
                 '✕',
                 () => {
-                    if (this.unsaved.delete(target.id)) this.panel?.render();
+                    if (this._unsaved(this.owner).delete(target.id)) this.panel?.render();
                     else this._change(removeTarget(target.id));
                 },
                 { key: `remove-${target.id}`, title: 'Remove' }
@@ -591,7 +620,14 @@ const craftPlanner = {
             parent.appendChild(row);
         };
         const counts = (row) => `${amount(row.have)} / ${amount(row.need)}`;
-        const queued = (row) => (row.coming > 0 ? `+${amount(row.coming)} queued` : '');
+        const onTheWay = (row) => {
+            const queued = row.coming - (row.collect || 0);
+            return [
+                queued > 0 ? `+${amount(queued)} queued` : '',
+                row.collect > 0 ? `+${amount(row.collect)} to collect` : '',
+                row.endlessUse ? 'an endless action uses this' : '',
+            ];
+        };
 
         if (plan.gather.length) {
             const list = section('GATHER (have / need)');
@@ -605,7 +641,7 @@ const craftPlanner = {
                     }
                 }
                 const open = row.short > 0 && !row.level ? row.actionHrid : null;
-                line(list, row.itemHrid, [nameOf(row.itemHrid), counts(row)], [queued(row), state], open);
+                line(list, row.itemHrid, [nameOf(row.itemHrid), counts(row)], [...onTheWay(row), state], open);
             }
         }
         if (plan.steps.length) {
@@ -640,12 +676,16 @@ const craftPlanner = {
                     list,
                     row.itemHrid,
                     [nameOf(row.itemHrid), counts(row)],
-                    [queued(row), row.short > 0 ? from : 'ok']
+                    [...onTheWay(row), row.short > 0 ? from : 'ok']
                 );
             }
         }
         if (!plan.gather.length && !plan.steps.length && !plan.other.length && !plan.unknown.length) {
             box.appendChild(panelNote('Nothing to gather or craft: your bag and queue cover these targets.'));
+        }
+        if (plan.behind?.length) {
+            const names = [...new Set(plan.behind.map((hrid) => gameData.actionDetailMap[hrid]?.name || hrid))];
+            box.appendChild(panelNote(`Behind an endless action, so not counted: ${names.join(', ')}.`));
         }
         if (plan.endless.length) {
             const names = [...new Set(plan.endless.map((hrid) => gameData.actionDetailMap[hrid]?.name || hrid))];
