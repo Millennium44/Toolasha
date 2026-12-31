@@ -389,7 +389,8 @@ const craftPlanner = {
         const found = saved();
         this.shownId = found?.id || null;
         // Its count or level is left as it was, which the press would otherwise not show
-        if (found && found.id !== addedId) this.notice = `Already planned: ${this._askText(found)}. Change it here.`;
+        if (found && found.id !== addedId)
+            this.notice = `Already planned: ${this._askText(found)}. To change it, remove it and add it again.`;
         this.targetsOpen = true;
         this.panel.render();
         this.panel.panel

@@ -175,7 +175,7 @@ describe('a press on what is saved already', () => {
         await settle();
 
         expect(targets()).toHaveLength(1);
-        expect(note()).toBe('Already planned: 3 more. Change it here.');
+        expect(note()).toBe('Already planned: 3 more. To change it, remove it and add it again.');
         craftPlanner.panel.panel.querySelector('[data-craft-target]').click();
         expect(note()).toBeUndefined();
     });
