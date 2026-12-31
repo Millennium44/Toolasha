@@ -1179,7 +1179,7 @@ class CraftingPlanWalk {
                 if (input !== lastInput || written !== figure()) writes = 0;
                 written = figure();
                 const differs = input !== lastInput || input.value !== figure();
-                if (!step.nothingNow && differs && writes < COUNT_WRITES_PER_BOX) {
+                if (!step.nothingNow && !step.waiting && differs && writes < COUNT_WRITES_PER_BOX) {
                     writes++;
                     setReactInputValue(input, step.actions, { focus: false });
                 }
@@ -1440,9 +1440,13 @@ class CraftingPlanWalk {
         const step = this.currentStep();
         if (!this.replan || !step?.visited || step.done || step.kind !== 'craft') return;
         const before = `${step.count}|${step.actions}|${step.nothingNow}`;
+        const hadNothing = Boolean(step.nothingNow);
         this._recount(step);
         if (before === `${step.count}|${step.actions}|${step.nothingNow}`) return;
         step.countFilled = false;
+        // As on showing it: nothing is typed while the upgrade item is not in the bag
+        if (step.nothingNow) step.waiting = false;
+        else if (hadNothing && !upgradeHeld(step)) step.waiting = true;
         if (this._fillStep !== step && !step.nothingNow && !step.waiting && !step.playerEdited) {
             this._fillCleanup?.();
             this._prefillSoon(step);
