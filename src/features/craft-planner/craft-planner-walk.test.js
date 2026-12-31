@@ -489,6 +489,20 @@ describe('walk what can start', () => {
         expect(await box()).toBe('17');
     });
 
+    it('works the shown step out again when the reply for the one left behind arrives late', async () => {
+        await open();
+        press('▶ Walk what can start (2)');
+        press('›');
+        expect(strip()).toContain('craft Bench: nothing more of it can be queued now');
+        expect(await box()).toBe('1');
+
+        await queue(LUMBER, 8);
+        await vi.advanceTimersByTimeAsync(2000);
+
+        expect(strip()).toContain('Step 2 of 2: craft 2 Bench');
+        expect(document.querySelector('[class*="SkillActionDetail_skillActionDetail"] input').value).toBe('2');
+    });
+
     it('counts an open gathering step again after crafts were queued', async () => {
         await walkFromEight();
         press('›');

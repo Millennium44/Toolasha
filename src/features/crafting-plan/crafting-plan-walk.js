@@ -518,6 +518,8 @@ class CraftingPlanWalk {
         this.index = 0;
         /** The farthest step shown so far: every step up to it has been visited */
         this.reached = 0;
+        /** Ids of the gathering rows already taken as a material step's */
+        this.claimedRows = new Set();
         this.active = false;
         /** What the inventory must reach before a buy step is satisfied */
         this.buyTarget = 0;
@@ -719,7 +721,10 @@ class CraftingPlanWalk {
         if (!this.active) return;
         const step = this.currentStep();
         // Left undone on purpose: said at the end, because it is not queued. A gather already queued is
-        const queued = step?.sourceActionHrid && this._queuedIdsFor(step.sourceActionHrid).size > 0;
+        const queued =
+            step?.sourceActionHrid &&
+            (step.gatherQueued ||
+                [...this._queuedIdsFor(step.sourceActionHrid)].some((id) => !this.claimedRows.has(id)));
         if (step && !step.done) {
             if (queued) step.passed = true;
             else step.skipped = true;
@@ -789,6 +794,7 @@ class CraftingPlanWalk {
         this.steps = [];
         this.index = 0;
         this.reached = 0;
+        this.claimedRows = new Set();
         this.buyTarget = 0;
         this.queuedBefore = new Set();
         this._alchemyTickNow = null;
@@ -917,6 +923,8 @@ class CraftingPlanWalk {
             }
         }
         navigateToAction(step.actionHrid);
+        // A count may come to it while it is shown, and must not go over one typed meanwhile
+        if (!step.done) this._watchTyping(step);
     }
 
     /**
@@ -929,7 +937,9 @@ class CraftingPlanWalk {
             if (!cannotBuy()) navigateToMarketplace(step.itemHrid);
             return;
         }
-        const added = [...this._queuedIdsFor(step.sourceActionHrid)].some((id) => !step.sourceQueuedBefore.has(id));
+        const added = [...this._queuedIdsFor(step.sourceActionHrid)].some(
+            (id) => !step.sourceQueuedBefore.has(id) && !this.claimedRows.has(id)
+        );
         step.alreadyQueued = Boolean(step.gatherQueued || added);
         navigateToAction(step.sourceActionHrid);
         if (!step.done && !step.alreadyQueued) this._prefillSoon(step);
@@ -989,10 +999,7 @@ class CraftingPlanWalk {
         const line = `Skipped ${step.itemName}: get it yourself${from}.`;
         step.skipped = true;
         step.unopenable = true;
-        const next = this.steps[this.index + 1];
-        if (next) next.lead = [step.lead, line].filter(Boolean).join(' ');
-        else this.finalNote = [step.lead, line, this.finalNote].filter(Boolean).join(' ');
-        this._advance();
+        this._advance([step.lead, line].filter(Boolean).join(' '));
         return false;
     }
 
@@ -1097,22 +1104,16 @@ class CraftingPlanWalk {
      */
     _prefillSoon(step) {
         if (!(step.actions > 0)) return;
-        const figure = String(step.actions);
+        // Read each time: a late reply for another step can change it while this one is shown
+        const figure = () => String(step.actions);
         let retries = 0;
         let lastInput = null;
         let writes = 0;
+        let written = null;
         // The value in the box when last looked at (after our write): any other change is not ours
         let observed = null;
         step.countFilled = false;
-        step.playerEdited = false;
-
-        // The player typing in the count box is theirs: a trusted input event there ends our filling for
-        // good. (Our own writes are synthetic, so they never count as the player's.)
-        const onInput = (event) => {
-            if (event.isTrusted && event.target?.closest?.('[class*="maxActionCountInput"]')) step.playerEdited = true;
-        };
-        document.addEventListener('input', onInput, true);
-        this._fillCleanup = () => document.removeEventListener('input', onInput, true);
+        this._watchTyping(step);
 
         const setFilled = (value) => {
             if (step.countFilled === value) return;
@@ -1121,7 +1122,7 @@ class CraftingPlanWalk {
         };
 
         const tryFill = () => {
-            if (!this.active || this.steps[this.index] !== step || step.done) return;
+            if (!this.active || this.steps[this.index] !== step || step.done || step.nothingNow) return;
 
             let input = null;
             if (step.alchemyType) {
@@ -1149,20 +1150,21 @@ class CraftingPlanWalk {
                 step.playerEdited = true;
             }
             if (input && step.playerEdited) {
-                setFilled(input.value === figure);
+                setFilled(input.value === figure());
                 return;
             }
             if (input && !step.playerEdited) {
                 // Written through React's own setter, and again whenever the box is a new element (the form
                 // remounted) or no longer shows the figure; then read back: "filled" is only said if it shows it
-                if (input !== lastInput) writes = 0;
-                if ((input !== lastInput || input.value !== figure) && writes < COUNT_WRITES_PER_BOX) {
+                if (input !== lastInput || written !== figure()) writes = 0;
+                written = figure();
+                if ((input !== lastInput || input.value !== figure()) && writes < COUNT_WRITES_PER_BOX) {
                     writes++;
                     setReactInputValue(input, step.actions, { focus: false });
                 }
                 lastInput = input;
                 observed = input.value;
-                setFilled(input.value === figure);
+                setFilled(input.value === figure());
             } else if (!input) {
                 lastInput = null;
                 setFilled(false);
@@ -1181,6 +1183,21 @@ class CraftingPlanWalk {
         };
 
         this.timerRegistry.scheduleTimeout(tryFill, NAV_SETTLE_MS);
+    }
+
+    /**
+     * The player typing in the count box is theirs: a trusted input event there ends our filling for good. (Our own
+     * writes are synthetic, so they never count as the player's.)
+     * @param {Object} step
+     * @private
+     */
+    _watchTyping(step) {
+        step.playerEdited = false;
+        const onInput = (event) => {
+            if (event.isTrusted && event.target?.closest?.('[class*="maxActionCountInput"]')) step.playerEdited = true;
+        };
+        document.addEventListener('input', onInput, true);
+        this._fillCleanup = () => document.removeEventListener('input', onInput, true);
     }
 
     /**
@@ -1232,10 +1249,17 @@ class CraftingPlanWalk {
         if (!Array.isArray(rows)) return;
 
         const others = this.steps.slice(0, this.reached + 1).filter((other) => other !== step && other.visited);
-        for (const gather of [step, ...others].filter((other) => other.sourceActionHrid)) {
-            const added = (row) =>
-                row?.actionHrid === gather.sourceActionHrid && !gather.sourceQueuedBefore?.has(row.id);
-            if (rows.some(added)) gather.gatherQueued = true;
+        // Each row is one material step's, the shown one first: several can share a gathering spot
+        for (const gather of [step, ...others].filter((other) => other.sourceActionHrid && !other.done)) {
+            const added = rows.find(
+                (row) =>
+                    row?.actionHrid === gather.sourceActionHrid &&
+                    !gather.sourceQueuedBefore?.has(row.id) &&
+                    !this.claimedRows.has(row.id)
+            );
+            if (!added) continue;
+            gather.gatherQueued = true;
+            this.claimedRows.add(added.id);
         }
 
         const crafts = [step, ...others.filter(isOpen), ...others.filter((other) => !isOpen(other))];
@@ -1373,6 +1397,7 @@ class CraftingPlanWalk {
             step.unseenWarn = true;
         }
         this._replanRest();
+        if (!shown) this._refreshShown();
         // A skipped step being looked at again is open until the player moves on
         const open = (other, at) => isOpen(other) || (!shown && at === this.index && !other.done);
         if (!this.steps.some(open)) {
@@ -1381,6 +1406,26 @@ class CraftingPlanWalk {
         }
         if (shown) this._armIdleTimeout();
         this._render();
+    }
+
+    /**
+     * Another step was queued while this one is shown, so a walk that plans again works its count out once more. A
+     * running fill takes the new figure by itself; a step that had nothing to type starts one.
+     * @private
+     */
+    _refreshShown() {
+        const step = this.currentStep();
+        if (!this.replan || !step?.visited || step.done || step.kind !== 'craft') return;
+        const before = `${step.count}|${step.actions}|${step.nothingNow}`;
+        const hadNothing = Boolean(step.nothingNow);
+        this._recount(step);
+        if (before === `${step.count}|${step.actions}|${step.nothingNow}`) return;
+        step.countFilled = false;
+        if (hadNothing && !step.nothingNow && !step.waiting && !step.playerEdited) {
+            this._fillCleanup?.();
+            this._prefillSoon(step);
+        }
+        this._armIdleTimeout();
     }
 
     /** The warnings the end line keeps: the last step's, and those of steps credited while not shown. @private */
@@ -1445,19 +1490,22 @@ class CraftingPlanWalk {
 
     /**
      * Go to the next step still open: the first after this one, else the first before it. With none the walk ends.
+     * @param {string} [lead] - Said before the line of the step gone to, or with the end line
      * @private
      */
-    _advance() {
+    _advance(lead = '') {
         this._leave();
         this._replanRest();
         const left = this.steps[this.index];
         let next = this.steps.findIndex((step, at) => at > this.index && isOpen(step));
         if (next < 0) next = this.steps.findIndex((step, at) => at < this.index && isOpen(step));
         if (next < 0) {
+            if (lead) this.finalNote = [lead, this.finalNote].filter(Boolean).join(' ');
             // A step queued short keeps its warning in the end line
             this.stop(this._endMessage(this._endWarn(left)));
             return;
         }
+        if (lead) this.steps[next].lead = [lead, this.steps[next].lead].filter(Boolean).join(' ');
         this.index = next;
         this._runStep();
     }
@@ -1486,11 +1534,12 @@ class CraftingPlanWalk {
      * @private
      */
     _armIdleTimeout() {
-        this.timerRegistry.scheduleTimeout(() => {
+        this.timerRegistry.cancelTimeout(this._idleTimer);
+        this._idleTimer = this.timerRegistry.scheduleTimeout(() => {
             // A long craft is not a player who walked away: the walk waits for the queue before counting again
             const current = this.steps[this.index];
             const waitingOnQueue = [current, ...this.steps.slice(0, this.reached + 1)].some(
-                (step) => step?.waiting && !step.done && waitingLine(step).startsWith('Waiting')
+                (step) => step && isOpen(step) && step.waiting && waitingLine(step).startsWith('Waiting')
             );
             if (waitingOnQueue || this._hasStepQueued()) this._armIdleTimeout();
             else this.stop('The walk ended after a long wait on one step.');
@@ -1557,8 +1606,8 @@ class CraftingPlanWalk {
         arrows.dataset.role = 'arrows';
         arrows.style.cssText = 'display: none; gap: 4px; flex-shrink: 0;';
         for (const [role, glyph, name, onClick] of [
-            ['back', '‹', 'Previous step', () => this.back()],
-            ['forward', '›', 'Next step', () => this.forward()],
+            ['back', '‹', 'Go to the previous step', () => this.back()],
+            ['forward', '›', 'Go to the next step, leaving this one open', () => this.forward()],
         ]) {
             const arrow = this._stripButton(glyph, onClick);
             arrow.dataset.role = role;
