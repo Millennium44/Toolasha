@@ -29,7 +29,14 @@ const ui = vi.hoisted(() => {
     return { combat: make(), lab: make(), commands: {} };
 });
 
-vi.mock('../../core/config.js', () => ({ default: { getSetting: () => true, getSettingValue: () => true } }));
+vi.mock('../../core/config.js', () => ({
+    default: {
+        getSetting: () => true,
+        getSettingValue: () => true,
+        onSettingChange: () => {},
+        offSettingChange: () => {},
+    },
+}));
 vi.mock('../../core/dom-observer.js', () => ({ default: { onClass: () => () => {}, onReady: () => () => {} } }));
 vi.mock('./combat-sim-ui.js', () => ({ default: ui.combat }));
 vi.mock('./lab-sim-ui.js', () => ({ default: ui.lab }));
