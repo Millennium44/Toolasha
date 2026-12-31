@@ -1379,8 +1379,11 @@ function planEquipmentGoal(goal, context) {
         }
     }
 
+    // Iron Cow: nothing is bought, so the steps say what to get and charge no market price
+    const noMarket = ask(context, 'noMarket', [], false) === true;
+
     if (!haveBase) {
-        const costKnown = acquisition != null && Number.isFinite(acquisition.totalCost);
+        const costKnown = acquisition != null && (noMarket || Number.isFinite(acquisition.totalCost));
         const cost = costKnown ? num(acquisition.totalCost) : 0;
         const strategy = acquisition?.strategy === 'craft' ? 'Craft' : 'Buy';
         const rival =
@@ -1396,9 +1399,12 @@ function planEquipmentGoal(goal, context) {
             makeStep({
                 id: 'base',
                 kind: 'acquire',
-                description: costKnown
-                    ? `${strategy} ${name} for ${coins(cost)} — ${rival}`
-                    : `Acquire ${name} — cost unknown`,
+                description: noMarket
+                    ? `${strategy === 'Craft' ? 'Craft' : acquisition?.getVerb || 'Get'} ${name}` +
+                      (strategy !== 'Craft' && acquisition?.where ? ` (${acquisition.where})` : '')
+                    : costKnown
+                      ? `${strategy} ${name} for ${coins(cost)} — ${rival}`
+                      : `Acquire ${name} — cost unknown`,
                 goldDelta: -cost,
                 costKnown,
                 timeHours: costKnown ? num(acquisition?.timeHours) : null,
@@ -1439,8 +1445,9 @@ function planEquipmentGoal(goal, context) {
         const unpricedInputs = remainingBill.filter(
             (line) => line.count > 0 && (!(num(line.unitPrice) > 0) || line.partial === true)
         );
-        const runCostKnown = run != null && Number.isFinite(run.totalCost) && unpricedInputs.length === 0;
-        if (unpricedInputs.length) {
+        const runCostKnown =
+            run != null && (noMarket || (Number.isFinite(run.totalCost) && unpricedInputs.length === 0));
+        if (unpricedInputs.length && !noMarket) {
             warnings.push(
                 `${name} needs ${unpricedInputs.length} enhancement input price${unpricedInputs.length === 1 ? '' : 's'} that could not be read.`
             );
@@ -1455,7 +1462,11 @@ function planEquipmentGoal(goal, context) {
                 ? run.primaryBaseCost
                 : num(billBasePrice)
             : num(run?.baseCost);
-        const runCost = run && Number.isFinite(run.totalCost) ? Math.max(0, num(run.totalCost) - primaryBasePrice) : 0;
+        let runCost = run && Number.isFinite(run.totalCost) ? Math.max(0, num(run.totalCost) - primaryBasePrice) : 0;
+        // Only the coins the attempts charge are a spend when the materials cannot be bought
+        if (noMarket) {
+            runCost = remainingBill.reduce((sum, line) => sum + (line.itemHrid === COIN_HRID ? num(line.count) : 0), 0);
+        }
         const bill = enhancementShoppingList(run, itemHrid);
         steps.push(
             makeStep({
@@ -1463,7 +1474,7 @@ function planEquipmentGoal(goal, context) {
                 kind: 'enhance',
                 description: runCostKnown
                     ? `Enhance ${name} +${startLevel} → +${target} — ${Math.round(num(run.attempts))} attempts, ` +
-                      `${coins(runCost)} in materials${run.protectFrom > 0 ? ` (protect from +${run.protectFrom})` : ''}`
+                      `${coins(runCost)} in ${noMarket ? 'coins' : 'materials'}${run.protectFrom > 0 ? ` (protect from +${run.protectFrom})` : ''}`
                     : `Enhance ${name} +${startLevel} → +${target} — cost unknown`,
                 goldDelta: -runCost,
                 costKnown: runCostKnown,
@@ -1926,9 +1937,11 @@ function planHouseGoal(goal, context) {
             })
             .filter((material) => material.missing > 0);
 
-        const missingValue = shortfall.reduce((sum, material) => sum + material.missingValue, 0);
-        const unknownMaterials = shortfall.filter((material) => !material.costKnown);
-        const vendorMaterials = shortfall.filter((material) => material.vendorPriced);
+        // Iron Cow: the materials are gathered or got, so no market value is a spend of this plan
+        const noMarket = ask(context, 'noMarket', [], false) === true;
+        const missingValue = noMarket ? 0 : shortfall.reduce((sum, material) => sum + material.missingValue, 0);
+        const unknownMaterials = noMarket ? [] : shortfall.filter((material) => !material.costKnown);
+        const vendorMaterials = noMarket ? [] : shortfall.filter((material) => material.vendorPriced);
         if (vendorMaterials.length) {
             warnings.push(
                 `No market price for ${vendorMaterials.map((material) => material.name || material.itemHrid).join(', ')}: ` +
@@ -1956,9 +1969,12 @@ function planHouseGoal(goal, context) {
                 id: 'materials',
                 kind: 'acquire',
                 description: shortfall.length
-                    ? `Buy ${shortfall.length} material${shortfall.length === 1 ? '' : 's'} for ${name} ` +
-                      `${level} → ${target} — ${vendorMaterials.length ? '≥ ' : ''}` +
-                      (unknownMaterials.length ? `${coins(missingValue)}+ (price unknown)` : coins(missingValue))
+                    ? `${noMarket ? 'Gather or get' : 'Buy'} ${shortfall.length} material` +
+                      `${shortfall.length === 1 ? '' : 's'} for ${name} ${level} → ${target}` +
+                      (noMarket
+                          ? ''
+                          : ` — ${vendorMaterials.length ? '≥ ' : ''}` +
+                            (unknownMaterials.length ? `${coins(missingValue)}+ (price unknown)` : coins(missingValue)))
                     : `Materials for ${name} ${level} → ${target} are already held`,
                 goldDelta: -missingValue,
                 costKnown: unknownMaterials.length === 0,

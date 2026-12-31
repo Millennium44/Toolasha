@@ -41,6 +41,8 @@ import { makeDraggable } from '../../utils/floating-panel.js';
 import { clampPanelToViewport, clearPosition, restoreGeometry, saveGeometry } from '../../utils/panel-geometry.js';
 import { registerFloatingPanel, unregisterFloatingPanel } from '../../utils/panel-z-index.js';
 import { navigateToMarketplace } from '../../utils/marketplace-tabs.js';
+import { cannotBuy } from '../../utils/ironcow-valuation.js';
+import { leafSource } from './leaf-source.js';
 import { setReactInputValue } from '../../utils/react-input.js';
 import { findActionInput, resolveDetailPanel } from '../../utils/action-panel-helper.js';
 import { createTimerRegistry } from '../../utils/timer-registry.js';
@@ -321,8 +323,11 @@ async function forgetStripPosition() {
 
 /** Human wording for one step, e.g. `craft 40 Rough Leather`. */
 function stepLabel(step) {
-    const verb = step.kind === 'craft' ? 'craft' : 'buy';
-    const base = step.label || `${verb} ${formatWithSeparator(step.count)} ${step.itemName}`;
+    const verb = step.kind === 'craft' ? 'craft' : step.getVerb?.toLowerCase() || 'buy';
+    const from = step.getVerb && step.where ? ` (${step.where})` : '';
+    const wording = `${verb} ${formatWithSeparator(step.count)} ${step.itemName}${from}`;
+    // A caller's own label may say "buy": a step with a source is worded from the source
+    const base = step.getVerb ? wording : step.label || wording;
     const warn = step.warn ? ` ⚠ ${step.warn}` : '';
     // A step that has been queued has nothing left to press: it says so, and keeps any warning in view
     if (step.done) return `${step.kind === 'craft' ? 'Queued' : 'Done'} ✓ ${base}${warn}`;
@@ -614,6 +619,8 @@ class CraftingPlanWalk {
         // A step starts unfinished and unwarned, whatever a previous walk of the same object left behind
         step.done = false;
         step.warn = '';
+        step.getVerb = undefined;
+        step.sourceActionHrid = null;
 
         // The seam: everything that must happen before the player is put in
         // front of this step's button happens here, once, ahead of the
@@ -629,7 +636,8 @@ class CraftingPlanWalk {
             // plus what this step buys, so a partial fill does not advance early
             this.buyTarget = getInventoryCount(step.itemHrid) + step.count;
             this.queuedBefore = new Set();
-            navigateToMarketplace(step.itemHrid);
+            if (!cannotBuy()) navigateToMarketplace(step.itemHrid);
+            else if (!this._openSource(step)) return;
         } else {
             // Snapshotted before the player can press anything: only an action
             // id this step did not start with is their press on this step
@@ -660,6 +668,30 @@ class CraftingPlanWalk {
 
         this._armIdleTimeout();
         this._render();
+    }
+
+    /**
+     * A material step for a character that cannot buy: open its gathering action, else pass over it with one line.
+     * @param {Object} step
+     * @returns {boolean} False when the walk moved past the step
+     * @private
+     */
+    _openSource(step) {
+        const source = leafSource(step.itemHrid);
+        step.getVerb = source.verb;
+        step.where = source.where;
+        if (source.actionHrid && navigateToAction(source.actionHrid)) {
+            step.sourceActionHrid = source.actionHrid;
+            return true;
+        }
+        const from = source.where ? ` (${source.where})` : '';
+        const line = `Skipped ${step.itemName}: get it yourself${from}.`;
+        step.skipped = true;
+        const next = this.steps[this.index + 1];
+        if (next) next.lead = [step.lead, line].filter(Boolean).join(' ');
+        else this.finalNote = [step.lead, line, this.finalNote].filter(Boolean).join(' ');
+        this._advance();
+        return false;
     }
 
     /** Choose the step's alchemy tab by position, for as long as the step is the current one. @private */
@@ -1014,7 +1046,11 @@ class CraftingPlanWalk {
     _hasStepQueued() {
         return this.steps
             .slice(0, this.index + 1)
-            .some((step) => step.kind === 'craft' && this._queuedIdsFor(step.actionHrid, step.requiresItemHrid).size);
+            .some((step) =>
+                step.kind === 'craft'
+                    ? this._queuedIdsFor(step.actionHrid, step.requiresItemHrid).size
+                    : step.sourceActionHrid && this._queuedIdsFor(step.sourceActionHrid).size
+            );
     }
 
     // === Strip ===
@@ -1176,7 +1212,8 @@ class CraftingPlanWalk {
         if (typeof document === 'undefined') return;
 
         // Other rows with a Next of their own step aside while this walk is buying
-        const buying = this.active && this.steps[this.index]?.kind === 'buy';
+        const current = this.steps[this.index];
+        const buying = this.active && current?.kind === 'buy' && !current.getVerb;
         document.documentElement?.toggleAttribute('data-mwi-walk-buying', Boolean(buying));
 
         if (!this.active) {
@@ -1195,7 +1232,7 @@ class CraftingPlanWalk {
         const step = this.steps[this.index];
         const strip = this._strip();
         strip.querySelector('[data-role="label"]').textContent =
-            `Step ${this.index + 1} of ${this.steps.length}: ${stepLabel(step)}`;
+            `${step.lead ? `${step.lead} ` : ''}Step ${this.index + 1} of ${this.steps.length}: ${stepLabel(step)}`;
         strip.querySelector('[data-role="skip"]').hidden = false;
         strip.querySelector('[data-role="next"]').hidden = !step.done;
         strip.querySelector('[data-role="stop"]').textContent = 'Stop';

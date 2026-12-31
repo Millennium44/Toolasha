@@ -21,6 +21,7 @@ vi.mock('../../core/data-manager.js', () => ({
     default: {
         getInventory: () => game.inventory,
         getCurrentCharacterId: () => game.charId,
+        getCurrentCharacterGameMode: () => game.gameMode,
         getInitClientData: () => game.clientData,
         get characterData() {
             return game.characterData;
@@ -120,6 +121,16 @@ const heldEnterStopped = (el) =>
     !el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', repeat: true, bubbles: true, cancelable: true }));
 
 describe('buildWalkSteps', () => {
+    test.each([
+        ['standard', [`buy:${CHEESE}`, `exchange:${BLUE}:${CHEESE}`, `exchange:${PURPLE}:${CHEESE}`]],
+        ['ironcow', [`get:${BLUE}`, `get:${PURPLE}`, `exchange:${BLUE}:${CHEESE}`]],
+    ])('%s character: materials are bought or only named as credits to get', (mode, ids) => {
+        game.gameMode = mode;
+        const steps = buildWalkSteps(plan(), [stack(CHEESE, 150)]);
+        game.gameMode = undefined;
+        expect(steps.map((s) => s.id)).toEqual(ids);
+    });
+
     test('buys come first, then exchanges, and a stack shared by two exchanges is not counted twice', () => {
         // 250 Cheese held (+0), plus a +3 stack that must not count
         const steps = buildWalkSteps(plan(), [stack(CHEESE, 250), stack(CHEESE, 1000, 3)]);

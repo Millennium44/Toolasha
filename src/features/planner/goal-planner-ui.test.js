@@ -59,7 +59,8 @@ vi.mock('../../utils/inventory-reservations.js', () => ({
 vi.mock('../../core/config.js', () => ({
     default: {
         Z_FLOATING_PANEL: 1100,
-        getSetting: (key) => !(key === 'goalPlanner' && ledger.plannerOff),
+        getSetting: (key) =>
+            key === 'ironCow_enabled' ? ledger.ironCow === true : !(key === 'goalPlanner' && ledger.plannerOff),
         getSettingValue: (_key, fallback) => fallback,
     },
 }));

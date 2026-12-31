@@ -6,6 +6,7 @@
 
 import { craftPlanEligibility } from '../../utils/craft-start-eligibility.js';
 import config from '../../core/config.js';
+import { leafSource } from './leaf-source.js';
 import dataManager from '../../core/data-manager.js';
 import bundledLoadoutSnapshot from '../combat/loadout-snapshot.js';
 import { loadoutSnapshot } from '../../utils/bundle-bridge.js';
@@ -36,7 +37,7 @@ import { GAME_COLORS } from '../../utils/game-look.js';
 import { nextPricingMode } from '../../utils/pricing-mode.js';
 import { PRICING_SIDE_SETTING_KEYS } from '../../utils/pricing-side-select.js';
 import { parseShorthandAmount } from '../../utils/number-parser.js';
-import { IRONCOW_VALUATION_SETTING } from '../../utils/ironcow-valuation.js';
+import { IRONCOW_VALUATION_SETTING, cannotBuy } from '../../utils/ironcow-valuation.js';
 import {
     effectiveInventoryRows,
     heldInInventory,
@@ -598,6 +599,41 @@ function buildSavingsSection(savings, quantity, timeCostEnabled, craftSeconds) {
 }
 
 /**
+ * The materials list of a character that cannot buy: what to gather or get, and where from, with no prices.
+ * @param {Array<{itemHrid: string, itemName: string, quantity: number}>} items - The plan's leaves still short
+ * @param {string} outputHrid - What this panel is planning
+ * @param {string} actionHrid - The panel's action
+ * @returns {HTMLElement}
+ */
+function gatherList(items, outputHrid, actionHrid) {
+    const container = document.createElement('div');
+    container.style.cssText = 'border-top: 1px solid var(--border-color, #333); margin-top: 6px; padding-top: 6px;';
+    const header = document.createElement('div');
+    header.style.cssText = 'font-weight: 500; color: var(--text-color-primary, #fff); margin-bottom: 4px;';
+    header.textContent = 'Materials to gather or get';
+    container.appendChild(header);
+    for (const item of items) {
+        const { verb, where } = leafSource(item.itemHrid);
+        container.appendChild(
+            createRow(
+                `${item.itemName} x${formatWithSeparator(Math.ceil(item.quantity))}`,
+                where ? `${verb}: ${where}` : verb,
+                { walkKey: `buy:${item.itemHrid}` }
+            )
+        );
+    }
+    const claimNote = reservedShoppingNote(items, outputHrid, actionHrid);
+    if (claimNote) {
+        const claimRow = document.createElement('div');
+        claimRow.className = 'mwi-crafting-plan-reserved';
+        claimRow.style.cssText = 'margin-top: 6px; font-size: 0.8em; line-height: 1.35;';
+        claimRow.textContent = claimNote;
+        container.appendChild(claimRow);
+    }
+    return container;
+}
+
+/**
  * Build the full crafting plan UI for an action.
  * @param {string} actionHrid
  * @param {Function} [onToggle] - Callback when buy-intermediates toggle changes
@@ -637,6 +673,8 @@ function drawPlanUI(actionHrid, onToggle, defaultOpen, panel) {
     const timeCostEnabled = config.getSetting('actionPanel_craftingPlanTimeCost');
     const goldPerHour = config.getSetting('actionPanel_craftingPlanGoldPerHour') || 0;
     const thinMarket = config.getSetting('actionPanel_craftingPlanThinMarket');
+    // With nothing to buy, every recipe is crafted and no price choice applies
+    const noMarket = cannotBuy();
     const runCount = resolveRunCount(panel, output);
     let plan;
     try {
@@ -648,11 +686,11 @@ function drawPlanUI(actionHrid, onToggle, defaultOpen, panel) {
             new Map(),
             0,
             undefined,
-            buyIntermediates,
+            noMarket || buyIntermediates,
             taskMode,
-            timeCostEnabled ? goldPerHour : 0,
-            noProcessing,
-            thinMarket
+            timeCostEnabled && !noMarket ? goldPerHour : 0,
+            !noMarket && noProcessing,
+            !noMarket && thinMarket
         );
     } catch (e) {
         console.error('[CraftingPlan] computeBestCraftingPlan error:', e);
@@ -688,14 +726,19 @@ function drawPlanUI(actionHrid, onToggle, defaultOpen, panel) {
             <span>Craft cost: ${craftText}</span>
         </div>
     `;
+    if (noMarket) summary.innerHTML = '<div><span><strong>Craft from materials</strong></span></div>';
     content.appendChild(summary);
+    // The price notes and price options below are left off the panel when nothing can be bought
+    const addPriced = (element) => {
+        if (!noMarket) content.appendChild(element);
+    };
     if (!craftKnown) {
         const unpricedNote = document.createElement('div');
         unpricedNote.className = 'mwi-crafting-plan-unpriced';
         unpricedNote.style.cssText =
             'margin-bottom: 6px; font-size: 0.85em; line-height: 1.35; color: var(--text-color-secondary, #e8a87c);';
         unpricedNote.textContent = `Craft cost is unknown: ${noPriceFor(plan)}.`;
-        content.appendChild(unpricedNote);
+        addPriced(unpricedNote);
     }
     if (plan.gourmetCounted) {
         const gourmetNote = document.createElement('div');
@@ -706,7 +749,7 @@ function drawPlanUI(actionHrid, onToggle, defaultOpen, panel) {
             plan.strategy === 'craft'
                 ? "Craft cost counts Gourmet's free copies on average. Amounts to buy and craft do not rely on them."
                 : "Craft cost counts Gourmet's free copies on average.";
-        content.appendChild(gourmetNote);
+        addPriced(gourmetNote);
     }
     const eligibility = craftPlanEligibility(plan);
     if (plan.strategy === 'craft') {
@@ -717,7 +760,7 @@ function drawPlanUI(actionHrid, onToggle, defaultOpen, panel) {
         summary.firstElementChild.firstElementChild.textContent =
             eligibility.status === 'blocked'
                 ? 'Hypothetical craft (cannot start selected setup)'
-                : `${strategyLead}Craft from materials`;
+                : `${noMarket ? '' : strategyLead}Craft from materials`;
         content.appendChild(warning);
     }
 
@@ -752,7 +795,7 @@ function drawPlanUI(actionHrid, onToggle, defaultOpen, panel) {
     });
     pricingRow.appendChild(pricingLabel);
     pricingRow.appendChild(pricingBtn);
-    content.appendChild(pricingRow);
+    addPriced(pricingRow);
 
     // === Buy intermediates toggle ===
     const toggleRow = document.createElement('label');
@@ -775,7 +818,7 @@ function drawPlanUI(actionHrid, onToggle, defaultOpen, panel) {
     });
     toggleRow.appendChild(checkbox);
     toggleRow.appendChild(document.createTextNode('Buy raw materials only'));
-    content.appendChild(toggleRow);
+    addPriced(toggleRow);
 
     // === No processing toggle ===
     const noProcessingRow = document.createElement('label');
@@ -798,7 +841,7 @@ function drawPlanUI(actionHrid, onToggle, defaultOpen, panel) {
     });
     noProcessingRow.appendChild(noProcessingCheckbox);
     noProcessingRow.appendChild(document.createTextNode('No processing (buy intermediates)'));
-    content.appendChild(noProcessingRow);
+    addPriced(noProcessingRow);
 
     // === Task mode toggle ===
     const taskToggleRow = document.createElement('label');
@@ -821,7 +864,7 @@ function drawPlanUI(actionHrid, onToggle, defaultOpen, panel) {
     });
     taskToggleRow.appendChild(taskCheckbox);
     taskToggleRow.appendChild(document.createTextNode('Task mode (force last step)'));
-    content.appendChild(taskToggleRow);
+    addPriced(taskToggleRow);
 
     // === Time cost toggle ===
     const timeCostRow = document.createElement('label');
@@ -884,11 +927,12 @@ function drawPlanUI(actionHrid, onToggle, defaultOpen, panel) {
 
     timeCostRow.appendChild(goldInput);
     timeCostRow.appendChild(goldLabel);
-    content.appendChild(timeCostRow);
+    addPriced(timeCostRow);
 
     // Only show breakdown if crafting is the optimal strategy
+    let costText = Number.isFinite(plan.unitCost) ? `${formatKMB(Math.round(plan.unitCost))}/ea` : 'cost unknown';
+    if (noMarket) costText = '';
     if (plan.strategy !== 'craft' || plan.children.length === 0) {
-        const costText = Number.isFinite(plan.unitCost) ? `${formatKMB(Math.round(plan.unitCost))}/ea` : 'cost unknown';
         const section = createCollapsibleSection('', 'Best Crafting Plan', costText, content, defaultOpen, 0);
         section.id = UI_ID;
         section.className = 'mwi-crafting-plan-section';
@@ -921,12 +965,14 @@ function drawPlanUI(actionHrid, onToggle, defaultOpen, panel) {
         content.appendChild(divider);
         const heldHeader = document.createElement('div');
         heldHeader.style.cssText = 'font-weight: 500; color: var(--text-color-primary, #fff); margin-bottom: 4px;';
-        heldHeader.textContent = 'Shopping List';
+        heldHeader.textContent = noMarket ? 'Materials' : 'Shopping List';
         content.appendChild(heldHeader);
-        content.appendChild(createRow('Nothing to buy', 'you hold every material'));
+        content.appendChild(createRow(noMarket ? 'Nothing to get' : 'Nothing to buy', 'you hold every material'));
     }
 
-    if (buyItems.size > 0) {
+    if (noMarket && buyItems.size > 0) {
+        content.appendChild(gatherList([...buyItems.values()], output.itemHrid, actionHrid));
+    } else if (buyItems.size > 0) {
         const divider = document.createElement('div');
         divider.style.cssText = 'border-top: 1px solid var(--border-color, #333); margin: 6px 0;';
         content.appendChild(divider);
@@ -1237,7 +1283,7 @@ function drawPlanUI(actionHrid, onToggle, defaultOpen, panel) {
     }
 
     // === Savings vs buying ===
-    const savings = calculateCraftingSavings(plan);
+    const savings = noMarket ? null : calculateCraftingSavings(plan);
     if (savings) {
         const divider3 = document.createElement('div');
         divider3.style.cssText = 'border-top: 1px solid var(--border-color, #333); margin: 6px 0;';
@@ -1250,7 +1296,6 @@ function drawPlanUI(actionHrid, onToggle, defaultOpen, panel) {
         );
     }
 
-    const costText = Number.isFinite(plan.unitCost) ? `${formatKMB(Math.round(plan.unitCost))}/ea` : 'cost unknown';
     const section = createCollapsibleSection('', 'Best Crafting Plan', costText, content, defaultOpen, 0);
     section.id = UI_ID;
     section.className = 'mwi-crafting-plan-section';
@@ -1371,7 +1416,7 @@ class CraftingPlanDisplay {
         // (Settings panel, alchemy Best Items, the skill toolbar dropdowns)
         // never touched this panel before. Coalesced the same way action-filter
         // does: several of these can change in one synchronous settings load.
-        for (const key of [...PRICING_SIDE_SETTING_KEYS, IRONCOW_VALUATION_SETTING]) {
+        for (const key of [...PRICING_SIDE_SETTING_KEYS, IRONCOW_VALUATION_SETTING, 'ironCow_enabled']) {
             this.unregisterHandlers.push(config.onSettingChange(key, () => this._scheduleRebuildAll()));
         }
     }

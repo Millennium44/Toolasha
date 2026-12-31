@@ -2402,3 +2402,20 @@ describe('savings vs buying', () => {
         expect(text).not.toContain('You lose');
     });
 });
+
+describe('Iron Cow Mode: the plan says nothing about buying', () => {
+    test.each([
+        [false, ['Shopping List', 'Total still to buy', 'Buy Missing Materials', 'Market buy:', 'Pricing:']],
+        [true, ['Materials to gather or get', 'Wood x100Get']],
+    ])('mode %s', (ironCow, shown) => {
+        state.inventory = [];
+        state.missing = [];
+        state.settings = { ironCow_enabled: ironCow };
+        state.plan = craftPlanBuying('/items/wood', 'Wood', 100);
+
+        const text = buildPlanUI('/actions/crafting/wooden_bow').textContent;
+
+        for (const words of shown) expect(text).toContain(words);
+        if (ironCow) expect(text).not.toMatch(/buy|Pricing|market|\/ea/i);
+    });
+});

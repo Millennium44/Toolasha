@@ -14,6 +14,8 @@ const mocks = vi.hoisted(() => ({
     /** The action queue `endCharacterActions` re-lists alongside anything new */
     currentActions: [],
     geometry: [],
+    /** itemHrid -> the gathering action that drops it */
+    gathering: new Map(),
 }));
 
 vi.mock('../../core/config.js', () => ({
@@ -36,6 +38,7 @@ vi.mock('../../core/data-manager.js', () => ({
         on: (event, handler) => mocks.dmHandlers.set(event, handler),
         off: (event) => mocks.dmHandlers.delete(event),
         getCurrentActions: () => mocks.currentActions,
+        getInitClientData: () => null,
     },
 }));
 
@@ -45,6 +48,8 @@ vi.mock('../../utils/house-cost-calculator.js', () => ({
 
 vi.mock('../../utils/item-navigation.js', () => ({
     navigateToEnhanceItem: () => false,
+    findActionForItem: (itemHrid) =>
+        mocks.gathering.has(itemHrid) ? { actionHrid: mocks.gathering.get(itemHrid), type: 'gathering' } : null,
     navigateToAlchemyItem: () => ({ opened: false, selected: false }),
     navigateToAction: (actionHrid) => {
         mocks.navigatedActions.push(actionHrid);
@@ -148,6 +153,7 @@ beforeEach(() => {
     mocks.panelActionHrid = null;
     mocks.navigateSucceeds = true;
     mocks.currentActions = [];
+    mocks.gathering = new Map();
     document.body.innerHTML = '';
     craftingPlanWalk.isInitialized = false;
     craftingPlanWalk.unregisterHandlers = [];
@@ -1020,5 +1026,23 @@ describe('another walk is running', () => {
         window.Toolasha = { Actions: { openLootWalk: { active: true, finished: true } } };
         expect(craftingPlanWalk.start([step('/actions/crafting/a')])).toBe(true);
         craftingPlanWalk.stop();
+    });
+});
+
+describe('a material step with Iron Cow Mode on', () => {
+    const material = (itemHrid, itemName) => ({ key: `buy:${itemHrid}`, kind: 'buy', itemHrid, itemName, count: 2 });
+
+    test.each([
+        [false, ['/items/hide'], [], 'Step 1 of 2: buy 2 Hide'],
+        [true, [], ['/actions/milking/cow'], 'Skipped Hide: get it yourself. Step 2 of 2: gather 2 Milk'],
+    ])('mode %s', (ironCow, market, actions, text) => {
+        mocks.settings.ironCow_enabled = ironCow;
+        mocks.gathering.set('/items/milk', '/actions/milking/cow');
+
+        craftingPlanWalk.start([material('/items/hide', 'Hide'), material('/items/milk', 'Milk')]);
+
+        expect(mocks.navigatedMarket).toEqual(market);
+        expect(mocks.navigatedActions).toEqual(actions);
+        expect(stripText()).toBe(text);
     });
 });
