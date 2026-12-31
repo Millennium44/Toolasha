@@ -7,6 +7,9 @@
  * Counts are the guaranteed ones: Artisan is rounded up craft by craft, and Gourmet and Processing extras are never
  * counted on. Only +0 copies in the bag count, as in the other material lists. Endless queued rows are counted
  * neither way (they have no end) and are named in the plan instead.
+ *
+ * An item the player buys (`buys`) is planned as if nothing made or gathered it: its short units go to `buy`, and what
+ * only its own craft would have needed is never asked for.
  */
 
 import dataManager from '../../core/data-manager.js';
@@ -502,6 +505,59 @@ function timeLeft({ gather, steps, other }, queued) {
     return { ...times, uncounted: [...new Set(uncounted)], queued };
 }
 
+/**
+ * How an item is had without buying it, whatever the player chose, for what that costs.
+ * @param {Object} state - From {@link readCraftPlanState}
+ * @param {string} itemHrid
+ * @returns {{kind: 'craft'|'gather'|'other', level: Object|null, levelUnknown: boolean}} A craft adds `perCraft`,
+ *   `seconds` (one craft, null when unknown) and `inputs(crafts)`; a gathered item `seconds(processed)`, for one unit,
+ *   quicker for one wanted to craft the item Processing makes of it; any other item `shop`, its price in coins at a
+ *   coin shop, or null
+ */
+export function wayToGet(state, itemHrid) {
+    const { gameData } = state;
+    const made = findProducingAction(itemHrid, { actionDetailMap: gameData.actionDetailMap });
+    if (made) {
+        const { action, output } = made;
+        const check = state.eligibility(action);
+        const bonus = state.artisanBonus(action.type) ?? 0;
+        return {
+            kind: 'craft',
+            level: check.status === 'blocked' ? levelNeeded(action, check) : null,
+            levelUnknown: check.status === 'unknown',
+            perCraft: output.count || 1,
+            seconds: state.craftSeconds?.(action) ?? null,
+            inputs: (crafts) => [
+                ...(action.inputItems || []).map((input) => [
+                    input.itemHrid,
+                    artisanInputTotal(input.count, bonus, crafts, ARTISAN_MATERIAL_MODE.WORST_CASE),
+                ]),
+                ...(action.upgradeItemHrid ? [[action.upgradeItemHrid, crafts]] : []),
+            ],
+        };
+    }
+    const spot = spotFor(state, itemHrid);
+    if (spot) {
+        const rate = spot.action ? state.gatherRate(spot.action, itemHrid) : null;
+        return {
+            kind: 'gather',
+            level: spot.level,
+            levelUnknown: spot.levelUnknown,
+            seconds: (processed = null) => {
+                const into = rate?.processedItemHrid === processed ? processed : null;
+                const saved = into ? rate.processed * (wayToGet(state, into).inputs?.(1)[0]?.[1] || 0) : 0;
+                const perHour = rate ? rate.gathered - rate.processed * rate.ratio + saved : 0;
+                return perHour > 0 ? 3600 / perHour : null;
+            },
+        };
+    }
+    const shops = sourcesOf(gameData, itemHrid)
+        .filter((source) => source.type === 'coinShop')
+        .map((source) => source.costs.reduce((sum, cost) => sum + (cost.count || 0), 0))
+        .filter((coins) => coins > 0);
+    return { kind: 'other', level: null, levelUnknown: false, shop: shops.length ? Math.min(...shops) : null };
+}
+
 /** Craft steps with every part's own step ahead of what uses it */
 function leavesFirst(steps) {
     const ordered = new Set();
@@ -601,21 +657,24 @@ function shrineDefaults(state, buffHrid, targetLevel, tokenCredits) {
  * @param {Array<Object>} targets - In priority order: `{type: 'item', itemHrid, count}` (that many more),
  *   `{type: 'house', roomHrid, targetLevel}` or `{type: 'shrine', buffHrid, targetLevel, pays}`
  * @param {Object|null} [state] - From {@link readCraftPlanState}; read now when left out
- * @param {{skip?: Set<string>}} [options] - `skip`: action hrids that will not be queued, so their steps can queue
- *   nothing and no later step counts on them
+ * @param {{skip?: Set<string>, buys?: Set<string>}} [options] - `skip`: action hrids that will not be queued, so their
+ *   steps can queue nothing and no later step counts on them. `buys`: items to buy rather than make
  * @returns {Object} `ready` (false while the game is not loaded), `targets` (`done`: nothing asked; `covered`:
- *   nothing left to gather or obtain), `gather`, `steps`, `other`, `unknown` and `endless`. A step is `behind` (and
+ *   nothing left to buy, gather or obtain), `buy`, `gather`, `steps`, `other`, `unknown` and `endless`. A step's `short`
+ *   is the units to buy if it were bought instead. A step is `behind` (and
  *   queues nothing) when a row of it waits behind an endless action. A step's `startable` is
  *   the crafts whose parts are all in the bag; `queueable` also counts materials that queued rows and earlier steps
  *   will have made, but not an upgrade item that is not held yet; `waitsFor` names the parts that keep it from
  *   queueing even one craft
  */
-export function buildCraftPlan(targets, state, { skip = new Set() } = {}) {
-    return withSharedActionContexts(() => plan(targets, state === undefined ? readCraftPlanState() : state, skip));
+export function buildCraftPlan(targets, state, { skip = new Set(), buys = new Set() } = {}) {
+    return withSharedActionContexts(() =>
+        plan(targets, state === undefined ? readCraftPlanState() : state, skip, buys)
+    );
 }
 
-function plan(targets, state, skip) {
-    const empty = { ready: false, targets: [], gather: [], steps: [], other: [], unknown: [], endless: [] };
+function plan(targets, state, skip, buys) {
+    const empty = { ready: false, targets: [], buy: [], gather: [], steps: [], other: [], unknown: [], endless: [] };
     if (!state) return empty;
     const { gameData } = state;
 
@@ -670,6 +729,7 @@ function plan(targets, state, skip) {
     };
     const craftOf = (key) => {
         const itemHrid = key.startsWith(MORE) ? key.slice(MORE.length) : key;
+        if (buys.has(itemHrid)) return null;
         const made = findProducingAction(itemHrid, { actionDetailMap: gameData.actionDetailMap });
         return made && { actionHrid: made.actionHrid, action: made.action, perCraft: made.output.count || 1 };
     };
@@ -912,6 +972,8 @@ function plan(targets, state, skip) {
             actionHrid: step.actionHrid,
             crafts: step.crafts,
             output: step.output,
+            // Held and queued units are used before any craft, so what is left of `coming` is spare from whole crafts
+            short: Math.max(0, step.output - (coming.get(step.itemHrid) || 0)),
             coming: taken.get(step.itemHrid) || 0,
             collect: Math.min(state.bought?.get(step.itemHrid) || 0, taken.get(step.itemHrid) || 0),
             startable,
@@ -927,6 +989,10 @@ function plan(targets, state, skip) {
     const { processing } = staticLookups(gameData);
     for (const row of rows.values()) {
         if (state.endlessInputs.has(row.itemHrid)) row.endlessUse = true;
+        if (buys.has(row.itemHrid)) {
+            result.buy.push(row);
+            continue;
+        }
         const spot = row.itemHrid === COIN ? null : spotFor(state, row.itemHrid);
         if (!spot) {
             const sources = row.itemHrid === COIN ? [] : sourcesOf(gameData, row.itemHrid);

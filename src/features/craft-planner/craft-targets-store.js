@@ -21,6 +21,11 @@
  *
  * A shrine target is `{type: 'shrine', buffHrid, targetLevel, pays, paysAt}`: `pays` names, per credit, the item (or
  * `tokens`) that pays for it, and `paysAt` stamps each pick, so the newest one of each color wins a merge.
+ *
+ * Beside the targets, for the whole plan: `buys: {[itemHrid]: {on, at}}`, the items bought rather than made (one
+ * switched back stays as `on: false`), and `countTime: {on, at}`, whether the player's time is part of what making
+ * costs; the newest of each wins a merge. A build that knows neither carries each whole, from the copy it merges in:
+ * a switch may go back to an older choice there, never a target.
  */
 
 import storage from '../../core/storage.js';
@@ -140,7 +145,18 @@ export function mergeCraftTargets(local, incoming) {
         if (started) Object.assign(targets[id], { start: started.start, startAt: started.startAt });
         Object.assign(targets[id], mergePicks(copies));
     }
-    return { ...a, ...b, v: Math.max(a.v || 1, b.v || 1), targets, removed };
+    const choices = {};
+    const switches = [a.buys, b.buys].filter(isRecord);
+    if (switches.length) {
+        choices.buys = {};
+        for (const itemHrid of [...new Set(switches.flatMap(Object.keys))].sort()) {
+            const choice = newest(switches, itemHrid);
+            if (choice) choices.buys[itemHrid] = choice;
+        }
+    }
+    const countTime = newest([a, b], 'countTime');
+    if (countTime) choices.countTime = countTime;
+    return { ...a, ...b, ...choices, v: Math.max(a.v || 1, b.v || 1), targets, removed };
 }
 
 registerSyncMerge({
@@ -249,6 +265,32 @@ export const addTargetOnce = (target, met) => (record) => {
 export const removeTarget = (id) => (record) => {
     record.removed[id] = stampAfter([record.targets[id]?.addedAt, record.targets[id]?.posAt]);
     delete record.targets[id];
+};
+
+/** The items chosen to be bought, whatever they are now */
+export const savedBuys = (record) =>
+    Object.entries(isRecord(record?.buys) ? record.buys : {})
+        .filter(([, choice]) => choice?.on === true)
+        .map(([itemHrid]) => itemHrid);
+
+/**
+ * Edit: buy some items rather than make them, or make them again
+ * @param {Iterable<[string, boolean]>} choices - Item hrid, and whether it is bought
+ */
+export const setBuys = (choices) => (record) => {
+    const buys = isRecord(record.buys) ? record.buys : {};
+    for (const [itemHrid, on] of choices) {
+        if (Boolean(buys[itemHrid]?.on) !== on) buys[itemHrid] = { on, at: stampAfter([buys[itemHrid]?.at]) };
+    }
+    record.buys = buys;
+};
+
+/** Whether the player's time counts as a cost of making; it does until switched off */
+export const countsTime = (record) => record?.countTime?.on !== false;
+
+/** Edit: count the player's time as a cost of making, or not */
+export const setCountTime = (on) => (record) => {
+    record.countTime = { on, at: stampAfter([record.countTime?.at]) };
 };
 
 const withStart = (target, start) => ({ ...target, start, startAt: stampAfter([target.startAt]) });

@@ -178,7 +178,18 @@ function restampCraftTargets(record, now) {
                 : target,
         ])
     );
-    return { ...record, targets };
+    // Buy or make, and whether time counts: the backup's, over any switch the gist holds of the same item
+    const stamped = (choice) =>
+        choice && typeof choice === 'object' ? { ...choice, at: atLeast(choice.at, floor) } : choice;
+    const buys = record.buys && typeof record.buys === 'object' && !Array.isArray(record.buys) ? record.buys : null;
+    return {
+        ...record,
+        targets,
+        ...(buys
+            ? { buys: Object.fromEntries(Object.entries(buys).map(([hrid, choice]) => [hrid, stamped(choice)])) }
+            : {}),
+        ...(record.countTime ? { countTime: stamped(record.countTime) } : {}),
+    };
 }
 
 /**
