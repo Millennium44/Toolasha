@@ -16,8 +16,9 @@
  * The count of an item target, or the level of a room or shrine one, can be changed: `edit: {value, at}` holds the newest
  * change, and `count` or `targetLevel` is rewritten from it. A target can be paused: `pause: {on, at}`; none reads as
  * not paused. Each value sits in one object with its stamp, so a build that knows neither carries the two together. A
- * done mark stands only for the count it was made at (`doneOf`, or the count of the copy that carries it), so a raised
- * count opens the target again.
+ * done mark stands only for the count it was made at (`doneOf`, or what can be told from the copy that carries it), so a
+ * raised count opens the target again. A target opened so starts past the copies a later "more" of the item finished on:
+ * those up to `past.reached`, kept by the mark `past.of` for one that has since been removed.
  *
  * A shrine target is `{type: 'shrine', buffHrid, targetLevel, pays, paysAt}`: `pays` names, per credit, the item (or
  * `tokens`) that pays for it, and `paysAt` stamps each pick, so the newest one of each color wins a merge.
@@ -87,6 +88,28 @@ function newest(copies, field) {
     return found;
 }
 
+/**
+ * How many a copy's done mark was made for; null when an edit made after it voids it. An older build writes no `doneOf`,
+ * and its merge can put a newer count beside its mark.
+ */
+function madeFor(copy) {
+    if (copy.doneOf !== undefined || !copy.edit) return copy.doneOf ?? copy.count;
+    return copy.doneAt < copy.edit.at ? null : Math.min(copy.count, copy.reached - copy.start);
+}
+
+/**
+ * The start of a "more" target whose done mark was just dropped: its own `made` copies end where the last "more" of the
+ * item finished after it, or that one's copies would count here too. Null when its start is there already.
+ */
+function startPastLater(targets, id, target, { doneAt, made }) {
+    const later = Object.entries(targets)
+        .filter(([otherId, other]) => otherId !== id && other?.mode === 'more' && other.itemHrid === target.itemHrid)
+        .map(([, other]) => (other.doneAt > doneAt ? other.reached : 0));
+    const kept = target.past?.of === doneAt ? target.past.reached : 0;
+    const from = Math.max(kept, ...later) - made;
+    return target.mode === 'more' && from > target.start ? from : null;
+}
+
 /** Drop a done mark made for fewer than are asked for now */
 function reopen(target) {
     if (!target.doneAt || !((target.doneOf ?? target.count) < target.count)) return;
@@ -109,6 +132,7 @@ export function mergeCraftTargets(local, incoming) {
     const b = isRecord(incoming) ? incoming : {};
     const removed = pruneTombstones(unionTombstones(a.removed, b.removed));
     const targets = {};
+    const opened = [];
     for (const id of [...new Set([...Object.keys(a.targets || {}), ...Object.keys(b.targets || {})])].sort()) {
         const copies = [a.targets?.[id], b.targets?.[id]].filter(isRecord);
         copies.sort((x, y) => (x.posAt || 0) - (y.posAt || 0) || JSON.stringify(x).localeCompare(JSON.stringify(y)));
@@ -121,17 +145,18 @@ export function mergeCraftTargets(local, incoming) {
         const pause = newest(copies, 'pause');
         if (pause) targets[id].pause = pause;
         // Done wins; of two done marks the first, so both merge orders agree. One made for a smaller count is void
-        const marked = copies.filter((copy) => copy.doneAt);
-        const [done] = marked
-            .filter((copy) => !((copy.doneOf ?? copy.count) < targets[id].count))
+        const marked = copies
+            .filter((copy) => copy.doneAt)
             .sort((x, y) => x.doneAt - y.doneAt || x.reached - y.reached);
+        const done = marked.find((copy) => madeFor(copy) !== null && !(madeFor(copy) < targets[id].count));
         if (done) {
-            const doneOf = done.doneOf ?? done.count;
-            Object.assign(targets[id], { doneAt: done.doneAt, reached: done.reached, doneOf });
+            Object.assign(targets[id], { doneAt: done.doneAt, reached: done.reached, doneOf: madeFor(done) });
         } else if (marked.length) {
             delete targets[id].doneAt;
             delete targets[id].reached;
             delete targets[id].doneOf;
+            const [{ doneAt, reached, start, doneOf }] = marked;
+            opened.push({ id, doneAt, made: doneOf ?? reached - start });
         }
         // The newest change of the start wins, whichever copy moved last
         const [started] = copies
@@ -139,6 +164,18 @@ export function mergeCraftTargets(local, incoming) {
             .sort((x, y) => y.startAt - x.startAt || x.start - y.start);
         if (started) Object.assign(targets[id], { start: started.start, startAt: started.startAt });
         Object.assign(targets[id], mergePicks(copies));
+        const [past] = copies
+            .map((copy) => copy.past)
+            .filter(isRecord)
+            .sort((x, y) => y.of - x.of || y.reached - x.reached);
+        if (past) targets[id].past = past;
+    }
+    for (const { id, ...mark } of opened) {
+        const target = targets[id];
+        const start = startPastLater(targets, id, target, mark);
+        // Stamped from the record alone, so both merge orders agree
+        const startAt = Math.max((target.startAt || 0) + 1, target.edit?.at || 0);
+        if (start !== null) targets[id] = { ...target, start, startAt };
     }
     return { ...a, ...b, v: Math.max(a.v || 1, b.v || 1), targets, removed };
 }
@@ -212,7 +249,14 @@ export function withAmount(target, value) {
 /** Edit: change a target's amount */
 export const setAmount = (id, value) => (record) => {
     const target = record.targets[id];
-    if (target && target[amountKey(target)] !== value) record.targets[id] = withAmount(target, value);
+    if (!target || target[amountKey(target)] === value) return;
+    let next = withAmount(target, value);
+    if (target.doneAt && !next.doneAt) {
+        const mark = { doneAt: target.doneAt, made: target.doneOf ?? target.count };
+        const start = startPastLater(record.targets, id, next, mark);
+        if (start !== null) next = withStart(next, start);
+    }
+    record.targets[id] = next;
 };
 
 /** A target paused, or counted again */
@@ -264,8 +308,10 @@ export const markDone = (id, reached, count) => (record) => {
     record.targets[id] = { ...target, doneAt, reached, doneOf: target.count };
     // The copies that met this one are not new copies for another "more" of the item
     for (const [otherId, other] of Object.entries(record.targets)) {
-        if (otherId === id || other?.mode !== 'more' || other.doneAt || other.itemHrid !== target.itemHrid) continue;
-        if (other.start < reached) record.targets[otherId] = withStart(other, reached);
+        if (otherId === id || other?.mode !== 'more' || other.itemHrid !== target.itemHrid) continue;
+        // One done already keeps how far this one got, for when it is opened again after this one is removed
+        if (other.doneAt) record.targets[otherId] = { ...other, past: { of: other.doneAt, reached } };
+        else if (other.start < reached) record.targets[otherId] = withStart(other, reached);
     }
 };
 

@@ -139,8 +139,17 @@ function restampLayouts(map, now) {
 
 /** A Craft Planner target's amount and pause, stamped at least `floor` */
 function restampCraftChoices(target, floor) {
-    const value = target.type === 'item' ? target.count : target.targetLevel;
+    const own = target.type === 'item' ? target.count : target.targetLevel;
+    // An older build's merge can hold the old number beside a newer edit
+    const value = Number.isSafeInteger(target.edit?.value) ? target.edit.value : own;
+    // The new stamp must not read as an edit made after a done mark that says no count of its own
+    let doneOf;
+    if (target.doneAt && target.doneOf === undefined) {
+        if (!target.edit) doneOf = target.count;
+        else if (target.doneAt >= target.edit.at) doneOf = Math.min(target.count, target.reached - target.start);
+    }
     return {
+        ...(doneOf === undefined ? {} : { doneOf }),
         ...(Number.isSafeInteger(value) ? { edit: { value, at: atLeast(target.edit?.at, floor) } } : {}),
         pause: { on: Boolean(target.pause?.on), at: atLeast(target.pause?.at, floor) },
     };
