@@ -206,7 +206,8 @@ describe('while the form is open', () => {
         ['untouched and new: goes above once it no longer fits below', null, 0, 8],
         ['touched: stays', 'pointerdown', 0, 691],
         ['scrolled by wheel: stays', 'wheel', 0, 691],
-        ['settled: stays', null, 2500, 691],
+        ['seconds later: still goes above', null, 2500, 8],
+        ["a script's own press: goes above", 'script', 0, 8],
     ])('a form that fills late, %s', async (_name, event, wait, top) => {
         vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
         windowHeight = 924;
@@ -214,11 +215,42 @@ describe('while the form is open', () => {
         drawMarket({ rowTop: 652, rowHeight: 35 });
         await open();
         expect(formTop()).toBe(691);
-        if (event) box.dispatchEvent(new Event(event, { bubbles: true }));
+        if (event === 'script') {
+            const made = Object.defineProperty(new Event('pointerdown', { bubbles: true }), 'isTrusted', {
+                value: false,
+            });
+            box.dispatchEvent(made);
+        } else if (event) box.dispatchEvent(new Event(event, { bubbles: true }));
         vi.advanceTimersByTime(wait);
         formHeight = 454;
         await resize();
         expect(formTop()).toBe(top);
+    });
+
+    // Seen on a 412x924 phone: a 600px form left at 162 to 762 over a top row at 723 to 761
+    it.each([
+        ['that comes into view by a scroll', 'scroll'],
+        ['that moves while a script holds the quantity field', 'focus'],
+    ])('a tall form ends above a row %s', async (_name, how) => {
+        windowHeight = 924;
+        formHeight = 600;
+        drawMarket({ rowTop: how === 'focus' ? 200 : 723, rowHeight: 38 });
+        const books = document.querySelector('[class*="orderBooksContainer"]');
+        // For the scroll case the row starts cut off by the bottom of the book's box
+        if (how === 'scroll') books.getBoundingClientRect = () => rect(150, 600);
+        await open();
+        if (how === 'scroll') {
+            books.getBoundingClientRect = () => rect(150, 900);
+            books.dispatchEvent(new Event('scroll'));
+        } else {
+            vi.stubGlobal('matchMedia', () => ({ matches: true }));
+            const input = document.createElement('input');
+            box.querySelector('[class*="MarketplacePanel_modalContent"]').appendChild(input);
+            input.focus();
+            document.querySelector('#row').getBoundingClientRect = () => rect(723, 38);
+        }
+        await frame();
+        expect([formTop(), content.style.maxHeight]).toEqual([8, '711px']);
     });
 
     it('an on-screen keyboard caps the form to what it leaves in view, and the form goes back after', async () => {

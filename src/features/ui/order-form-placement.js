@@ -16,9 +16,9 @@
  *             ...MarketplacePanel_postButtonContainer > button (post, Buy Now or Sell Now)
  *
  * The game centers the form, so its top depends on its own height and the window's. The side and the top are
- * chosen again while a new form is still filling (the script's own lines arrive late), and are kept once it has
- * settled or been touched; the offset is worked out from them on every change. Forms are found by the
- * game's component classes, never by their (translated) title.
+ * chosen again on every change until the player touches the form (scripts add lines at any time), then kept;
+ * the offset is worked out from them each time. Forms are found by the game's component classes, never by
+ * their (translated) title.
  *
  * Draggable Modals moves the same box. While a form has a book to sit under, this module decides where it
  * goes, takes only the sideways part of the remembered position, and stops once the player drags it.
@@ -37,8 +37,6 @@ const TOP_MARGIN = 8;
 const MIN_ROOM = 340;
 /** When to look again for a row that moved after the form opened (the tab strip wrapping) */
 const RECHECK_MS = [150, 600];
-/** How long a new, untouched form may still change side as it fills */
-const SETTLE_MS = 2000;
 /** More hidden than this at the bottom is an on-screen keyboard, less is a browser toolbar */
 const KEYBOARD_MIN = 100;
 /** A form left where the game puts it */
@@ -47,7 +45,7 @@ const GAME_PLACE = { side: null };
 const MAX_PINNED = 60;
 const MIN_SCROLLING = 200;
 
-/** What a player does to a form. Focus is left out: the script focuses fields by itself */
+/** What a player does to a form. Focus is left out, and made-up events ignored: scripts do both by themselves */
 const TOUCH_EVENTS = ['pointerdown', 'keydown', 'wheel'];
 
 const FORM_CLASS = 'MarketplacePanel_modalContent';
@@ -197,6 +195,7 @@ class OrderFormPlacement {
         this.host = null;
         this.onResize = () => this.schedule();
         this.onTouch = (event) => {
+            if (event.isTrusted === false) return;
             const state = this.forms.get(event.currentTarget);
             if (state) state.touched = true;
         };
@@ -241,7 +240,6 @@ class OrderFormPlacement {
             areaBottom: 0,
             // Pressed, typed in or scrolled: neither the side nor a row that moves is followed any more
             touched: false,
-            settled: false,
             userMoved: false,
             dragging: false,
             sizes: null,
@@ -250,13 +248,14 @@ class OrderFormPlacement {
             pinned: null,
             timers: RECHECK_MS.map((ms) => setTimeout(() => this.schedule(), ms)),
         };
-        state.timers.push(setTimeout(() => (state.settled = true), SETTLE_MS));
         this.forms.set(box, state);
         for (const type of TOUCH_EVENTS) box.addEventListener(type, this.onTouch, { capture: true, passive: true });
 
         if (typeof ResizeObserver !== 'undefined') {
             state.sizes = new ResizeObserver(() => this.schedule());
             state.sizes.observe(box);
+            // A capped box keeps its size while the form inside it grows
+            state.sizes.observe(form);
             state.sizes.observe(panel);
         }
         // The book arriving or being redrawn, and lines added inside a capped form, which changes no size
@@ -266,6 +265,8 @@ class OrderFormPlacement {
             { childList: true, subtree: true },
             'OrderFormPlacement'
         );
+        // A book scrolled into view changes no size and no node
+        panel.addEventListener('scroll', this.onResize, { capture: true, passive: true });
         this.schedule();
         return state;
     }
@@ -324,11 +325,12 @@ class OrderFormPlacement {
     apply(box, state) {
         if (!box.isConnected || state.dragging || state.userMoved) return;
 
-        const found = state.row && typingOnTouch(box) ? null : firstBookRow(state.panel);
-        // No book has ever been behind this form: it is not ours to move
-        if (!found && !state.row) return;
+        // A field focused by a script is not the player typing
+        const typing = state.row && state.touched && typingOnTouch(box);
+        const found = typing ? null : firstBookRow(state.panel);
+        // No book has ever been behind this form: it is not ours to move, and never from under a finger
+        if (!state.row && (!found || state.touched)) return;
         const row = found || state.row;
-        const shift = found && state.row && !state.touched ? found.bottom - state.row.bottom : 0;
         state.row = row;
 
         const books = state.panel.querySelector('[class*="MarketplacePanel_orderBooksContainer"]');
@@ -349,13 +351,11 @@ class OrderFormPlacement {
         const height = box.getBoundingClientRect().height + Math.max(0, content.scrollHeight - content.clientHeight);
         const resized = areaBottom !== state.areaBottom;
         state.areaBottom = areaBottom;
-        if (!state.touched && !state.settled) state.held = null;
-        if (state.held && (resized || shift)) {
+        if (!state.touched) state.held = null;
+        else if (state.held && resized) {
+            // A touched form keeps its place through a resized window while it has room there
             const { side } = state.held;
-            if (side === 'below') state.held = { side, top: state.held.top + shift };
-            // A resized window chooses again for a form not yet touched, or one that no longer has room
-            const cramped = side && roomFor(side, state.held.top, row, areaBottom) < Math.min(height, MIN_ROOM);
-            if (cramped || (resized && !state.touched) || !side) state.held = null;
+            if (!side || roomFor(side, state.held.top, row, areaBottom) < Math.min(height, MIN_ROOM)) state.held = null;
         }
         state.held ??= placeOrderForm({ areaTop, areaBottom, height, row });
 
@@ -464,6 +464,7 @@ class OrderFormPlacement {
     }
 
     release(box, state) {
+        state.panel.removeEventListener('scroll', this.onResize, true);
         state.sizes?.disconnect();
         state.stopWatching?.();
         state.timers.forEach(clearTimeout);
