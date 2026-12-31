@@ -1183,3 +1183,15 @@ describe('a single chest takes one press', () => {
         expect(presses).toEqual([{ hrid: SMALL, count: 1 }]);
     });
 });
+
+describe('a walk told what its tab still holds', () => {
+    test('a stack that left the tab after its popup came up is not opened', async () => {
+        let held = true;
+        drawHeader([SMALL]);
+        walk.start({ tabId: 't1', entries: [SMALL], allows: () => held });
+        await tick(2000);
+        held = false;
+        await press();
+        expect(presses).toEqual([]);
+    });
+});

@@ -905,7 +905,7 @@ function registerFeatures() {
             key: 'dungeonShopPlanner',
             name: 'Dungeon Shop Planner',
             category: 'Inventory',
-            module: Market.dungeonShopPlanner,
+            module: Guild.dungeonShopPlanner,
             async: false,
             liveStop: true,
         },
@@ -2629,7 +2629,7 @@ function registerFeatures() {
             key: 'achievementFinisher',
             name: 'Achievement Hints',
             category: 'Collection',
-            module: Market.achievementFinisher,
+            module: Guild.achievementFinisher,
             async: false,
             // Always loaded: the "Toolasha hints" checkbox on the Achievements tab must exist to turn
             // the hints back on, so the module gates the card hints on the setting itself

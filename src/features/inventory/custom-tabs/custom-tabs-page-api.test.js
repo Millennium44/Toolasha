@@ -855,3 +855,23 @@ describe('a parent an add opened', () => {
         expect(read().tabs[0].open).toBe(false);
     });
 });
+
+describe('a tab that fills by mark', () => {
+    test('is answered with its rule, takes no item edit and is not removed as empty', async () => {
+        storageMock.kept.set(KEY, { version: 1, selectedTabId: null, tabs: [tab('r', { rule: 'craft' })] });
+        await feature.initialize();
+        const read = await api.read(ME);
+        expect(read.tabs[0].rule).toBe('craft');
+        storageMock.kept.get(KEY).tabs[0].rule = 'flips';
+        expect((await api.apply(ME, read.fingerprint, [{ op: 'renameTab', tabId: 'r', name: 'x' }])).ok).toBe(false);
+        storageMock.kept.get(KEY).tabs[0].rule = 'craft';
+        for (const op of [
+            { op: 'addItem', tabId: 'r', itemHrid: CHEESE },
+            { op: 'removeTab', tabId: 'r' },
+        ]) {
+            const done = await api.apply(ME, read.fingerprint, [op]);
+            expect(done.ok).toBe(false);
+        }
+        expect(storageMock.kept.get(KEY).tabs).toHaveLength(1);
+    });
+});
