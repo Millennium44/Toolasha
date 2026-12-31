@@ -265,9 +265,9 @@ describe('what an item usually costs, remembered from the market files', () => {
     const FAKE = 900_000_000_000;
     const hour = (i) => new Date(Date.parse('2026-12-29T00:06:00Z') + i * 3600_000).toISOString();
     const entry = ([a, b, p = 0, v = 0]) => ({ a: a ?? -1, b: b ?? -1, p, v });
-    const heldAsk = (hrid = SWORD, level = 0) =>
+    const heldAsk = (hrid = SWORD, level = 0, mode = 'ask') =>
         marketValues.withAbsurdAsksHeld(
-            () => getItemPrice(hrid, { mode: 'ask', enhancementLevel: level, marketQuote: true }) ?? null
+            () => getItemPrice(hrid, { mode, enhancementLevel: level, marketQuote: true }) ?? null
         );
 
     test('the hours of the Blueberry Cake and Orange Yogurt offers: the house stays what it was', async () => {
@@ -334,7 +334,9 @@ describe('what an item usually costs, remembered from the market files', () => {
             1808,
             true,
         ],
-    ])('%s', async (_name, [count, usual, level = 0], now, value, expected, checks = false) => {
+        ['price checks on: a buyer real sales back', [8, NORMAL], [2e4, 18_000, 2e4, 90], 2e4, 18_000, true, 'bid'],
+        ['price checks on: a planted one', [8, NORMAL], [FAKE, 2e5, 1.7e6, 258], 15.1e6, 1808, true, 'bid'],
+    ])('%s', async (_name, [count, usual, level = 0], now, value, expected, checks = false, mode = 'ask') => {
         // The game's value before is near the price; an item without one has none
         const values = (figure) => (figure ? { [SWORD]: { [level]: figure } } : {});
         for (let i = 0; i < count; i += 1) {
@@ -342,7 +344,7 @@ describe('what an item usually costs, remembered from the market files', () => {
         }
         game.settings.market_priceChecks = checks;
         await file(hour(count), { [SWORD]: { [level]: entry(now) } }, values(value));
-        expect(heldAsk(SWORD, level)).toBe(expected);
+        expect(heldAsk(SWORD, level, mode)).toBe(expected);
     });
 
     test('a lasting rise is followed, a fake that stands for days is not', async () => {

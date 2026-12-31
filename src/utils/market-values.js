@@ -610,14 +610,26 @@ export function believableValueFor(itemHrid, enhancementLevel = 0, options = {})
 /**
  * What is known of an item's worth beside its order book: the average paid and the game's value, those there are
  * (inside net worth, each as {@link believable} has it).
+ *
+ * A buy offer to be checked against them speaks for a figure that would be capped only where real trades back it: the
+ * average paid is {@link near} it. A figure near such an offer then stands, and one further up counts as the offer. The
+ * game's value alone backs nothing, and neither does an average far from the offer: both are what a fake sale lifts, and
+ * the offer would be pulled up towards them.
  * @param {string} itemHrid - Item HRID
  * @param {number} enhancementLevel - Enhancement level
+ * @param {number|null} [bid] - The buy offer that is checked
  * @returns {number[]}
  */
-function knownWorth(itemHrid, enhancementLevel) {
-    return [tradedAverage(itemHrid, enhancementLevel), marketValueFor(itemHrid, enhancementLevel)]
+function knownWorth(itemHrid, enhancementLevel, bid = null) {
+    const paid = tradedAverage(itemHrid, enhancementLevel);
+    const backed = bid > 0 && paid !== null && near(paid, bid);
+    return [paid, marketValueFor(itemHrid, enhancementLevel)]
         .filter((price) => price !== null)
-        .map((price) => believable(price, itemHrid, enhancementLevel));
+        .map((price) => {
+            const worth = believable(price, itemHrid, enhancementLevel);
+            if (worth === price || !backed) return worth;
+            return near(price, bid) ? price : Math.max(worth, bid);
+        });
 }
 
 /**
@@ -653,7 +665,7 @@ function near(a, b) {
 export function holdToTrades(ask, bid, itemHrid, enhancementLevel = 0, options = {}) {
     const book = { ask, bid };
     if (rangesOff !== true || options?.foreign || !priceChecksOn()) return book;
-    const known = knownWorth(itemHrid, enhancementLevel);
+    const known = knownWorth(itemHrid, enhancementLevel, bid);
     if (known.length === 0) return book;
     const around = (worth) => bandFromValue(worth, enhancementLevel, vendorPriceOf(itemHrid), WIDE_BAND_FACTOR);
     const { min } = around(Math.min(...known));
