@@ -60,6 +60,11 @@ vi.mock('../../core/storage.js', () => ({
     default: {
         tryGet: async (key) =>
             state.unreadable.has(key) ? null : { found: key in state.stored, value: state.stored[key] ?? null },
+        update: async (key, mutate) => {
+            const next = mutate(state.stored[key]);
+            state.stored[key] = next;
+            return { written: true, value: next };
+        },
         set: async (key, value, store, immediate, options) => {
             state.stored[key] = options?.fold ? options.fold(state.stored[key] ?? null, value) : value;
             return true;
@@ -321,6 +326,27 @@ async function opened() {
     await flush();
     await flush();
 }
+
+describe('marking a row by hand', () => {
+    const flag = (name) => rowOf(name).querySelector('[data-ce-flag]');
+
+    test('lights the row without opening it, stays through a reopen, and is cleared', async () => {
+        await opened();
+        expect($('[data-ce-marks-clear]')).toBeNull();
+        flag('sword').click();
+        expect(flag('sword').getAttribute('aria-pressed')).toBe('true');
+        expect(rowOf('sword').querySelector('[data-ce-details]')).toBeNull();
+
+        board.disable();
+        await opened();
+        expect(rowOf('sword').classList.contains('mwi-ce-lit')).toBe(true);
+        expect(rowOf('robe').classList.contains('mwi-ce-lit')).toBe(false);
+
+        press('[data-ce-marks-clear="1"]');
+        expect(rowOf('sword').classList.contains('mwi-ce-lit')).toBe(false);
+        expect($('[data-ce-marks-clear]')).toBeNull();
+    });
+});
 
 describe('the Marketplace button', () => {
     const marketButton = (name) => rowOf(name).querySelector('button[data-ce-market]');
@@ -1422,7 +1448,7 @@ describe('buying it at +0 instead', () => {
             await shut(quote(1500));
             const css = state.panel.panel.querySelector('style').textContent;
             expect(css).toContain(
-                '.mwi-ce-line.mwi-ce-with-mark { grid-template-columns: minmax(0, 1fr) auto 22px 36px; }'
+                '.mwi-ce-line.mwi-ce-with-mark { grid-template-columns: var(--ce-flag, 22px) minmax(0, 1fr) auto 22px 36px; }'
             );
         });
     });

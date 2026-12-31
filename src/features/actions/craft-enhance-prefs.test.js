@@ -20,6 +20,11 @@ vi.mock('../../core/storage.js', () => ({
             await state.gates[key];
             return state.unreadable.has(key) ? null : { found: key in state.stored, value: state.stored[key] ?? null };
         },
+        update: async (key, mutate) => {
+            const next = mutate(state.stored[key]);
+            state.stored[key] = next;
+            return { written: true, value: next };
+        },
         set: async (key, value, _store, _immediate, options) => {
             state.sets.push(key);
             const gate = state.setGate;
@@ -174,5 +179,69 @@ describe('the kept filters', () => {
         state.character = 'c2';
         expect(prefs.filters()).toEqual({ maxCost: '', minCost: '', refined: true });
         expect(prefs.setFilters({ maxCost: '9m' })).toBe(false);
+    });
+});
+
+describe('the marked rows', () => {
+    const MARKS = 'craftEnhance_marks_';
+    const A5 = 'craft|/actions/a|5';
+    const A7 = 'craft|/actions/a|7';
+
+    test.each([
+        {
+            name: 'a press before the read is refused and leaves what is saved',
+            saved: [A5],
+            act: async () => expect(prefs.setMark(A7, true)).toBe(false),
+            stored: [A5],
+        },
+        {
+            name: 'a mark made by another tab is kept',
+            saved: [],
+            act: async () => {
+                await prefs.load();
+                state.stored[`${MARKS}c1`] = { marks: [A5] };
+                prefs.setMark(A7, true);
+                await flush();
+                expect(prefs.marks()).toEqual([A5, A7]);
+            },
+            stored: [A5, A7],
+        },
+        {
+            name: 'one item at two levels is two marks, and each comes off alone',
+            saved: [A5],
+            act: async () => {
+                await prefs.load();
+                prefs.setMark(A7, true);
+                prefs.setMark(A5, false);
+            },
+            stored: [A7],
+        },
+        {
+            name: 'clearing takes all of them off',
+            saved: [A5, A7],
+            act: async () => {
+                await prefs.load();
+                expect(prefs.clearMarks()).toBe(true);
+                expect(prefs.marks()).toEqual([]);
+            },
+            stored: [],
+        },
+        {
+            name: 'after a character switch nothing is shown or written',
+            saved: [A5],
+            act: async () => {
+                await prefs.load();
+                state.character = 'c2';
+                expect(prefs.marks()).toEqual([]);
+                expect(prefs.setMark(A7, true)).toBe(false);
+            },
+            stored: [A5],
+        },
+    ])('$name', async ({ saved, act, stored }) => {
+        state.stored[`${MARKS}c1`] = { marks: saved };
+        await act();
+        await flush();
+        expect(state.stored[`${MARKS}c1`]).toEqual({ marks: stored });
+        expect(state.stored[`${MARKS}c2`]).toBeUndefined();
     });
 });

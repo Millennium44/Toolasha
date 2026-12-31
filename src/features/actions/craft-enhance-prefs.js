@@ -1,11 +1,12 @@
 /**
  * What the Craft & Enhance window remembers per character: the enhancement levels ticked, the items hidden, the
- * filters that are kept (the cost limits and whether refined items show) and whether the window is pinned open.
+ * filters that are kept (the cost limits and whether refined items show), whether the window is pinned open and the
+ * rows marked by hand.
  *
  * Per character, like the Alchemy Best Items hides it borrows its record from: what is worth making depends on the
  * character's levels and gear, so one character's list is not another's.
  *
- * ## Four records
+ * ## Five records
  *
  * - `craftEnhance_hidden_<characterId>`: the Best Items hidden record (`{craft: [hrid], __events}`), with the same
  *   folding write and sync merge, so two tabs or devices that hid different items keep both.
@@ -17,13 +18,17 @@
  *   the record ignores it. Each write folds only the fields changed here onto what is stored.
  * - `craftEnhance_pinned_<characterId>`: `true` when the window stays open on a press outside it. Its own record, so
  *   a build that does not know it neither reads nor rewrites it (its window never closed on an outside press anyway).
+ * - `craftEnhance_marks_<characterId>`: `{marks: ['craft|<actionHrid>|<level>', …]}`, the rows highlighted by hand,
+ *   oldest first and at most {@link MAX_MARKS}. A key names the table, the row and the level it showed, so a row
+ *   that moves to another level is not lit. Each press is one `storage.update` setting that key on or off onto what
+ *   is stored, so another tab's marks stay.
  *
  * The setting itself is never written from here, so a build that knows neither record opens on the level it always had.
  *
  * ## A failed read
  *
  * A list that could not be read is not an empty one: hides are refused until the hidden list has been read, ticks
- * until the ticked levels have and filters until theirs have, since writing over any could lose the real one. Each is
+ * until the ticked levels have, filters until theirs have and marks until theirs have, since writing over any could lose the real one. Each is
  * read again on its own.
  */
 
@@ -36,6 +41,9 @@ export const HIDDEN_KEY_PREFIX = 'craftEnhance_hidden_';
 export const LEVELS_KEY_PREFIX = 'craftEnhance_levels_';
 export const FILTERS_KEY_PREFIX = 'craftEnhance_filters_';
 export const PINNED_KEY_PREFIX = 'craftEnhance_pinned_';
+export const MARKS_KEY_PREFIX = 'craftEnhance_marks_';
+/** Far above what anyone marks by hand; only stops the record growing for ever */
+export const MAX_MARKS = 500;
 const STORE = 'settings';
 
 /** The levels offered to everyone; a ticked level or the setting's own is offered beside them */
@@ -67,6 +75,15 @@ function cleanFilters(value) {
 }
 
 /**
+ * @param {*} value - A stored list of marks, or anything
+ * @returns {string[]} The mark keys in it, oldest first, no duplicates, the oldest dropped past the cap
+ */
+function cleanMarks(value) {
+    const keys = Array.isArray(value) ? value.filter((key) => typeof key === 'string') : [];
+    return [...new Set(keys)].slice(-MAX_MARKS);
+}
+
+/**
  * One character's choices at a time, held in memory for drawing.
  * @param {Object} options - Options
  * @param {Function} options.onChange - Called when a stored copy brought something the window has not drawn
@@ -83,6 +100,10 @@ export function createCraftEnhancePrefs({ onChange }) {
     let kept = null;
     /** Null until whether the window is pinned has been read for `owner` */
     let pin = null;
+    /** Null until the marked rows have been read for `owner` */
+    let marked = null;
+    /** Bumped by every mark, so an earlier write's answer cannot undo a later press */
+    let markVersion = 0;
     /** Filter fields changed here that no write has put down yet */
     let owed = {};
     /** Bumped by every hide, so a write that lands late cannot undo a newer one in memory */
@@ -98,6 +119,8 @@ export function createCraftEnhancePrefs({ onChange }) {
         ticks = null;
         kept = null;
         pin = null;
+        marked = null;
+        markVersion++;
         owed = {};
         version++;
     }
@@ -112,14 +135,15 @@ export function createCraftEnhancePrefs({ onChange }) {
             clear();
             owner = reading;
         }
-        if (hidden !== null && ticksRead && kept !== null && pin !== null) return;
+        if (hidden !== null && ticksRead && kept !== null && pin !== null && marked !== null) return;
         try {
             // Null is a read that failed, apart from a record that is not there
-            const [hiddenRead, levelsRead, filtersRead, pinRead] = await Promise.all([
+            const [hiddenRead, levelsRead, filtersRead, pinRead, marksRead] = await Promise.all([
                 hidden === null ? storage.tryGet(HIDDEN_KEY_PREFIX + reading, STORE) : null,
                 ticksRead ? null : storage.tryGet(LEVELS_KEY_PREFIX + reading, STORE),
                 kept !== null ? null : storage.tryGet(FILTERS_KEY_PREFIX + reading, STORE),
                 pin !== null ? null : storage.tryGet(PINNED_KEY_PREFIX + reading, STORE),
+                marked !== null ? null : storage.tryGet(MARKS_KEY_PREFIX + reading, STORE),
             ]);
             // A switch happened while it was read: this is another character's
             if (owner !== reading || reading !== currentOwner()) return;
@@ -141,6 +165,10 @@ export function createCraftEnhancePrefs({ onChange }) {
             }
             if (pinRead && pin === null) {
                 pin = pinRead.found && pinRead.value === true;
+                brought = true;
+            }
+            if (marksRead && marked === null) {
+                marked = cleanMarks(marksRead.found ? marksRead.value?.marks : null);
                 brought = true;
             }
             if (brought) onChange();
@@ -215,6 +243,45 @@ export function createCraftEnhancePrefs({ onChange }) {
     }
 
     /**
+     * Change the marked rows here and in storage. Refused until the saved ones are read.
+     * @param {(marks: string[]) => string[]} change - Applied to the marks held, and again to the stored ones
+     * @returns {boolean} Whether it was taken
+     */
+    function changeMarks(change) {
+        if (!isMine() || marked === null) return false;
+        const mine = owner;
+        const at = ++markVersion;
+        marked = cleanMarks(change(marked));
+        void (async () => {
+            try {
+                const result = await storage.update(
+                    MARKS_KEY_PREFIX + mine,
+                    (stored) => {
+                        const record = stored && typeof stored === 'object' ? stored : {};
+                        return { ...record, marks: cleanMarks(change(cleanMarks(record.marks))) };
+                    },
+                    STORE
+                );
+                if (at !== markVersion || owner !== mine || mine !== currentOwner()) return;
+                if (result) {
+                    const stored = cleanMarks(result.value?.marks);
+                    // Drawn again only when another tab's marks came with it
+                    if (stored.join('\n') === marked.join('\n')) return;
+                    marked = stored;
+                } else {
+                    // Not saved: show what is, not what was pressed
+                    marked = null;
+                    await load();
+                }
+                onChange();
+            } catch (error) {
+                console.error('[CraftEnhance] Saving the marked rows failed:', error);
+            }
+        })();
+        return true;
+    }
+
+    /**
      * @param {string} view - The table the hide is for
      * @returns {string[]} Hidden items, in the order they were hidden
      */
@@ -266,6 +333,22 @@ export function createCraftEnhancePrefs({ onChange }) {
         setFilters,
         pinned,
         setPinned,
+        /** @returns {string[]} The marked rows; none until read */
+        marks: () => (isMine() && marked ? marked : []),
+        /**
+         * @param {string} key - `<table>|<row>|<level>`
+         * @param {boolean} on - Marked
+         * @returns {boolean} Whether it was taken
+         */
+        setMark: (key, on) =>
+            changeMarks((marks) => {
+                const others = marks.filter((entry) => entry !== key);
+                return on ? [...others, key] : others;
+            }),
+        /** @returns {boolean} Whether all were taken off */
+        clearMarks: () => changeMarks(() => []),
+        /** @returns {boolean} Whether the marks were read, so one can be saved */
+        canMark: () => isMine() && marked !== null,
         /** @returns {boolean} Whether the pin was read: until then the window is not closed for the player */
         canPin: () => isMine() && pin !== null,
         hiddenItems,
