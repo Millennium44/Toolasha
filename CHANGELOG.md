@@ -30,6 +30,14 @@ Press "On order" on a missing materials tab to buy that item's full amount anywa
 
 A talisman ranking measured in combat no longer says you are on a "T0" zone while you are gathering or crafting.
 
+### Build score counts talismans
+
+Slotted talismans now count in the combat and skiller build scores, yours and other players'. Each is worth its cores plus the average orb cost to roll grades at least as good, whatever its lines are, so scores are higher than before for anyone wearing them.
+
+### Talisman tooltips show the cost to make
+
+Hovering a talisman in chat, on a profile or in your own list shows about what it costs to make, and beside each line its value with the belt you wear. The talisman window now shows your belt's boost on special lines too. "Talisman tooltips" in settings turns the tooltip part off.
+
 ### Small fixes on the craft panel, Bulk Sell and the gold panel
 
 - Picking another copy in a craft's upgrade slot, such as a +2 you hold, now updates Missing Mats, the Required and Missing lines and the cost at once.
