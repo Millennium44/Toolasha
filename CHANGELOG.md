@@ -38,6 +38,10 @@ Slotted talismans now count in the combat and skiller build scores, yours and ot
 
 Hovering a talisman in chat, on a profile or in your own list shows about what it costs to make, and beside each line its value with the belt you wear. The talisman window now shows your belt's boost on special lines too. "Talisman tooltips" in settings turns the tooltip part off.
 
+### Combat Sim no longer takes a party into solo zones
+
+Zones like Fly let in one player, but the sim ran your whole party there. It now simulates you alone and says so, Find parties offers nothing there, and every other zone uses the game's own party limit.
+
 ### Small fixes on the craft panel, Bulk Sell and the gold panel
 
 - Picking another copy in a craft's upgrade slot, such as a +2 you hold, now updates Missing Mats, the Required and Missing lines and the cost at once.
