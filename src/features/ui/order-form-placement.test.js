@@ -98,21 +98,25 @@ beforeEach(() => {
     windowHeight = 800;
     window.innerHeight = windowHeight;
     window.innerWidth = 1000;
+    // happy-dom's own would read as a keyboard over the taller windows drawn here
+    vi.stubGlobal('visualViewport', null);
 });
 
 afterEach(() => {
     draggableModals.disable();
     orderFormPlacement.disable();
     document.body.innerHTML = '';
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
 });
 
 describe('where the form goes', () => {
     // name, window, row top, row height, form height, form top (null: the game's place), height cap
     it.each([
         ['tall window: whole under the row', 1010, 401, 36, 549, 441, '569px'],
-        ['950: capped under the row', 950, 401, 36, 549, 441, '509px'],
-        ['900: capped under the row', 900, 401, 36, 492, 441, '459px'],
-        ['800: capped under the row', 800, 401, 36, 454, 441, '359px'],
+        ['950: capped under the row', 950, 401, 36, 549, 441, '501px'],
+        ['900: capped under the row', 900, 401, 36, 492, 441, '451px'],
+        ['800: capped under the row', 800, 401, 36, 454, 441, '351px'],
         ['750: too little under the row, capped above it', 750, 401, 36, 454, 8, '389px'],
         ['phone: whole above the row', 924, 652, 35, 454, 8, '640px'],
         ['no room on either side', 600, 300, 36, 454, null, ''],
@@ -149,23 +153,24 @@ describe('the post button row', () => {
 
     // name, window, form height, keyboard's visible height, pixels under the button, expected bottom ('' = not pinned)
     it.each([
-        ['capped: pinned', 800, 700, null, 0, '0px'],
-        ['a line under the button stays below the edge', 800, 700, null, 20, '-20px'],
+        ['capped: pinned', 800, 700, null, 0, '-6px'],
+        ['a line under the button stays below the edge', 800, 700, null, 20, '-26px'],
         ['the whole form fits', 1010, 500, null, 0, ''],
-        ['keyboard leaves too little room', 800, 700, 450, 0, ''],
+        ['keyboard leaves too little room', 800, 700, 200, 0, ''],
     ])('%s', async (_name, height, form, visible, below, bottom) => {
         windowHeight = height;
         formHeight = form;
-        vi.stubGlobal('visualViewport', visible && Object.assign(new EventTarget(), { height: visible, offsetTop: 0 }));
+        if (visible)
+            vi.stubGlobal('visualViewport', Object.assign(new EventTarget(), { height: visible, offsetTop: 0 }));
         drawMarket();
         const row = addButtonRow(below);
+        content.style.paddingBottom = '6px';
         await open();
         expect(row.style.bottom).toBe(bottom);
         expect(row.style.position).toBe(bottom && 'sticky');
 
         orderFormPlacement.disable();
         expect(row.getAttribute('style')).toBeFalsy();
-        vi.unstubAllGlobals();
     });
 
     it('changes nothing in a capped form with no such row', async () => {
@@ -193,7 +198,46 @@ describe('while the form is open', () => {
         formHeight = 700;
         await resize();
         expect(formTop()).toBe(441);
-        expect(content.style.maxHeight).toBe('459px');
+        expect(content.style.maxHeight).toBe('451px');
+    });
+
+    // The script's own lines arrive after the form opens. Phone: row near the bottom, window 924
+    it.each([
+        ['untouched and new: goes above once it no longer fits below', null, 0, 8],
+        ['touched: stays', 'pointerdown', 0, 691],
+        ['scrolled by wheel: stays', 'wheel', 0, 691],
+        ['settled: stays', null, 2500, 691],
+    ])('a form that fills late, %s', async (_name, event, wait, top) => {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+        windowHeight = 924;
+        formHeight = 200;
+        drawMarket({ rowTop: 652, rowHeight: 35 });
+        await open();
+        expect(formTop()).toBe(691);
+        if (event) box.dispatchEvent(new Event(event, { bubbles: true }));
+        vi.advanceTimersByTime(wait);
+        formHeight = 454;
+        await resize();
+        expect(formTop()).toBe(top);
+    });
+
+    it('an on-screen keyboard caps the form to what it leaves in view, and the form goes back after', async () => {
+        const view = Object.assign(new EventTarget(), { height: 924, offsetTop: 0, scale: 1 });
+        vi.stubGlobal('visualViewport', view);
+        windowHeight = 924;
+        formHeight = 700;
+        drawMarket();
+        await open();
+        box.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+        for (const [height, top, cap] of [
+            [500, 152, '340px'],
+            [924, 234, '682px'],
+        ]) {
+            view.height = height;
+            view.dispatchEvent(new Event('resize'));
+            await frame();
+            expect([formTop(), content.style.maxHeight]).toEqual([top, cap]);
+        }
     });
 
     it('follows a row that moves late, until the player touches the form', async () => {

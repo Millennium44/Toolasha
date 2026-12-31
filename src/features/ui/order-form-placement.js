@@ -16,7 +16,8 @@
  *             ...MarketplacePanel_postButtonContainer > button (post, Buy Now or Sell Now)
  *
  * The game centers the form, so its top depends on its own height and the window's. The side and the top are
- * chosen once, when the form opens; the offset is worked out from them on every change. Forms are found by the
+ * chosen again while a new form is still filling (the script's own lines arrive late), and are kept once it has
+ * settled or been touched; the offset is worked out from them on every change. Forms are found by the
  * game's component classes, never by their (translated) title.
  *
  * Draggable Modals moves the same box. While a form has a book to sit under, this module decides where it
@@ -36,11 +37,18 @@ const TOP_MARGIN = 8;
 const MIN_ROOM = 340;
 /** When to look again for a row that moved after the form opened (the tab strip wrapping) */
 const RECHECK_MS = [150, 600];
+/** How long a new, untouched form may still change side as it fills */
+const SETTLE_MS = 2000;
+/** More hidden than this at the bottom is an on-screen keyboard, less is a browser toolbar */
+const KEYBOARD_MIN = 100;
 /** A form left where the game puts it */
 const GAME_PLACE = { side: null };
 /** The most the pinned button row may cover, and the least of the form that must stay for the rest */
 const MAX_PINNED = 60;
 const MIN_SCROLLING = 200;
+
+/** What a player does to a form. Focus is left out: the script focuses fields by itself */
+const TOUCH_EVENTS = ['pointerdown', 'keydown', 'wheel'];
 
 const FORM_CLASS = 'MarketplacePanel_modalContent';
 const FORM_SELECTOR = `[class*="${FORM_CLASS}"]`;
@@ -75,6 +83,19 @@ function placeOrderForm({ areaTop, areaBottom, height, row }) {
     ];
     const fits = (need) => places.find(({ side, top }) => need <= roomFor(side, top, row, areaBottom));
     return fits(height) || fits(MIN_ROOM) || GAME_PLACE;
+}
+
+/**
+ * The bottom of what an on-screen keyboard leaves in view, in the form's own coordinates. A keyboard that
+ * covers the page changes only the visual viewport; pinch zoom changes it too and is left alone.
+ * @param {number} areaBottom - Bottom of the space the form is centered in
+ * @returns {number|null} Null when nothing like a keyboard is up
+ */
+function keyboardTop(areaBottom) {
+    const view = window.visualViewport;
+    if (!view || (view.scale ?? 1) > 1.01) return null;
+    const bottom = view.offsetTop + view.height;
+    return areaBottom - bottom > KEYBOARD_MIN ? bottom : null;
 }
 
 /**
@@ -218,8 +239,9 @@ class OrderFormPlacement {
             // Set once a book row has placed this form; from then on the position is this module's
             held: null,
             areaBottom: 0,
-            // Pressed or typed in: a row that moves afterwards is no longer followed
+            // Pressed, typed in or scrolled: neither the side nor a row that moves is followed any more
             touched: false,
+            settled: false,
             userMoved: false,
             dragging: false,
             sizes: null,
@@ -228,9 +250,9 @@ class OrderFormPlacement {
             pinned: null,
             timers: RECHECK_MS.map((ms) => setTimeout(() => this.schedule(), ms)),
         };
+        state.timers.push(setTimeout(() => (state.settled = true), SETTLE_MS));
         this.forms.set(box, state);
-        box.addEventListener('pointerdown', this.onTouch, true);
-        box.addEventListener('keydown', this.onTouch, true);
+        for (const type of TOUCH_EVENTS) box.addEventListener(type, this.onTouch, { capture: true, passive: true });
 
         if (typeof ResizeObserver !== 'undefined') {
             state.sizes = new ResizeObserver(() => this.schedule());
@@ -285,7 +307,10 @@ class OrderFormPlacement {
                 content.clientHeight,
                 view ? view.offsetTop + view.height - content.getBoundingClientRect().top : Infinity
             );
-            if (covered <= MAX_PINNED && visible - covered >= MIN_SCROLLING) below = under;
+            // The row sits on the scroller's edge, not above its padding: the end of the scroll has no padding
+            // under the form's overflow, so a row held above it would still cover the line before it
+            const padding = parseFloat(getComputedStyle(content).paddingBottom) || 0;
+            if (covered <= MAX_PINNED && visible - covered >= MIN_SCROLLING) below = under + padding;
         }
         styleButtonRow(row, below);
         if (below !== null) state.pinned = row;
@@ -324,6 +349,7 @@ class OrderFormPlacement {
         const height = box.getBoundingClientRect().height + Math.max(0, content.scrollHeight - content.clientHeight);
         const resized = areaBottom !== state.areaBottom;
         state.areaBottom = areaBottom;
+        if (!state.touched && !state.settled) state.held = null;
         if (state.held && (resized || shift)) {
             const { side } = state.held;
             if (side === 'below') state.held = { side, top: state.held.top + shift };
@@ -333,18 +359,30 @@ class OrderFormPlacement {
         }
         state.held ??= placeOrderForm({ areaTop, areaBottom, height, row });
 
-        const { side, top } = state.held;
+        const { side } = state.held;
+        let { top } = state.held;
+        let room = side ? roomFor(side, top, row, areaBottom) : null;
+        // A capped form keeps off the bottom edge as it does off the top
+        if (side === 'below' && height > room) room -= TOP_MARGIN;
+        const keyboard = keyboardTop(areaBottom);
+        if (keyboard !== null) {
+            // Only for as long as it is up: end above it, moving up no further than that takes
+            const start = side ? top : (areaBottom - height) / 2;
+            top = Math.min(start, Math.max(areaTop + TOP_MARGIN, keyboard - TOP_MARGIN - Math.min(height, MIN_ROOM)));
+            room = Math.min(room ?? Infinity, keyboard - TOP_MARGIN - top);
+        }
+        const placed = room !== null;
         const frame = box.getBoundingClientRect().height - content.getBoundingClientRect().height;
-        capHeight(content, side ? roomFor(side, top, row, areaBottom) - frame : null);
+        capHeight(content, placed ? room - frame : null);
         const rect = box.getBoundingClientRect();
         const naturalLeft = rect.left - current.dx;
-        const dy = side ? top - (rect.top - current.dy) : 0;
+        const dy = placed ? top - (rect.top - current.dy) : 0;
 
-        const room = areaRight - areaLeft - rect.width;
+        const spare = areaRight - areaLeft - rect.width;
         let dx = 0;
-        if (room >= 0) {
+        if (spare >= 0) {
             const left = naturalLeft + (this.host?.savedDx(box) ?? 0);
-            dx = Math.max(areaLeft, Math.min(left, areaLeft + room)) - naturalLeft;
+            dx = Math.max(areaLeft, Math.min(left, areaLeft + spare)) - naturalLeft;
         }
 
         const transform = dx || dy ? `translate(${dx}px, ${dy}px)` : '';
@@ -429,8 +467,7 @@ class OrderFormPlacement {
         state.sizes?.disconnect();
         state.stopWatching?.();
         state.timers.forEach(clearTimeout);
-        box.removeEventListener('pointerdown', this.onTouch, true);
-        box.removeEventListener('keydown', this.onTouch, true);
+        for (const type of TOUCH_EVENTS) box.removeEventListener(type, this.onTouch, true);
         capHeight(state.content, null);
         if (state.pinned) styleButtonRow(state.pinned, null);
         state.pinned = null;
