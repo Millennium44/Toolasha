@@ -49,6 +49,7 @@ import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
 import { openMissingMaterials } from '../actions/missing-materials-button.js';
 import { openShoppingList } from '../../utils/shopping-list.js';
+import { cannotBuy } from '../../utils/ironcow-valuation.js';
 import { navigateToAction } from '../../utils/item-navigation.js';
 import { openCombatZoneAtTier } from '../../utils/combat-zone-open.js';
 import { formatKMB, parseKMB, timeReadable } from '../../utils/formatters.js';
@@ -271,7 +272,8 @@ function claimEntries(plans) {
  * @returns {{label: string, title: string, open: Function}|null} The button to draw, if any
  */
 export function shoppingFor(step) {
-    if (!step || step.done) return null;
+    // Every button here opens the marketplace
+    if (!step || step.done || cannotBuy()) return null;
     const details = step.details || {};
 
     if (step.kind === 'enhance') {
@@ -364,7 +366,12 @@ export function navigationFor(step) {
     // the first leg is the one you would start with
     const rate = details.rate?.actionHrid ? details.rate : details.legs?.find((leg) => leg?.rate?.actionHrid)?.rate;
     const actionHrid =
-        rate?.actionHrid || (step.kind === 'acquire' && details.strategy === 'craft' ? details.actionHrid : null);
+        rate?.actionHrid ||
+        (step.kind === 'acquire'
+            ? details.strategy === 'craft'
+                ? details.actionHrid
+                : details.sourceActionHrid
+            : null);
 
     if (!actionHrid) return null;
     const combat = rate?.kind === 'combat';
@@ -570,6 +577,12 @@ class GoalPlannerPanel {
 
         this._watchForReached();
 
+        // The steps' words follow Iron Cow Mode, so switching it prices and draws them again
+        this._offMode?.();
+        this._offMode = config.onSettingChange?.('ironCow_enabled', () => {
+            if (current() && this.goals.length) this.refresh();
+        });
+
         // With no pricing: a goal reached or removed since the planner last replanned lets its claim go here
         const back = this.switchedOff.has(dataManager.getCurrentCharacterId());
         if (!this.unread) {
@@ -596,6 +609,8 @@ class GoalPlannerPanel {
         // release the goals' claims while it is off, so they would hide stock until they expired
         this._unwatch?.();
         this._unwatch = null;
+        this._offMode?.();
+        this._offMode = null;
         if (config.getSetting('goalPlanner') === false) {
             // Turned back on, these claims are made again from the last plans
             this.switchedOff.add(dataManager.getCurrentCharacterId());

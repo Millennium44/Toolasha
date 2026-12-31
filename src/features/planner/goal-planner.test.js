@@ -1859,6 +1859,26 @@ describe('a house room target', () => {
         expect(plan.totals.goldSpend).toBe(5_100_000);
     });
 
+    test.each([
+        [false, 'Buy 1 material for', -100_000],
+        [true, 'Gather or get 1 material for', -0],
+    ])('Iron Cow Mode %s: the material step', (ironCow, words, goldDelta) => {
+        const plan = planGoal(
+            { type: 'house', roomHrid: observatory, targetLevel: 7 },
+            context({
+                noMarket: () => ironCow,
+                houseLevel: () => 6,
+                houseCost: () => ({
+                    coins: 1000,
+                    materials: [{ itemHrid: '/items/log', count: 50, marketPrice: 2000, totalValue: 100_000 }],
+                }),
+            })
+        );
+
+        expect(step(plan, 'materials').description).toContain(words);
+        expect(step(plan, 'materials').goldDelta).toBe(goldDelta);
+    });
+
     test('materials already held mark their step done', () => {
         const plan = planGoal(
             { type: 'house', roomHrid: observatory, targetLevel: 7 },

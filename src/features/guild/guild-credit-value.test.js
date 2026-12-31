@@ -1934,6 +1934,19 @@ describe('shrine upgrade planner — saved plan and next-buy suggestions', () =>
             expect(shopping.calls[0].options).toEqual({ heading: 'Shrine plan' });
         });
 
+        test.each([
+            [false, true, 'gold'],
+            [true, false, 'Gather or get items that exchange for 50 Trade'],
+        ])('Iron Cow Mode %s: the marketplace button', (ironCow, offered, words) => {
+            game.settings.ironCow_enabled = ironCow;
+            const modal = openModal();
+            setTarget(modal, FORCE, 3);
+            delete game.settings.ironCow_enabled;
+
+            expect(Boolean(matsButton(modal))).toBe(offered);
+            expect(modal.querySelector('.mwi-shrine-planner').textContent).toContain(words);
+        });
+
         test('a part-filled conversion still costs a whole one', () => {
             // The `_renderShrine` precedent's arithmetic, with no round number to
             // hide behind: 10 credits bought 4 at a time is three trades of 3 bars
