@@ -88,6 +88,9 @@ vi.mock('./build-score-panel.js', () => ({
             game.toggles += 1;
         },
         isOpen: () => game.panelOpen === true,
+        render: () => {
+            game.renders += 1;
+        },
     },
     setScoreSource: (source) => {
         game.scoreSource = source;
@@ -250,6 +253,23 @@ describe('BuildScore', () => {
         await vi.runAllTimersAsync();
 
         expect(buildScore.score).toEqual({ total: 42 });
+    });
+
+    test('a slotted talisman is scored at once, inside the rate limit, and redraws an open panel', async () => {
+        game.talismans = [];
+        buildScore.ensureWatching();
+        await vi.advanceTimersByTimeAsync(0);
+        game.panelOpen = true;
+        game.renders = 0;
+        game.talismans = [{ slotIndex: 1, talismanTypeHrid: '/talisman_types/combat', modifiers: [{ grade: 3 }] }];
+        game.scoreResult = { total: 50 };
+        game.dmHandlers.talismans_updated();
+        await vi.advanceTimersByTimeAsync(3000);
+
+        expect(buildScore.score).toEqual({ total: 50 });
+        expect(game.renders).toBe(1);
+        game.panelOpen = false;
+        game.talismans = null;
     });
 
     test('a second ensureWatching call does not re-subscribe', () => {

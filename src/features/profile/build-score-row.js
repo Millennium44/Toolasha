@@ -210,6 +210,8 @@ class BuildScore {
         this.inflight = null;
         this.pending = null;
         this.running = false;
+        /** A talisman changed what is slotted: the next score is not held back by MIN_INTERVAL_MS */
+        this.urgent = false;
         // Bumped by disable(). calculateCombatScore prices every worn item and
         // can simulate enhancement chains, so a refresh can still be awaiting
         // it when the character switches; the generation it captured before
@@ -242,7 +244,13 @@ class BuildScore {
         // Equipping or unequipping an ability moves no item, so items_updated does not cover it
         dataManager.on?.('abilities_updated', onChange);
         // Slotting or rerolling a talisman moves no item either
-        dataManager.on?.('talismans_updated', onChange);
+        // Not so often as gear bursts that it needs the rate limit, and an open panel is watched while it is done.
+        // A pending roll leaves the build as it was, and waits like any other change
+        const onTalismans = () => {
+            if (buildFingerprint(ownProfileData()) !== this.fingerprint) this.urgent = true;
+            this.schedule();
+        };
+        dataManager.on?.('talismans_updated', onTalismans);
         this.detach = () => {
             webSocketHook.off('items_updated', onChange);
             webSocketHook.off('house_rooms_updated', onChange);
@@ -250,7 +258,7 @@ class BuildScore {
             dataManager.off?.('guild_buffs_updated', onChange);
             dataManager.off?.('guild_shrine_levels_updated', onChange);
             dataManager.off?.('abilities_updated', onChange);
-            dataManager.off?.('talismans_updated', onChange);
+            dataManager.off?.('talismans_updated', onTalismans);
         };
 
         this.refresh();
@@ -264,7 +272,8 @@ class BuildScore {
     schedule(delay = DEBOUNCE_MS) {
         clearTimeout(this.pending);
         this.pending = setTimeout(() => {
-            const wait = this.running ? DEBOUNCE_MS : this.score ? this.computedAt + MIN_INTERVAL_MS - Date.now() : 0;
+            const held = this.score && !this.urgent;
+            const wait = this.running ? DEBOUNCE_MS : held ? this.computedAt + MIN_INTERVAL_MS - Date.now() : 0;
             if (wait > 0) this.schedule(wait);
             else this.refresh();
         }, delay);
@@ -279,7 +288,7 @@ class BuildScore {
 
     /** @private */
     async _refresh() {
-        if (this.score && Date.now() - this.computedAt < MIN_INTERVAL_MS) return;
+        if (this.score && !this.urgent && Date.now() - this.computedAt < MIN_INTERVAL_MS) return;
 
         const profileData = ownProfileData();
         if (!profileData) return;
@@ -288,6 +297,8 @@ class BuildScore {
         const stamp = scorePricingStamp();
         const fingerprint = buildFingerprint(profileData);
         this.running = true;
+        const urgent = this.urgent;
+        this.urgent = false;
         try {
             const result = await calculateCombatScore(profileData);
             // disable() bumps `generation` on a character switch; a result that
@@ -306,6 +317,8 @@ class BuildScore {
             } else {
                 this.zeroScore = isZeroAnswer(result, profileData) ? result : null;
             }
+            // Without waiting for the panel's own timer
+            if (urgent && buildScorePanel.isOpen()) buildScorePanel.render?.();
         } catch (error) {
             console.error('[BuildScore] Scoring the build failed:', error);
         } finally {
@@ -325,6 +338,7 @@ class BuildScore {
         this.stamp = null;
         this.fingerprint = null;
         this.running = false;
+        this.urgent = false;
         this.inflight = null;
         this.generation += 1;
     }
