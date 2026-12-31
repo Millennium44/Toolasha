@@ -125,7 +125,7 @@ class QueuedMaterials extends Map {
  * @returns {QueuedMaterials} Map of itemHrid -> queued quantity (an upgrade item queued at an
  *   enhancement level above 0 is keyed `itemHrid@level`); `byAction(key)` splits one by queued action
  */
-export function calculateQueuedMaterialsForAction(actionHrid = null, { artisanMode = getArtisanMaterialMode() } = {}) {
+export function calculateQueuedMaterialsForAction(actionHrid = null, { artisanMode } = {}) {
     const queuedMaterials = new QueuedMaterials();
     const gameData = dataManager.getInitClientData();
 
@@ -140,6 +140,7 @@ export function calculateQueuedMaterialsForAction(actionHrid = null, { artisanMo
         return queuedMaterials;
     }
 
+    const mode = artisanMode ?? getArtisanMaterialMode();
     // Which entry runs now: it reads the gear and drinks worn now, every other entry the loadout it was queued under
     const running = runningAction(queuedActions);
 
@@ -183,7 +184,7 @@ export function calculateQueuedMaterialsForAction(actionHrid = null, { artisanMo
                   })
                 : null;
         const artisanBonus = calculateArtisanBonus(actionDetails, {
-            worstCase: usesWorstCaseRounding(artisanMode, actionCount),
+            worstCase: usesWorstCaseRounding(mode, actionCount),
             context,
         });
 
@@ -193,7 +194,7 @@ export function calculateQueuedMaterialsForAction(actionHrid = null, { artisanMo
                 const basePerAction = input.count || input.amount || 1;
 
                 // Calculate total materials needed for this queued action
-                const totalForAction = calculateTotalRequired(basePerAction, artisanBonus, actionCount, artisanMode);
+                const totalForAction = calculateTotalRequired(basePerAction, artisanBonus, actionCount, mode);
 
                 // Add to queued total
                 queuedMaterials.add(input.itemHrid, totalForAction, queuedAction.actionHrid);
