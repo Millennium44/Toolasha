@@ -476,6 +476,19 @@ describe('ShrineWalker', () => {
     });
     afterEach(() => walker.reset());
 
+    test('an Iron Cow character: the press goes to the held exchange and opens no marketplace', async () => {
+        game.gameMode = 'ironcow';
+        const win = openWindow(BLUE, itemMap([['h-cheese-0', { itemHrid: CHEESE, count: 150, enhancementLevel: 0 }]]));
+        game.inventory = [stack(CHEESE, 150)];
+        const el = host();
+        walker.mount('modal', el, plan({ missingMats: [], steps: [] }));
+        nextButton(el).click();
+        await vi.waitFor(() => expect(win.confirms.length).toBe(1));
+        expect(shopping.calls).toEqual([]);
+        expect(el.textContent).not.toMatch(/buy|marketplace/i);
+        game.gameMode = undefined;
+    });
+
     test('a buy step opens the marketplace on that one item, and is ticked once the inventory covers it', async () => {
         const el = host();
         game.inventory = [stack(CHEESE, 150)];

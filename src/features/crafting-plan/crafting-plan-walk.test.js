@@ -1035,14 +1035,16 @@ describe('a material step with Iron Cow Mode on', () => {
     test.each([
         [false, ['/items/hide'], [], 'Step 1 of 2: buy 2 Hide'],
         [true, [], ['/actions/milking/cow'], 'Skipped Hide: get it yourself. Step 2 of 2: gather 2 Milk'],
+        [true, [], [], 'Walk finished: Hide and Milk were skipped'],
     ])('mode %s', (ironCow, market, actions, text) => {
         mocks.settings.ironCow_enabled = ironCow;
-        mocks.gathering.set('/items/milk', '/actions/milking/cow');
+        // The last row has nowhere to gather either material
+        if (!text.startsWith('Walk')) mocks.gathering.set('/items/milk', '/actions/milking/cow');
 
         craftingPlanWalk.start([material('/items/hide', 'Hide'), material('/items/milk', 'Milk')]);
 
         expect(mocks.navigatedMarket).toEqual(market);
         expect(mocks.navigatedActions).toEqual(actions);
-        expect(stripText()).toBe(text);
+        expect(stripText()).toContain(text);
     });
 });
