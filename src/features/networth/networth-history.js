@@ -28,6 +28,7 @@ import {
     valuedUnderOldRule,
     ruleKey,
 } from './networth-markers.js';
+import { withoutHouseSpikes } from './networth-house-spikes.js';
 import { afterTaxSeries } from './networth-after-tax.js';
 import { isIronCowCharacter } from '../../utils/ironcow-valuation.js';
 
@@ -58,6 +59,9 @@ const COMPOSITION_FIELDS = [
     'tax',
 ];
 const MAX_DETAIL_SNAPSHOTS = 25; // ~24h of hourly snapshots + 1 buffer
+
+/** A detail snapshot is taken in the same call as its reading, so their times are this close */
+const DETAIL_MATCH_MS = 5000;
 
 /**
  * The stem of the item-level detail snapshot keys, `networthDetail_<id>_<t>`.
@@ -1143,15 +1147,48 @@ class NetworthHistory {
             }
         }
 
-        return closest;
+        return this._withoutHouseSpike(closest);
     }
 
     /**
-     * The history as every reader shows it: the stored points without the ones no balance can explain
-     * (see {@link withoutSpikes}), which stay in storage.
+     * A detail snapshot with the rooms at the values of the last good one before it, where {@link withoutHouseSpikes}
+     * corrects the reading it was taken with. With no such snapshot it holds no rooms, which its reader takes for one
+     * that did not track them.
+     * @param {Object} snapshot - One of `detailHistory`
+     * @returns {Object} The same snapshot when its reading is not corrected
+     * @private
+     */
+    _withoutHouseSpike(snapshot) {
+        const shown = withoutHouseSpikes(this.history);
+        if (shown === this.history) return snapshot;
+        const spiked = (detail) =>
+            shown.some((point, i) => point !== this.history[i] && Math.abs(point.t - detail.t) <= DETAIL_MATCH_MS);
+        if (!spiked(snapshot)) return snapshot;
+        const good = this.detailHistory.filter((detail) => detail.t < snapshot.t && !spiked(detail)).pop();
+        const items = {};
+        for (const [key, entry] of Object.entries(snapshot.items)) {
+            if (!key.startsWith('house:')) items[key] = entry;
+            else if (good?.items[key]) items[key] = good.items[key];
+        }
+        return { ...snapshot, items };
+    }
+
+    /**
+     * The history as every reader shows it: the stored points with a house valued far too high for some hours put back
+     * (see {@link withoutHouseSpikes}), and without the ones no balance can explain (see {@link withoutSpikes}). Both
+     * stay in storage as they were recorded.
      * @returns {Array} Array of snapshot objects
      */
     getHistory() {
+        return withoutSpikes(withoutHouseSpikes(this.history));
+    }
+
+    /**
+     * The history for a reader that sets it against records kept beside it (what prices did each day, the detail
+     * window), which hold a house as it was valued at the time.
+     * @returns {Array} The readings of {@link getHistory}, a house valued far too high for some hours as it was recorded
+     */
+    recordedHistory() {
         return withoutSpikes(this.history);
     }
 
@@ -1161,7 +1198,8 @@ class NetworthHistory {
     }
 
     /**
-     * The whole rolling window of item-level detail snapshots, oldest first.
+     * The whole rolling window of item-level detail snapshots, oldest first, as recorded: it goes with
+     * {@link recordedHistory}.
      *
      * Read-only — a copy, not the live array — because the only caller outside
      * this class wants to difference the two ends of the window and has no

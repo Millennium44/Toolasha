@@ -41,7 +41,6 @@ import { benchParamsFor, usablePath, pathPartial, isCacheableEnhancementCost } f
 import { getItemPrice, getItemPrices } from '../../utils/market-data.js';
 import {
     refreshMarketValues,
-    marketValueFor,
     reconcileBook,
     marketValuesMissing,
     withAbsurdAsksHeld,
@@ -53,7 +52,7 @@ import { taskShopTokenPrice, TASK_CRYSTAL_HRID } from '../../utils/task-shop-val
 import { getKeyUnitCost } from '../../utils/key-cost.js';
 import { ironCowBook } from '../../utils/ironcow-valuation.js';
 import { readValuationSignature, PRICE_SOURCE } from './networth-markers.js';
-import { officialValueOverride } from '../../utils/official-value-override.js';
+import { officialValueOf, officialValueOverride } from '../../utils/official-value-override.js';
 import { getShopCoinCost } from '../../utils/game-lookups.js';
 import { validateNetworthCache } from './networth-cache-validation.js';
 import { isExcluded, getExclusions, exclusionsStatus } from './networth-exclusions.js';
@@ -306,7 +305,7 @@ function resolveNetworthPrices(itemHrid, enhancementLevel, priceCache = null) {
     refreshMarketValues();
     const valueSource = config.getSettingValue('networth_valueSource') || 'orderBook';
     if (valueSource === 'officialValue') {
-        const official = marketValueFor(itemHrid, enhancementLevel, { foreign: marketAPI.liveSourced === true });
+        const official = officialValueOf(itemHrid, enhancementLevel);
         if (official !== null) {
             return { ask: official, bid: official, average: official };
         }
@@ -704,8 +703,7 @@ function calculateCurrencyValue(itemHrid, creditRates = null, side = null) {
         const valueSource = config.getSettingValue('networth_valueSource') || 'orderBook';
         let bagPrice = 0;
         if (valueSource === 'officialValue') {
-            refreshMarketValues();
-            bagPrice = marketValueFor('/items/bag_of_10_cowbells', 0, { foreign: marketAPI.liveSourced === true }) || 0;
+            bagPrice = officialValueOf('/items/bag_of_10_cowbells') || 0;
         }
         if (bagPrice <= 0) {
             const pricingMode = side || config.getSettingValue('networth_pricingMode') || 'ask';
@@ -1161,7 +1159,10 @@ async function priceMapFor(priceCache, pricingMode) {
     for (const [key, prices] of priceCache.entries()) {
         // "hrid:level" — an hrid carries no colon, so the last one splits it
         const split = key.lastIndexOf(':');
-        const resolved = resolveNetworthPrices(key.slice(0, split), Number(key.slice(split + 1)) || 0, priceCache);
+        // The same answer as on this thread, so inside the same scope
+        const resolved = withAbsurdAsksHeld(() =>
+            resolveNetworthPrices(key.slice(0, split), Number(key.slice(split + 1)) || 0, priceCache)
+        );
 
         if (typeof prices === 'number') {
             priceMap[key] = typeof resolved === 'number' ? resolved : prices;
