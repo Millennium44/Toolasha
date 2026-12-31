@@ -1,0 +1,556 @@
+/**
+ * The Craft Planner's plan engine: targets and one shared bag in, a plan out. No prices, no UI, no storage.
+ *
+ * Targets are taken in priority order: each draws what it needs from the bag before the next one looks. Everything
+ * read from the game comes through {@link readCraftPlanState}; {@link buildCraftPlan} only does arithmetic on it.
+ *
+ * Counts are the guaranteed ones: Artisan is rounded up craft by craft, and Gourmet and Processing extras are never
+ * counted on. Only +0 copies in the bag count, as in the other material lists. Endless queued rows are counted
+ * neither way (they have no end) and are named in the plan instead.
+ */
+
+import dataManager from '../../core/data-manager.js';
+import { resolveActionContext, resolveLoadoutContext, withSharedActionContexts } from '../../utils/action-context.js';
+import { expandCrafts } from '../../utils/acquisition-route.js';
+import { artisanBonusFor } from '../../utils/artisan-bonus.js';
+import { ARTISAN_MATERIAL_MODE, artisanInputTotal } from '../../utils/artisan-material-mode.js';
+import { runningAction } from '../../utils/combat-actions.js';
+import { actionStartEligibility } from '../../utils/craft-start-eligibility.js';
+import { zonesDroppingItem } from '../../utils/drop-sources.js';
+import { getActionEfficiencyContext } from '../../utils/efficiency.js';
+import { isBetterGatheringSource } from '../../utils/gathering-source.js';
+import { expectedProcessedItemsWithAbundance, processingConversions } from '../../utils/gathering-processing.js';
+import { INVENTORY_LOCATION, reservedElsewhere } from '../../utils/inventory-reservations.js';
+import {
+    calculateQueuedMaterialsForAction,
+    unclaimedBoughtCount,
+    unlimitedRowInputs,
+} from '../../utils/material-calculator.js';
+import { findProducingAction } from '../../utils/production-index.js';
+import { GATHERING_TYPES } from '../../utils/profit-constants.js';
+import { calculateActionsPerHour } from '../../utils/profit-helpers.js';
+import { isTesterShopEntry } from '../../utils/shop-index.js';
+
+const COIN = '/items/coin';
+/** Marks an item target's own root, which must be newly made rather than taken from the bag */
+const MORE = '@';
+
+const staticCache = new WeakMap();
+
+/**
+ * Lookups that only change with the game data: where each item is gathered, where else it comes from, and what
+ * Processing turns it into.
+ * @param {Object} gameData - init_client_data
+ * @returns {{spots: Map, sources: Map, places: Map, processing: Map}}
+ */
+function staticLookups(gameData) {
+    let lookups = staticCache.get(gameData);
+    if (lookups) return lookups;
+
+    const spots = new Map();
+    const sources = new Map();
+    const addSource = (itemHrid, source) => {
+        if (!itemHrid) return;
+        const list = sources.get(itemHrid) || sources.set(itemHrid, []).get(itemHrid);
+        const key = JSON.stringify(source);
+        if (!list.some((other) => JSON.stringify(other) === key)) list.push(source);
+    };
+
+    for (const [key, entry] of Object.entries(gameData.shopItemDetailMap || {})) {
+        if (isTesterShopEntry(entry, key)) continue;
+        const costs = entry.costs || [];
+        const coinsOnly = costs.every((cost) => cost.itemHrid === COIN);
+        addSource(entry.itemHrid, { type: coinsOnly ? 'coinShop' : 'tokenShop', costs });
+    }
+    for (const [type, map] of [
+        ['taskShop', gameData.taskShopItemDetailMap],
+        ['labyrinthShop', gameData.labyrinthShopItemDetailMap],
+    ]) {
+        for (const entry of Object.values(map || {})) addSource(entry.itemHrid, { type, costs: [entry.cost] });
+    }
+    for (const [chestHrid, drops] of Object.entries(gameData.openableLootDropMap || {})) {
+        for (const drop of drops || []) {
+            if (drop.itemHrid !== chestHrid) addSource(drop.itemHrid, { type: 'chest', itemHrid: chestHrid });
+        }
+    }
+    for (const [actionHrid, action] of Object.entries(gameData.actionDetailMap || {})) {
+        if (GATHERING_TYPES.includes(action.type)) {
+            for (const drop of action.dropTable || []) {
+                const list = spots.get(drop.itemHrid) || spots.set(drop.itemHrid, []).get(drop.itemHrid);
+                list.push({ actionHrid, action });
+            }
+        }
+        // Essences and rare finds: bonus rolls of skilling actions
+        for (const drop of [...(action.essenceDropTable || []), ...(action.rareDropTable || [])]) {
+            addSource(drop.itemHrid, { type: 'bonusDrop', actionType: action.type });
+        }
+    }
+
+    // These two skills' essences are in no action's drop table: the game rolls them on alchemy and enhancing itself
+    for (const skill of ['alchemy', 'enhancing']) {
+        addSource(`/items/${skill}_essence`, { type: 'bonusDrop', actionType: `/action_types/${skill}` });
+    }
+
+    lookups = { spots, sources, places: new Map(), processing: processingConversions(gameData.actionDetailMap) };
+    staticCache.set(gameData, lookups);
+    return lookups;
+}
+
+/**
+ * Where an item that is neither crafted nor gathered comes from.
+ * @param {Object} gameData
+ * @param {string} itemHrid
+ * @returns {Array<Object>} Empty when the game data names no source
+ */
+function sourcesOf(gameData, itemHrid) {
+    const { sources, places: known } = staticLookups(gameData);
+    const cached = known.get(itemHrid);
+    if (cached) return cached;
+    const zones = zonesDroppingItem(itemHrid, gameData);
+    const places = [...new Set(zones.map((zone) => zone.zoneHrid))].map((zoneHrid) => ({
+        type: gameData.actionDetailMap[zoneHrid]?.combatZoneInfo?.isDungeon ? 'dungeon' : 'combat',
+        actionHrid: zoneHrid,
+    }));
+    const all = [...(sources.get(itemHrid) || []), ...places];
+    known.set(itemHrid, all);
+    return all;
+}
+
+/**
+ * Units of one drop-table item a gathering action yields, from the player's own setup. The same arithmetic as the
+ * drop lines of `calculateGatheringProfit` (features/actions/gathering-profit.js), without its prices.
+ * @param {Object} gameData
+ * @param {Object} action - Gathering action
+ * @param {string} itemHrid
+ * @param {Object} efficiency - From `getActionEfficiencyContext`
+ * @param {number} repeats - Gather rolls the figures are for
+ * @returns {{gathered: number, processed: number, ratio: number, processedItemHrid: string|null}} `gathered` before
+ *   Processing takes its share: `processed` outputs, `ratio` raw units each
+ */
+function yieldOf(gameData, action, itemHrid, efficiency, repeats) {
+    const { totalGathering = 0, abundance = 0, processingBonus = 0 } = efficiency;
+    const conversion = staticLookups(gameData).processing.get(itemHrid);
+    let gathered = 0;
+    let processed = 0;
+    for (const drop of action.dropTable || []) {
+        if (drop.itemHrid !== itemHrid) continue;
+        const average = ((drop.minCount + drop.maxCount) / 2) * (1 + totalGathering) * (1 + 2 * abundance);
+        gathered += repeats * drop.dropRate * average;
+        if (conversion && processingBonus > 0) {
+            const { conversionRatio } = conversion;
+            processed +=
+                processingBonus *
+                expectedProcessedItemsWithAbundance(drop, conversionRatio, totalGathering, repeats, abundance);
+        }
+    }
+    return {
+        gathered,
+        processed,
+        ratio: conversion?.conversionRatio || 0,
+        processedItemHrid: processed > 0 ? conversion.outputItemHrid : null,
+    };
+}
+
+/**
+ * What the queue still has coming: outputs of counted crafts, and the expected raw items of counted gathering.
+ * @param {Object} gameData
+ * @param {Array<Object>} actions - The queue
+ * @returns {Map<string, number>}
+ */
+function queuedOutputs(gameData, actions) {
+    const coming = new Map();
+    const add = (itemHrid, units) => coming.set(itemHrid, (coming.get(itemHrid) || 0) + units);
+    const running = runningAction(actions);
+
+    for (const queued of actions) {
+        const action = gameData.actionDetailMap[queued?.actionHrid];
+        const left = queued?.hasMaxCount && !queued.isDone ? queued.maxCount - queued.currentCount : 0;
+        if (!action || !(left > 0)) continue;
+        for (const output of action.outputItems || []) add(output.itemHrid, left * output.count);
+        if (!GATHERING_TYPES.includes(action.type)) continue;
+
+        const actionContext =
+            typeof queued.characterLoadoutID === 'number'
+                ? resolveLoadoutContext(action.type, queued.characterLoadoutID, { running: queued === running })
+                : null;
+        const efficiency = getActionEfficiencyContext(action, { isProduction: false, gameData, actionContext });
+        for (const itemHrid of new Set((action.dropTable || []).map((drop) => drop.itemHrid))) {
+            const { gathered, processed, ratio } = yieldOf(gameData, action, itemHrid, efficiency, left);
+            add(itemHrid, Math.floor(gathered - processed * ratio));
+        }
+    }
+    return coming;
+}
+
+/**
+ * Everything the plan reads from the game, in one place.
+ * @returns {Object|null} Null while the character or game data is not loaded
+ */
+export function readCraftPlanState() {
+    const gameData = dataManager.getInitClientData();
+    const inventory = dataManager.getInventory();
+    if (!gameData || !inventory) return null;
+
+    const actions = dataManager.getCurrentActions() || [];
+    const use = calculateQueuedMaterialsForAction(null, { artisanMode: ARTISAN_MATERIAL_MODE.WORST_CASE });
+
+    const held = new Map();
+    for (const row of inventory) {
+        if (row.enhancementLevel > 0 || (row.itemLocationHrid && row.itemLocationHrid !== INVENTORY_LOCATION)) continue;
+        held.set(row.itemHrid, (held.get(row.itemHrid) || 0) + (row.count || 0));
+    }
+    for (const [itemHrid, count] of held) {
+        // Claims of other plans; a unit a queued step will use is not taken twice
+        const claimed = reservedElsewhere(itemHrid, 0, { queuedBy: use.byAction(itemHrid) });
+        held.set(itemHrid, Math.max(0, count - claimed));
+    }
+
+    const coming = queuedOutputs(gameData, actions);
+    // Bought on an order and not claimed yet: held, as the material lists count it, but not in the bag to start with
+    const bought = new Map();
+    const listed = (dataManager.getMarketListings?.() || []).filter((listing) => listing && !listing.isSell);
+    for (const itemHrid of new Set(listed.map((listing) => listing.itemHrid))) {
+        const units = unclaimedBoughtCount(itemHrid);
+        if (!(units > 0)) continue;
+        coming.set(itemHrid, (coming.get(itemHrid) || 0) + units);
+        bought.set(itemHrid, units);
+    }
+
+    const endlessRows = actions.filter((row) => row && !row.isDone && !row.hasMaxCount);
+    const loaded = Boolean(dataManager.characterData);
+
+    return {
+        gameData,
+        bag: held,
+        use,
+        coming,
+        bought,
+        endless: endlessRows.map((row) => row.actionHrid),
+        endlessInputs: unlimitedRowInputs(),
+        houseLevel: (roomHrid) => (loaded ? dataManager.getHouseRoomLevel(roomHrid) : null),
+        eligibility: (action) => actionStartEligibility(action),
+        artisanBonus: (actionType) => {
+            const { equipment, drinks } = resolveActionContext(actionType);
+            const { itemDetailMap } = gameData;
+            // The outcome that saves least: a rounded-up craft must not count on an Invigoration proc
+            return artisanBonusFor({ equipment, drinks, itemDetailMap, actionType, outcome: 'normal' });
+        },
+        gatherRate: (action, itemHrid) => {
+            const efficiency = getActionEfficiencyContext(action, { isProduction: false, gameData });
+            const repeats = calculateActionsPerHour(efficiency.actionTime) * efficiency.efficiencyMultiplier;
+            return yieldOf(gameData, action, itemHrid, efficiency, repeats);
+        },
+    };
+}
+
+/**
+ * What one target asks of the bag.
+ * @returns {{roots: Array<[string, number]>, more: [string, number]|null, done: boolean}|{reason: string}}
+ */
+function resolveTarget(target, state) {
+    const { gameData } = state;
+    if (target?.type === 'item') {
+        if (!gameData.itemDetailMap[target.itemHrid]) return { reason: 'unknown item' };
+        const count = Math.max(0, Math.floor(Number(target.count) || 0));
+        return { roots: [], more: [target.itemHrid, count], done: count === 0 };
+    }
+    if (target?.type === 'house') {
+        const room = gameData.houseRoomDetailMap?.[target.roomHrid];
+        if (!room) return { reason: 'unknown house room' };
+        const current = state.houseLevel(target.roomHrid);
+        if (!Number.isFinite(current)) return { reason: 'house level not loaded' };
+        const totals = new Map();
+        for (let level = current + 1; level <= target.targetLevel; level++) {
+            const costs = room.upgradeCostsMap?.[level];
+            if (!costs) return { reason: `no costs for house level ${level}` };
+            for (const cost of costs) totals.set(cost.itemHrid, (totals.get(cost.itemHrid) || 0) + cost.count);
+        }
+        return { roots: [...totals], more: null, done: current >= target.targetLevel };
+    }
+    // Shrine targets (and any other) hand their costs over as a list: items, credits, tokens, coins
+    if (target?.type === 'shrine' && Array.isArray(target.needs)) {
+        return { roots: target.needs.map((need) => [need.itemHrid, need.count]), more: null, done: false };
+    }
+    return { reason: 'unknown target' };
+}
+
+/** The level a blocked action asks for, as the game words it */
+const levelNeeded = (action, check) => ({
+    skillHrid: action.levelRequirement.skillHrid,
+    level: action.levelRequirement.level + Math.trunc(check.actionLevelBonus || 0),
+});
+
+/**
+ * The best spot the player can work for an item.
+ * @returns {Object|null} Null for an item nothing gathers
+ */
+function spotFor(state, itemHrid) {
+    const candidates = staticLookups(state.gameData).spots.get(itemHrid);
+    if (!candidates) return null;
+    const checked = candidates.map((spot) => ({ ...spot, check: state.eligibility(spot.action) }));
+    const bestOf = (list) =>
+        list.reduce((held, spot) => (isBetterGatheringSource(held?.action, spot.action, itemHrid) ? spot : held), null);
+
+    const open = bestOf(checked.filter((spot) => spot.check.status === 'available'));
+    if (open) return { actionHrid: open.actionHrid, action: open.action, level: null, levelUnknown: false };
+    const unsure = bestOf(checked.filter((spot) => spot.check.status !== 'blocked'));
+    if (unsure) return { actionHrid: unsure.actionHrid, action: unsure.action, level: null, levelUnknown: true };
+    const nearest = checked.reduce((low, spot) =>
+        spot.action.levelRequirement.level < low.action.levelRequirement.level ? spot : low
+    );
+    return {
+        actionHrid: nearest.actionHrid,
+        action: null,
+        level: levelNeeded(nearest.action, nearest.check),
+        levelUnknown: false,
+    };
+}
+
+/**
+ * One gathering row. Its time is at the player's own speed. Processing takes some of the raw items as they drop:
+ * that share is lost to a need for the raw item itself, but not to one for the processed item, which it becomes.
+ * @param {number} forProcessing - Of the raw units still short, those wanted only to craft the processed item
+ */
+function gatherRow(state, row, spot, forProcessing, perCraftRaw) {
+    const rate = spot.action ? state.gatherRate(spot.action, row.itemHrid) : null;
+    const kept = rate ? rate.gathered - rate.processed * rate.ratio : 0;
+    let seconds = null;
+    if (row.short === 0) seconds = 0;
+    else if (kept > 0) {
+        // Each processed item dropped also saves the raw units its craft would have taken
+        const towardProcessed = kept + rate.processed * perCraftRaw;
+        seconds = Math.round(((row.short - forProcessing) / kept + forProcessing / towardProcessed) * 3600);
+    }
+    return {
+        ...row,
+        actionHrid: spot.actionHrid,
+        level: spot.level,
+        levelUnknown: spot.levelUnknown,
+        unitsPerHour: rate ? kept : null,
+        processed: rate?.processedItemHrid ? { itemHrid: rate.processedItemHrid, perHour: rate.processed } : null,
+        seconds,
+    };
+}
+
+/** Craft steps with every part's own step ahead of what uses it */
+function leavesFirst(steps) {
+    const ordered = new Set();
+    const visit = (step, making) => {
+        if (!step || ordered.has(step) || making.includes(step)) return;
+        for (const part of step.parts) visit(steps.get(part), [...making, step]);
+        ordered.add(step);
+    };
+    for (const step of steps.values()) visit(step, []);
+    return [...ordered];
+}
+
+/**
+ * Plan what it takes to reach some targets from one bag.
+ *
+ * @param {Array<Object>} targets - In priority order: `{type: 'item', itemHrid, count}` (that many more),
+ *   `{type: 'house', roomHrid, targetLevel}` or `{type: 'shrine', needs: [{itemHrid, count}]}`
+ * @param {Object|null} [state] - From {@link readCraftPlanState}; read now when left out
+ * @returns {Object} `ready` (false while the game is not loaded), `targets` (`done`: nothing asked; `covered`:
+ *   nothing left to gather or obtain), `gather`, `steps`, `other`, `unknown` and `endless`. A step's `startable` is
+ *   the crafts whose parts are all in the bag; `queueable` also counts materials that queued rows and earlier steps
+ *   will have made, but not an upgrade item that is not held yet
+ */
+export function buildCraftPlan(targets, state) {
+    return withSharedActionContexts(() => plan(targets, state === undefined ? readCraftPlanState() : state));
+}
+
+function plan(targets, state) {
+    const empty = { ready: false, targets: [], gather: [], steps: [], other: [], unknown: [], endless: [] };
+    if (!state) return empty;
+    const { gameData } = state;
+
+    // Stock as the queue will leave it: what it uses comes off the bag first, then off what it makes
+    const bag = new Map();
+    const coming = new Map();
+    for (const itemHrid of new Set([...state.bag.keys(), ...state.coming.keys()])) {
+        const held = state.bag.get(itemHrid) || 0;
+        const used = state.use.get(itemHrid) || 0;
+        bag.set(itemHrid, Math.max(0, held - used));
+        coming.set(itemHrid, Math.max(0, (state.coming.get(itemHrid) || 0) - Math.max(0, used - held)));
+    }
+    const startStock = new Map(bag);
+    // What queued rows will make: a craft can be queued ahead of it, not ahead of an unclaimed purchase
+    const onWay = new Map(
+        [...coming].map(([hrid, units]) => [hrid, Math.max(0, units - (state.bought?.get(hrid) || 0))])
+    );
+    /** Take up to `units` from the bag, then from what the queue will bring */
+    const take = (itemHrid, units) => {
+        const held = Math.min(bag.get(itemHrid) || 0, units);
+        const later = Math.min(coming.get(itemHrid) || 0, units - held);
+        bag.set(itemHrid, (bag.get(itemHrid) || 0) - held);
+        coming.set(itemHrid, (coming.get(itemHrid) || 0) - later);
+        return [held, later];
+    };
+
+    const rows = new Map();
+    const rowOf = (itemHrid) => {
+        if (!rows.has(itemHrid)) rows.set(itemHrid, { itemHrid, need: 0, have: 0, coming: 0, short: 0 });
+        return rows.get(itemHrid);
+    };
+    const craftOf = (key) => {
+        const itemHrid = key.startsWith(MORE) ? key.slice(MORE.length) : key;
+        const made = findProducingAction(itemHrid, { actionDetailMap: gameData.actionDetailMap });
+        return made && { actionHrid: made.actionHrid, action: made.action, perCraft: made.output.count || 1 };
+    };
+    const bonuses = new Map();
+    const bonusOf = (type) => {
+        if (!bonuses.has(type)) bonuses.set(type, state.artisanBonus(type));
+        return bonuses.get(type);
+    };
+    const inputUnits = (action, input, crafts) =>
+        artisanInputTotal(input.count, bonusOf(action.type), crafts, ARTISAN_MATERIAL_MODE.WORST_CASE);
+
+    const steps = new Map();
+    const usedBy = new Map();
+    const result = { ...empty, ready: true, endless: state.endless };
+
+    targets.forEach((target, index) => {
+        const asked = resolveTarget(target, state);
+        if (asked.reason) {
+            result.unknown.push({ index, reason: asked.reason });
+            result.targets.push({ index, done: false, covered: false });
+            return;
+        }
+        const roots = [...asked.roots];
+        let covered = true;
+        const addLeaf = (itemHrid, units, fromBag) => {
+            const [held, later] = fromBag ? take(itemHrid, units) : [0, 0];
+            const row = rowOf(itemHrid);
+            row.need += units;
+            row.have += held;
+            row.coming += later;
+            row.short += units - held - later;
+            if (units > held + later) covered = false;
+        };
+        if (asked.more) {
+            // "More" is met by new copies only: what the queue is already making counts, the bag does not
+            const [itemHrid, count] = asked.more;
+            const queued = Math.min(coming.get(itemHrid) || 0, count);
+            if (queued > 0) {
+                coming.set(itemHrid, coming.get(itemHrid) - queued);
+                onWay.set(itemHrid, Math.max(0, (onWay.get(itemHrid) || 0) - queued));
+                if (!craftOf(itemHrid)) {
+                    const row = rowOf(itemHrid);
+                    row.need += queued;
+                    row.coming += queued;
+                }
+            }
+            roots.push([MORE + itemHrid, count - queued]);
+        }
+
+        const expanded = expandCrafts(roots, {
+            craftOf,
+            inputsOf: ({ action }, crafts) =>
+                (action.inputItems || []).map((input) => [input.itemHrid, inputUnits(action, input, crafts)]),
+            stockOf: (key) => (key.startsWith(MORE) ? 0 : (bag.get(key) || 0) + (coming.get(key) || 0)),
+        });
+
+        const walk = (node) => {
+            if (node.actionHrid) return node.children.forEach(walk);
+            const isRoot = node.itemHrid.startsWith(MORE);
+            const itemHrid = isRoot ? node.itemHrid.slice(MORE.length) : node.itemHrid;
+            if (node.quantity > 0) addLeaf(itemHrid, node.quantity, !isRoot);
+        };
+        expanded.nodes.forEach(walk);
+        for (const [itemHrid, units] of expanded.drawn) take(itemHrid, units);
+
+        for (const step of expanded.steps) {
+            const isRoot = step.itemHrid.startsWith(MORE);
+            const itemHrid = isRoot ? step.itemHrid.slice(MORE.length) : step.itemHrid;
+            const { actionHrid, action } = craftOf(itemHrid);
+            const total = steps.get(itemHrid) || {
+                itemHrid,
+                actionHrid,
+                action,
+                crafts: 0,
+                output: 0,
+                parts: [...(action.inputItems || []).map((input) => input.itemHrid), action.upgradeItemHrid],
+            };
+            total.crafts += step.actions;
+            total.output += step.count;
+            steps.set(itemHrid, total);
+
+            // Whole crafts can make more than asked: the rest is there for the targets below
+            const wanted = isRoot
+                ? roots.find(([key]) => key === step.itemHrid)[1]
+                : Object.values(expanded.used.get(itemHrid) || {}).reduce((sum, units) => sum + units, 0) +
+                  roots.reduce((sum, [key, units]) => sum + (key === itemHrid ? units : 0), 0) -
+                  (expanded.drawn.get(itemHrid) || 0);
+            coming.set(itemHrid, (coming.get(itemHrid) || 0) + Math.max(0, step.count - wanted));
+        }
+        for (const [itemHrid, uses] of expanded.used) {
+            const all = usedBy.get(itemHrid) || {};
+            for (const [actionHrid, units] of Object.entries(uses)) all[actionHrid] = (all[actionHrid] || 0) + units;
+            usedBy.set(itemHrid, all);
+        }
+        result.targets.push({ index, done: asked.done, covered });
+    });
+
+    // Each step takes its parts before the next one looks. `startStock` is the bag alone; `onWay` is what queued
+    // rows and the steps above will have made by the time a craft queued now gets its turn
+    const queueStock = new Map(startStock);
+    for (const step of leavesFirst(steps)) {
+        const { action } = step;
+        const perCraft = new Map();
+        const addPart = (hrid, units) => perCraft.set(hrid, (perCraft.get(hrid) || 0) + units);
+        for (const input of action.inputItems || []) addPart(input.itemHrid, inputUnits(action, input, 1));
+        const upgrade = action.upgradeItemHrid;
+        if (upgrade) addPart(upgrade, 1);
+        const check = state.eligibility(action);
+        const blocked = check.status === 'blocked';
+        const craftsFrom = (stockOf) =>
+            [...perCraft].reduce(
+                (most, [hrid, units]) => (units > 0 ? Math.min(most, Math.floor(stockOf(hrid) / units)) : most),
+                step.crafts
+            );
+        const later = (hrid) => (queueStock.get(hrid) || 0) + (onWay.get(hrid) || 0);
+        const startable = blocked ? 0 : craftsFrom((hrid) => startStock.get(hrid) || 0);
+        // The game ties an upgrade item to the row as it is queued: it must be in the bag already
+        const upgradeHeld = upgrade ? queueStock.get(upgrade) || 0 : step.crafts;
+        const queueable = blocked ? 0 : Math.min(craftsFrom(later), upgradeHeld);
+        for (const [hrid, units] of perCraft) {
+            startStock.set(hrid, (startStock.get(hrid) || 0) - units * startable);
+            // Materials come from what is on its way first; the upgrade unit can only be a held one
+            const held = hrid === upgrade ? queueable : 0;
+            const fromWay = Math.min(onWay.get(hrid) || 0, units * queueable - held);
+            onWay.set(hrid, (onWay.get(hrid) || 0) - fromWay);
+            queueStock.set(hrid, (queueStock.get(hrid) || 0) - (units * queueable - fromWay));
+        }
+        const made = queueable * (craftOf(step.itemHrid).perCraft || 1);
+        onWay.set(step.itemHrid, (onWay.get(step.itemHrid) || 0) + made);
+        result.steps.push({
+            itemHrid: step.itemHrid,
+            actionHrid: step.actionHrid,
+            crafts: step.crafts,
+            output: step.output,
+            startable,
+            queueable,
+            level: blocked ? levelNeeded(action, check) : null,
+            levelUnknown: check.status === 'unknown',
+        });
+    }
+
+    const { processing } = staticLookups(gameData);
+    for (const row of rows.values()) {
+        if (state.endlessInputs.has(row.itemHrid)) row.endlessUse = true;
+        const spot = row.itemHrid === COIN ? null : spotFor(state, row.itemHrid);
+        if (!spot) {
+            const sources = row.itemHrid === COIN ? [] : sourcesOf(gameData, row.itemHrid);
+            const entry = { ...row, sources, sourceUnknown: row.itemHrid !== COIN && !sources.length };
+            if (row.itemHrid === COIN) result.other.unshift(entry);
+            else result.other.push(entry);
+            continue;
+        }
+        const conversion = processing.get(row.itemHrid);
+        const made = conversion && craftOf(conversion.outputItemHrid);
+        const forProcessing = made ? Math.min(row.short, usedBy.get(row.itemHrid)?.[made.actionHrid] || 0) : 0;
+        const perCraftRaw = forProcessing > 0 ? inputUnits(made.action, made.action.inputItems[0], 1) : 0;
+        result.gather.push(gatherRow(state, row, spot, forProcessing, perCraftRaw));
+    }
+    return result;
+}

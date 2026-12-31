@@ -120,10 +120,12 @@ class QueuedMaterials extends Map {
 /**
  * Calculate materials reserved by queued actions
  * @param {string} actionHrid - Action HRID to check queue for (optional - if null, calculates for ALL queued actions)
+ * @param {Object} [options]
+ * @param {string} [options.artisanMode] - Rounding to bill queued crafts with; the player's setting when left out
  * @returns {QueuedMaterials} Map of itemHrid -> queued quantity (an upgrade item queued at an
  *   enhancement level above 0 is keyed `itemHrid@level`); `byAction(key)` splits one by queued action
  */
-export function calculateQueuedMaterialsForAction(actionHrid = null) {
+export function calculateQueuedMaterialsForAction(actionHrid = null, { artisanMode = getArtisanMaterialMode() } = {}) {
     const queuedMaterials = new QueuedMaterials();
     const gameData = dataManager.getInitClientData();
 
@@ -138,7 +140,6 @@ export function calculateQueuedMaterialsForAction(actionHrid = null) {
         return queuedMaterials;
     }
 
-    const artisanMode = getArtisanMaterialMode();
     // Which entry runs now: it reads the gear and drinks worn now, every other entry the loadout it was queued under
     const running = runningAction(queuedActions);
 
