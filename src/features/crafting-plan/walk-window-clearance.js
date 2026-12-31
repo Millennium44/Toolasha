@@ -23,6 +23,8 @@ const DRAG_X = '--mwi-walk-drag-x';
 const LOOK_MS = 300;
 /** The most of the screen the bar may take from the window before a dragged bar is put back where it opens */
 const MAX_SHARE = 0.35;
+/** How far a press on the grip may move the bar and still be a click */
+const CLICK_SLOP = 4;
 
 const CAP = `var(--toolasha-visual-viewport-height, 100vh) - var(${RESERVE})`;
 const CSS = `
@@ -60,7 +62,7 @@ export function planClearance(height, bar, modal, visible = height) {
  * the bar where and as it was found.
  * @param {HTMLElement} bar - The walk bar
  * @param {{dock?: Function}} [options] - `dock` puts a dragged bar back at its opening spot, without saving it
- * @returns {{update: Function, release: Function}}
+ * @returns {{update: Function, release: Function, isDocked: Function}}
  */
 export function keepWindowClear(bar, { dock = null } = {}) {
     const restingZ = bar.style.zIndex;
@@ -81,7 +83,11 @@ export function keepWindowClear(bar, { dock = null } = {}) {
         held = null;
     };
 
-    const atDock = () => bar.style.left === docked.to.left && bar.style.top === docked.to.top;
+    // A click on the grip that shook the pointer leaves the bar where it was docked
+    const atDock = () =>
+        ['left', 'top'].every(
+            (edge) => Math.abs(parseFloat(bar.style[edge]) - parseFloat(docked.to[edge])) < CLICK_SLOP
+        );
 
     const undock = () => {
         // A bar dragged since stays where the player put it
@@ -183,6 +189,8 @@ export function keepWindowClear(bar, { dock = null } = {}) {
 
     return {
         update,
+        /** Whether the bar sits where it was put aside to, which is not a spot the player chose */
+        isDocked: () => Boolean(docked) && atDock(),
         release() {
             if (released) return;
             released = true;

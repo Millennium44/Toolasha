@@ -113,6 +113,7 @@ vi.mock('../../utils/inventory-reservations.js', () => ({
 }));
 vi.mock('./craft-plan.js', () => ({
     buildCraftPlan: (targets) => game.plan(targets),
+    queueBlockerLine: () => '',
     readCraftPlanState: () => ({}),
     defaultShrinePays: () => {
         if (game.payError) throw new Error('unreadable');

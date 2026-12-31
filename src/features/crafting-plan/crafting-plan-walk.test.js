@@ -1380,7 +1380,8 @@ describe('the walk bar and the game’s action window', () => {
         HTMLElement.prototype.getBoundingClientRect.mockImplementation(function () {
             if (this.id === 'mwi-crafting-walk-strip') {
                 const top = parseFloat(this.style.top) || 0;
-                return rect(top, top + 44, 300, 700);
+                const left = parseFloat(this.style.left) || 0;
+                return rect(top, top + 44, left, left + 400);
             }
             if (this.className.includes('Modal_modal__')) return rect(20, 748, 370, 650);
             return rect(0, 0, 0, 0);
@@ -1389,16 +1390,23 @@ describe('the walk bar and the game’s action window', () => {
         const opening = strip().style.top;
         openWindow();
         vi.advanceTimersByTime(400);
+        const x = parseFloat(strip().style.left) + 10;
         const handle = strip().querySelector('[data-role="handle"]');
 
-        pointer(handle, 'pointerdown', 310, parseFloat(opening) + 10);
-        pointer(handle, 'pointermove', 310, 370);
-        pointer(handle, 'pointerup', 310, 370);
+        pointer(handle, 'pointerdown', x, parseFloat(opening) + 10);
+        pointer(handle, 'pointermove', x, 370);
+        pointer(handle, 'pointerup', x, 370);
         vi.advanceTimersByTime(0);
 
         const saves = mocks.geometry.filter(([what]) => what === 'save');
         expect(saves.map(([, , spot]) => spot.top)).toEqual([360]);
         expect(strip().style.top).toBe(opening);
+        // A click on the grip of the docked bar, the pointer shaking a little
+        pointer(handle, 'pointerdown', x, parseFloat(opening) + 10);
+        pointer(handle, 'pointermove', x + 1, parseFloat(opening) + 11);
+        pointer(handle, 'pointerup', x + 1, parseFloat(opening) + 11);
+        vi.advanceTimersByTime(0);
+        expect(mocks.geometry.filter(([what]) => what === 'save')).toHaveLength(1);
         modal().remove();
         vi.advanceTimersByTime(400);
         expect(strip().style.top).toBe('360px');

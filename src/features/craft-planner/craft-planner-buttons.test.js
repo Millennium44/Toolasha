@@ -66,6 +66,7 @@ vi.mock('../../utils/react-click.js', () => ({
 }));
 vi.mock('./craft-plan.js', () => ({
     // `done`: every saved target is met, though not marked yet
+    queueBlockerLine: () => '',
     buildCraftPlan: (list) => ({
         ready: true,
         targets: game.done ? list.map((_target, index) => ({ index, done: true })) : [],

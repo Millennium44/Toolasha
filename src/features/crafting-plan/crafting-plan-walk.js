@@ -1417,6 +1417,7 @@ class CraftingPlanWalk {
         restoreStripPosition(strip);
 
         const detach = makeDraggable(strip, handle, ({ left, top }) => {
+            if (this._clearance?.isDocked()) return;
             saveStripPosition({ left: parseFloat(left), top: parseFloat(top) });
         });
         cleanups.push(detach);
