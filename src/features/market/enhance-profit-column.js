@@ -44,6 +44,7 @@ import { isIronCowCharacter } from '../../utils/ironcow-valuation.js';
 import { createCleanupRegistry } from '../../utils/cleanup-registry.js';
 import { formatKMB, formatWithSeparator, timeReadable } from '../../utils/formatters.js';
 import { GAME } from '../../utils/selectors.js';
+import { bindTapTitle, closeTapTitle } from '../../utils/tap-title.js';
 
 export const ENHANCE_PROFIT_SETTING = 'market_enhanceProfitPerHour';
 
@@ -687,7 +688,10 @@ class EnhanceProfitColumn {
 
             const ask = index < asks.length ? asks[index] : null;
             index++;
-            if (ask) this.fillCell(cell, quote, ask.price);
+            if (ask) {
+                this.fillCell(cell, quote, ask.price);
+                bindTapTitle(cell);
+            }
             insertAt(row, cell, priceIndex >= 0 ? priceIndex + 1 : -1);
         }
         syncListingScroll(table);
@@ -775,6 +779,7 @@ class EnhanceProfitColumn {
     }
 
     disable() {
+        closeTapTitle();
         this.cleanupRegistry.cleanupAll();
         this.clearDisplays();
         this.orderBooks.clear();

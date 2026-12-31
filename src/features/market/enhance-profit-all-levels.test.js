@@ -307,6 +307,22 @@ describe('enhanced levels', () => {
     });
 });
 
+describe('a tap on a phone', () => {
+    afterEach(() => vi.unstubAllGlobals());
+
+    test('shows a line title and closes on disable', () => {
+        vi.stubGlobal('matchMedia', () => ({ matches: true }));
+        const table = buildSummary([{ level: 5, ask: '25M', bid: null }]);
+        feedBooks('/items/iron_sword', { 5: { ask: 25_000_000 } });
+        allLevels.repaint();
+        const [line] = lines(table, 0, 'Ask');
+        line.click();
+        expect(document.querySelector('.mwi-tap-title').textContent).toBe(line.title);
+        allLevels.disable();
+        expect(document.querySelector('.mwi-tap-title')).toBeNull();
+    });
+});
+
 describe('the +0 row', () => {
     const SWORD = '/items/iron_sword';
 

@@ -855,6 +855,63 @@ describe('the per-item figures on hover', () => {
     });
 });
 
+describe('a tap on a phone', () => {
+    const popover = () => document.querySelector('.mwi-tap-title');
+    const touch = (on) => vi.stubGlobal('matchMedia', () => ({ matches: on }));
+    const draw = () => {
+        const market = buildMarket({ level: 5, askRows: 2 });
+        feedBook('/items/iron_sword', 5, [30_000_000, 5_000_000]);
+        column.processContainer(market.container);
+        return [...market.sellTable.querySelectorAll('.mwi-enh-profit-cell')];
+    };
+
+    afterEach(() => vi.unstubAllGlobals());
+
+    test('shows the cell title, one at a time, and a second tap closes it', () => {
+        touch(true);
+        const [first, second] = draw();
+        first.click();
+        expect(popover().textContent).toBe(first.title);
+        second.click();
+        expect(document.querySelectorAll('.mwi-tap-title')).toHaveLength(1);
+        expect(popover().textContent).toBe(second.title);
+        second.click();
+        expect(popover()).toBeNull();
+    });
+
+    test.each([
+        ['a press elsewhere', () => document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }))],
+        ['a tap on the popover', () => popover().click()],
+        ['Escape', () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))],
+        ['a page scroll', () => document.dispatchEvent(new Event('scroll'))],
+        ['disable', () => column.disable()],
+    ])('closes on %s', (_name, act) => {
+        touch(true);
+        draw()[0].click();
+        expect(popover()).not.toBeNull();
+        act();
+        expect(popover()).toBeNull();
+    });
+
+    test('closes when a new book redraws the cell', async () => {
+        touch(true);
+        draw()[0].click();
+        expect(popover()).not.toBeNull();
+        feedBook('/items/iron_sword', 5, [31_000_000, 5_000_000]);
+        column.repaint();
+        await Promise.resolve();
+        expect(popover()).toBeNull();
+    });
+
+    test('a mouse click opens nothing', () => {
+        touch(false);
+        const [cell] = draw();
+        cell.click();
+        expect(popover()).toBeNull();
+        expect(cell.style.textDecoration).toBe('');
+    });
+});
+
 describe('the Y/P bench switch', () => {
     const chipOf = (table) => table.querySelector('thead .mwi-enh-bench-chip');
     const cellText = (table) => table.querySelector('.mwi-enh-profit-cell').textContent;

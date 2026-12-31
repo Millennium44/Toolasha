@@ -40,6 +40,7 @@ import { getItemPrice, getPricingMode } from '../../utils/market-data.js';
 import { isIronCowCharacter } from '../../utils/ironcow-valuation.js';
 import { createCleanupRegistry } from '../../utils/cleanup-registry.js';
 import { formatKMB } from '../../utils/formatters.js';
+import { bindTapTitle, closeTapTitle } from '../../utils/tap-title.js';
 
 export const ENHANCE_PROFIT_ALL_LEVELS_SETTING = 'market_enhanceProfitAllLevels';
 
@@ -446,6 +447,7 @@ class EnhanceProfitAllLevels {
             el.textContent = line.text;
             el.title = line.title;
             el.style.color = line.color;
+            bindTapTitle(el);
             wrapper.appendChild(el);
         }
         cell.appendChild(wrapper);
@@ -459,6 +461,7 @@ class EnhanceProfitAllLevels {
     }
 
     disable() {
+        closeTapTitle();
         this.cleanupRegistry.cleanupAll();
         this.clearDisplays();
         this.orderBooks.clear();
