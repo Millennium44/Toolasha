@@ -83,6 +83,7 @@ const NOT_A_PALETTE_PANEL = {
     'chat/mention-popup.js': 'popup for one chat channel, opened from that channel’s own mention badge',
     'chat/pop-out-chat.js': 'opens or focuses a browser window (no toggle), and only from the chat tab’s button',
     'collection/collection-navigation.js': 'buttons injected into the game’s collection popover, not a panel',
+    'combat-sim/best-zone-box.js': 'answers for one item: opened from that item’s menu or the Craft Planner',
     'combat-sim/guild-trial-assign-ui.js': 'a view inside the Trial Simulator, reached through that panel’s command',
     'combat-sim/sim-entity-select-fallback.js': 'a dropdown replacement inside the simulators, not a panel',
     'combat/dungeon-tracker-ui-state.js': 'saved preferences of the Dungeon Tracker, which has its own command',

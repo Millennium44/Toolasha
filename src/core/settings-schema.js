@@ -4385,6 +4385,14 @@ export const settingsGroups = {
                 step: 1,
                 help: 'Default simulation duration in hours for Seek Best Source runs',
             },
+            combatSim_bestZone: {
+                id: 'combatSim_bestZone',
+                label: 'Combat Simulator: Best zone button for combat drops',
+                type: 'checkbox',
+                default: true,
+                requires: 'combatSim',
+                help: 'Adds "Best zone" to the item menu for items that drop in combat: it runs Seek and lists the fastest zones. Fight opens the combat window with the count filled in; you press Start.',
+            },
             combatSim_partyFinder: {
                 id: 'combatSim_partyFinder',
                 label: 'Combat Simulator: Party tab (find your best party)',
@@ -4485,7 +4493,7 @@ export const settingsGroups = {
                         ...loadouts.map((s) => ({ value: s.name, label: s.name })),
                     ];
                 },
-                help: 'Combat loadout for task-card estimates, and for the Combat Simulator until you pick one there. Current Gear: what you wear.',
+                help: 'Combat loadout for task-card estimates, Best zone, and the Combat Simulator until you pick one there. Current Gear: what you wear (Best zone uses your default combat loadout first).',
             },
             combatSim_autoEstimate: {
                 id: 'combatSim_autoEstimate',

@@ -1,0 +1,161 @@
+/** @vitest-environment happy-dom */
+
+/**
+ * "Best zone": the item menu's button, the box, and the Seek run behind it. The sweep and the party loading are
+ * mocked; the panel's run, the box and the buttons are real. Worst failure: a fight count that leaves the player
+ * short, or a run that cancels or outlives someone else's.
+ */
+
+import { describe, test, expect, it, beforeEach, afterEach, vi } from 'vitest';
+
+const mocks = vi.hoisted(() => ({
+    gameData: null,
+    sims: [],
+    sweeps: 0,
+    hold: null,
+    cancels: 0,
+    opened: [],
+}));
+
+vi.mock('./combat-sim-adapter.js', async (importOriginal) => ({
+    ...(await importOriginal()),
+    buildGameDataPayload: () => mocks.gameData,
+    buildAllPlayerDTOs: async () => ({ players: [{ hrid: 'player1' }], selfHrid: 'player1', missingMembers: [] }),
+    getCommunityBuffs: () => [],
+    getZonesThatDropItem: () => [{ zoneHrid: '/actions/combat/a', difficultyTier: 2, name: 'Alpha' }],
+    calculateExpectedDrops: (sim) => new Map([['/items/fang', sim.items]]),
+    calculateSimRevenue: () => ({ netPerHour: 0, costPerHour: 0 }),
+}));
+vi.mock('./all-zones-runner.js', async (importOriginal) => ({
+    ...(await importOriginal()),
+    runAllZonesSimulation: async () => {
+        mocks.sweeps++;
+        if (mocks.hold) await mocks.hold;
+        return mocks.sims;
+    },
+    cancelAllZonesSimulation: () => {
+        mocks.cancels++;
+    },
+}));
+vi.mock('../../utils/combat-zone-open.js', () => ({
+    openCombatZoneAtTier: async (...args) => {
+        mocks.opened.push(args);
+        return { opened: true, tierConfirmed: true, filled: true };
+    },
+}));
+
+import config from '../../core/config.js';
+import dataManager from '../../core/data-manager.js';
+import loadoutSnapshot from '../combat/loadout-snapshot.js';
+import combatSimUI from './combat-sim-ui.js';
+import { injectBestZoneButton } from './best-zone-box.js';
+
+const HOUR_NS = 3600 * 1e9;
+const sim = (over = {}) => ({ simulatedTime: 10 * HOUR_NS, encounters: 500, items: 400, deaths: {}, ...over });
+const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+const box = () => document.getElementById('toolasha-best-zone');
+const press = (name) => box().querySelector(`[data-best-zone="${name}"]`).click();
+
+function menuFor(item) {
+    const menu = document.createElement('div');
+    menu.innerHTML = `<svg><use href="/static/items_sprite.svg#${item}"></use></svg><button>Sell</button>`;
+    document.body.appendChild(menu);
+    injectBestZoneButton(menu, combatSimUI);
+    return menu.querySelector('.mwi-best-zone-button');
+}
+
+beforeEach(() => {
+    Object.assign(mocks, { sims: [sim()], sweeps: 0, hold: null, cancels: 0, opened: [] });
+    mocks.gameData = { actionDetailMap: {}, combatMonsterDetailMap: {}, itemDetailMap: {} };
+    vi.spyOn(config, 'getSetting').mockReturnValue(true);
+    vi.spyOn(loadoutSnapshot, 'whenReady').mockResolvedValue(true);
+    vi.spyOn(config, 'getSettingValue').mockImplementation((key, fallback) => fallback);
+    vi.spyOn(dataManager, 'getCurrentCharacterId').mockReturnValue('1');
+    vi.spyOn(dataManager, 'getCurrentActions').mockReturnValue([]);
+    vi.spyOn(dataManager, 'getItemDetails').mockReturnValue({ name: 'Fang' });
+    vi.spyOn(dataManager, 'getInitClientData').mockReturnValue({
+        actionDetailMap: {
+            '/actions/combat/a': {
+                type: '/action_types/combat',
+                maxDifficulty: 2,
+                combatZoneInfo: { fightInfo: { bossSpawns: [{ combatMonsterHrid: 'm' }] } },
+            },
+        },
+        combatMonsterDetailMap: { m: { dropTable: [{ itemHrid: '/items/fang', dropRate: 0.1 }] } },
+        itemDetailMap: { '/items/fang': { name: 'Fang' }, '/items/log': { name: 'Log' } },
+    });
+});
+
+afterEach(() => {
+    combatSimUI.closeBestZone();
+    combatSimUI.isRunning = false;
+    document.body.innerHTML = '';
+    vi.restoreAllMocks();
+});
+
+describe('the item menu', () => {
+    test('offers Best zone for a combat drop only', () => {
+        expect(menuFor('fang')?.textContent).toBe('Best zone');
+        expect(menuFor('log')).toBeNull();
+    });
+});
+
+describe('Fight', () => {
+    it.each([
+        { shape: 'a need', need: 200, result: sim(), options: { count: 250 } },
+        { shape: 'no need given', need: null, result: sim(), options: {} },
+        { shape: 'need 0', need: 0, result: sim(), options: {} },
+        { shape: 'under one drop a fight, rounded up', need: 3, result: sim({ items: 70 }), options: { count: 22 } },
+        { shape: 'several drops a fight', need: 1, result: sim({ items: 2000 }), options: { count: 1 } },
+        {
+            shape: 'a dungeon counts clears',
+            need: 10,
+            result: sim({ isDungeon: true, dungeonsCompleted: 20, encounters: 900, items: 40 }),
+            options: { count: 5 },
+        },
+    ])('opens the zone with the count for $shape', async ({ need, result, options }) => {
+        mocks.sims = [result];
+        combatSimUI.openBestZone('/items/fang', { need });
+        await flush();
+        press('fight');
+        await flush();
+
+        expect(mocks.opened).toEqual([['/actions/combat/a', 2, options]]);
+    });
+});
+
+describe('the run', () => {
+    test('is kept for the same build, and started from the menu button', async () => {
+        menuFor('fang').click();
+        await flush();
+        expect(box().textContent).toContain('Alpha T2');
+        press('close');
+        menuFor('fang').click();
+        await flush();
+
+        expect(mocks.sweeps).toBe(1);
+        expect(combatSimUI.isRunning).toBe(false);
+    });
+
+    test('closing the box cancels it', async () => {
+        mocks.hold = new Promise(() => {});
+        combatSimUI.openBestZone('/items/fang');
+        await flush();
+        press('close');
+
+        expect(mocks.cancels).toBe(1);
+        expect(combatSimUI.isRunning).toBe(false);
+    });
+
+    test('leaves a run already going alone', async () => {
+        combatSimUI.isRunning = true;
+        combatSimUI.openBestZone('/items/fang');
+        await flush();
+        expect(box().textContent).toContain('Another simulation is running');
+        press('close');
+
+        expect(mocks.sweeps).toBe(0);
+        expect(mocks.cancels).toBe(0);
+        expect(combatSimUI.isRunning).toBe(true);
+    });
+});

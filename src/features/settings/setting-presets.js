@@ -265,6 +265,7 @@ const COMBAT_EXTRAS = [
     'dungeonPace',
     'dungeonKeyRunway',
     'combatSim_partyFinder',
+    'combatSim_bestZone',
     'combatSim_bestiary',
     'eliteAchievementReminder',
     'taskCombatEstimate',

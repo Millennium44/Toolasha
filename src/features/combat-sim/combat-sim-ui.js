@@ -96,7 +96,7 @@ import { isProRatesActive } from '../enhancement/enhancement-params-source.js';
 import { normalizeTaskDamageMode } from './engine/task-damage-mode.js';
 import { characterKey, readScoped, writeScoped } from '../../utils/character-key.js';
 import { createStartupReader, DIRECT_READS } from '../../utils/startup-batch.js';
-import { runningCombatAction } from '../../utils/combat-actions.js';
+import { runningAction, runningCombatAction } from '../../utils/combat-actions.js';
 import { onSyncPullApplied } from '../../utils/sync-merge-registry.js';
 import { BASKET_B_STAMPS, COMBAT_SIM_KEYS, StoredValueMemo, pulledNames, stampBasketB } from './sim-sync-keys.js';
 import { simBuild } from '../../utils/script-version.js';
@@ -142,7 +142,7 @@ import { getBestiaryTarget, setBestiaryTarget, requestBestiary } from '../../uti
 import { getKeyCostInfo, getKeyUnitCost } from '../../utils/key-cost.js';
 import performanceMonitor from '../../utils/performance-monitor.js';
 import { capProfitRateCached, liquidityMarkerHtml } from '../../utils/liquidity-cap.js';
-import { highestOwnedEnhancements } from '../../utils/loadout-equipment.js';
+import { highestOwnedEnhancements, resolveCombatLoadout } from '../../utils/loadout-equipment.js';
 import { resolveBeltHrid } from '../../utils/talisman-belt-aliases.js';
 import { buildGrid, columnLabels, entryFigures, gridZones, missingPieces } from './loadout-grid.js';
 import { renderLoadoutGrid, renderLoadoutTicks } from './loadout-grid-view.js';
@@ -339,6 +339,8 @@ import {
     triggerRunSignature,
 } from './trigger-result-cache.js';
 import { readHoursBox, resolveHours } from './sim-hours-input.js';
+import bundledLoadoutSnapshot from '../combat/loadout-snapshot.js';
+import { BestZoneBox, bestZoneEnabled } from './best-zone-box.js';
 import { RunQueue, QUEUE_CAP } from './run-queue.js';
 import { RunQueueView } from './run-queue-view.js';
 import storage from '../../core/storage.js';
@@ -5041,6 +5043,10 @@ class CombatSimUI {
         this._seekItems = []; // [{itemHrid, name}] — droppable items across all combat zones
         this._seekSelectedItem = null;
         this._seekResults = null;
+        this._bestZoneBox = null;
+        /** The Best zone run in progress, `{token}` once it holds the worker pool */
+        this._bestZoneRun = null;
+        this._bestZoneCache = new Map();
         this._seekSortCol = null;
         this._seekSortAsc = true;
         // Party tab (`party-finder-ui.js`): built while `combatSim_partyFinder` is on
@@ -9135,73 +9141,28 @@ class CombatSimUI {
         }, 100);
 
         try {
-            // Each zone takes the party its own limit allows; one that cannot take it at all is left out
-            const seekPlayer = this._activePlayerTab || 'player1';
-            const simZones = [];
-            const ranZones = [];
-            let soloedZones = false;
-            let leftOut = 0;
-            for (const z of zones) {
-                const zoned = partyForZone(playerDTOs, gameData, z.zoneHrid, seekPlayer);
-                if (zoned.over) {
-                    leftOut++;
-                    continue;
-                }
-                soloedZones = soloedZones || zoned.soloed;
-                ranZones.push(z);
-                simZones.push({
-                    zoneHrid: z.zoneHrid,
-                    difficultyTier: z.difficultyTier,
-                    ...(zoned.soloed ? { playerDTOs: zoned.playerDTOs } : {}),
-                });
-            }
-
-            const simResults = await runAllZonesSimulation(
-                { gameData, playerDTOs, zones: simZones, hours, communityBuffs, useEarlyExit: false },
-                (percent) => {
-                    if (!this._isCurrentRun(ownerId, startToken)) return;
+            const sweep = await this._seekSweep({
+                gameData,
+                playerDTOs,
+                zones,
+                hours,
+                communityBuffs,
+                itemHrid,
+                trueSelfHrid: seekTrueSelfHrid,
+                analyzedPlayer: () => this._activePlayerTab || 'player1',
+                isCurrent: () => this._isCurrentRun(ownerId, startToken),
+                onProgress: (percent) => {
                     const { text: remaining } = eta.update(percent / 100);
                     progressFill.style.width = `${percent}%`;
                     progressText.textContent = remaining ? `${percent}% · ${remaining}` : `${percent}%`;
-                }
-            );
+                },
+            });
 
             clearInterval(elapsedTimer);
-            if (!this._isCurrentRun(ownerId, startToken)) return;
+            if (!sweep) return;
             const totalElapsed = formatElapsed((Date.now() - simStartTime) / 1000);
-
-            const playerHrid = this._activePlayerTab || 'player1';
-            // Another player's drops are taxed as they pay it, not at the live character's rate
-            const saleTaxRate = analyzedSaleTaxRate(playerDTOs, playerHrid, seekTrueSelfHrid);
-
-            const seekRows = simResults
-                .map((simResult, i) => {
-                    if (!simResult) return null;
-                    const zone = ranZones[i];
-                    const simHours = (simResult.simulatedTime || 0) / (3600 * 1e9) || hours;
-
-                    const dropMap = calculateExpectedDrops(simResult, gameData, playerHrid);
-                    const itemCount = dropMap.get(itemHrid) || 0;
-                    const itemsPerHour = itemCount / simHours;
-                    if (itemsPerHour <= 0) return null;
-
-                    let profitPerHour = 0;
-                    let costPerHour = 0;
-                    try {
-                        const revenue = calculateSimRevenue(simResult, gameData, playerHrid, simHours, {
-                            ...(saleTaxRate != null ? { saleTaxRate } : {}),
-                        });
-                        profitPerHour = revenue.netPerHour;
-                        costPerHour = revenue.costPerHour;
-                    } catch {
-                        // Revenue may not be available
-                    }
-
-                    const costPerDrop = itemsPerHour > 0 ? costPerHour / itemsPerHour : 0;
-
-                    return { zone, itemsPerHour, profitPerHour, costPerHour, costPerDrop };
-                })
-                .filter(Boolean);
+            const { soloed: soloedZones, leftOut, results: simResults } = sweep;
+            const seekRows = sweep.entries.filter((row) => row.itemsPerHour > 0);
 
             this._seekResults = seekRows;
             this._seekSortCol = 'itemsPerHour';
@@ -9233,6 +9194,301 @@ class CombatSimUI {
                 progressEl.style.display = 'none';
             }
         }
+    }
+
+    /**
+     * The sweep behind Seek and Best zone: every zone/tier that drops the item, simulated in the worker pool.
+     * @param {Object} run
+     * @param {() => string} run.analyzedPlayer - Whose drops are counted, read again after the sweep
+     * @param {() => boolean} run.isCurrent - False once the run has been superseded
+     * @param {(percent: number) => void} run.onProgress
+     * @returns {Promise<Object|null>} Null when superseded; else `{entries, results, soloed, leftOut}`, one entry per
+     *   simulated zone/tier, those that dropped nothing included
+     * @private
+     */
+    async _seekSweep({
+        gameData,
+        playerDTOs,
+        zones,
+        hours,
+        communityBuffs,
+        itemHrid,
+        trueSelfHrid,
+        analyzedPlayer,
+        isCurrent,
+        onProgress,
+    }) {
+        // Each zone takes the party its own limit allows; one that cannot take it at all is left out
+        const seekPlayer = analyzedPlayer();
+        const simZones = [];
+        const ranZones = [];
+        let soloed = false;
+        let leftOut = 0;
+        for (const z of zones) {
+            const zoned = partyForZone(playerDTOs, gameData, z.zoneHrid, seekPlayer);
+            if (zoned.over) {
+                leftOut++;
+                continue;
+            }
+            soloed = soloed || zoned.soloed;
+            ranZones.push(z);
+            simZones.push({
+                zoneHrid: z.zoneHrid,
+                difficultyTier: z.difficultyTier,
+                ...(zoned.soloed ? { playerDTOs: zoned.playerDTOs } : {}),
+            });
+        }
+
+        const results = await runAllZonesSimulation(
+            { gameData, playerDTOs, zones: simZones, hours, communityBuffs, useEarlyExit: false },
+            (percent) => {
+                if (isCurrent()) onProgress(percent);
+            }
+        );
+        if (!isCurrent()) return null;
+
+        const playerHrid = analyzedPlayer();
+        // Another player's drops are taxed as they pay it, not at the live character's rate
+        const saleTaxRate = analyzedSaleTaxRate(playerDTOs, playerHrid, trueSelfHrid);
+
+        const entries = results
+            .map((simResult, i) => {
+                if (!simResult) return null;
+                const zone = ranZones[i];
+                const simHours = (simResult.simulatedTime || 0) / (3600 * 1e9) || hours;
+
+                const dropMap = calculateExpectedDrops(simResult, gameData, playerHrid);
+                const itemCount = dropMap.get(itemHrid) || 0;
+                const itemsPerHour = itemCount / simHours;
+                const isDungeon = Boolean(simResult.isDungeon);
+                // What the game's count box counts: a dungeon's clears, else encounters won
+                const runs = isDungeon ? simResult.dungeonsCompleted : simResult.encounters;
+                const runsPerHour = (runs || 0) / simHours;
+                const deathsPerHour = (simResult.deaths?.[playerHrid] || 0) / simHours;
+
+                let profitPerHour = 0;
+                let costPerHour = 0;
+                try {
+                    const revenue = calculateSimRevenue(simResult, gameData, playerHrid, simHours, {
+                        ...(saleTaxRate != null ? { saleTaxRate } : {}),
+                    });
+                    profitPerHour = revenue.netPerHour;
+                    costPerHour = revenue.costPerHour;
+                } catch {
+                    // Revenue may not be available
+                }
+
+                const costPerDrop = itemsPerHour > 0 ? costPerHour / itemsPerHour : 0;
+
+                return {
+                    zone,
+                    itemsPerHour,
+                    profitPerHour,
+                    costPerHour,
+                    costPerDrop,
+                    isDungeon,
+                    runsPerHour,
+                    deathsPerHour,
+                };
+            })
+            .filter(Boolean);
+
+        return { entries, results, soloed, leftOut };
+    }
+
+    /**
+     * Open the "Where to get" box for an item: the item menu's and the Craft Planner's way in.
+     * @param {string} itemHrid
+     * @param {{need?: number|null}} [options] - How many are wanted, when the caller knows
+     * @returns {boolean} False while the simulator or the button's setting is off
+     */
+    openBestZone(itemHrid, { need = null } = {}) {
+        if (!itemHrid || !bestZoneEnabled()) return false;
+        this._bestZoneBox ||= new BestZoneBox(this);
+        this._bestZoneBox.open(itemHrid, need);
+        return true;
+    }
+
+    /** Take the box down and forget what it simulated */
+    closeBestZone() {
+        this._bestZoneBox?.close();
+        this._bestZoneCache.clear();
+    }
+
+    /** @private */
+    _bestZoneBusy() {
+        return Boolean(
+            this.isRunning ||
+            this._runStarting ||
+            this._upgradeRunning ||
+            this._routeTab?.isBusy() ||
+            this._bestBuild?.isBusy() ||
+            this._partyFinder?.isBusy() ||
+            this._talismanRanking?.isBusy()
+        );
+    }
+
+    /**
+     * Seek for an item for the Best zone box. Needs no panel, and leaves the panel's own loaded players and Seek
+     * results alone. The character wears the "Default loadout" setting's loadout, else the game's default combat
+     * loadout, else what is worn; party members are as loaded. The same item on the same build and hours is
+     * answered from memory.
+     * @param {string} itemHrid
+     * @param {(percent: number) => void} onProgress
+     * @param {{gear?: string}} [options] - A picked loadout's id, '' for what is worn; absent for the order above
+     * @returns {Promise<Object>} `{status}` of 'done' (with `rows`, best first), 'refused' or 'error' (with
+     *   `message`), or 'cancelled'
+     */
+    async runBestZone(itemHrid, onProgress, { gear } = {}) {
+        const run = {};
+        this._bestZoneRun = run;
+        const ownerId = dataManager.getCurrentCharacterId();
+        const stillWanted = () => this._bestZoneRun === run && this._stillSameCharacter(ownerId);
+        const refused = (message) => ({ status: 'refused', message });
+        try {
+            const rules = this._testRulesRefusal('Best zone');
+            if (rules) return refused(rules);
+            const gameData = buildGameDataPayload();
+            if (!gameData) return refused('No game data available.');
+            const zones = getZonesThatDropItem(itemHrid, gameData);
+            const hours = resolveHours(this.panel?.querySelector('#mwi-csim-seek-hours')?.value, {
+                fallback: config.getSettingValue('combatSim_seekDefaultHours', 10),
+                max: 10000,
+            });
+
+            // Solo and "open with self" choose who is simulated; the editor's what-if build is not read
+            const selfOnly =
+                (this._editor?.ignoresParty?.() ?? config.getSettingValue('combatSim_openWithSelf', false)) ||
+                (this._editor?.getSoloMode?.() ?? config.getSettingValue('combatSim_soloMode', false));
+            const loaded = await buildAllPlayerDTOs({ selfOnly: Boolean(selfOnly) });
+            const store = loadoutSnapshot() || bundledLoadoutSnapshot;
+            // With the loadout store switched off nothing loads, and waiting would only hold the run back
+            if (config.getSetting('loadoutSnapshot')) await store.whenReady?.();
+            if (!stillWanted()) return { status: 'cancelled' };
+            const playerDTOs = loaded.players;
+            if (!playerDTOs.length) return refused('No character data available.');
+            const worn = this._wearForBestZone(store, gear, playerDTOs, loaded.selfHrid, gameData);
+            const communityBuffs = getCommunityBuffs();
+
+            const key = JSON.stringify([ownerId, itemHrid, hours, zones, playerDTOs, communityBuffs]);
+            const known = this._bestZoneCache.get(key);
+            if (known) return { ...known, ...worn };
+
+            // Checked and claimed with no await between: the sweep cancels whatever else holds the worker pool
+            if (this._bestZoneBusy()) return refused('Another simulation is running. Try again when it finishes.');
+            run.token = ++this._runStartToken;
+            this.isRunning = true;
+
+            const sweep = zones.length
+                ? await this._seekSweep({
+                      gameData,
+                      playerDTOs,
+                      zones,
+                      hours,
+                      communityBuffs,
+                      itemHrid,
+                      trueSelfHrid: loaded.selfHrid,
+                      analyzedPlayer: () => loaded.selfHrid,
+                      isCurrent: () => stillWanted() && this._isCurrentRun(ownerId, run.token),
+                      onProgress,
+                  })
+                : { entries: [], results: [], soloed: false, leftOut: 0 };
+            if (!sweep) return { status: 'cancelled' };
+
+            const result = {
+                status: 'done',
+                rows: sweep.entries
+                    .filter((row) => row.itemsPerHour > 0)
+                    .sort((a, b) => b.itemsPerHour - a.itemsPerHour),
+                hours,
+                zoneCount: zones.length,
+                partySize: playerDTOs.length,
+                missing: loaded.missingMembers || [],
+                soloed: sweep.soloed,
+                leftOut: sweep.leftOut,
+                failed: sweep.results.failedCount || 0,
+                failedReason: sweep.results.failedReason || '',
+                deathsPerHour: Math.max(0, ...sweep.entries.map((row) => row.deathsPerHour)),
+            };
+            // A table short of failed zones is asked for again
+            if (!result.failed) this._bestZoneCache.set(key, result);
+            return { ...result, ...worn };
+        } catch (error) {
+            if (error.message === 'Cancelled' || !stillWanted()) return { status: 'cancelled' };
+            console.error('[CombatSimUI] Best zone run failed:', error);
+            return { status: 'error', message: `The run failed: ${error.message || 'unknown error'}` };
+        } finally {
+            if (this._bestZoneRun === run) {
+                this._bestZoneRun = null;
+                if (run.token === this._runStartToken) {
+                    this.isRunning = false;
+                    this._flushPendingReprice();
+                }
+            }
+        }
+    }
+
+    /**
+     * Put the Best zone gear on the character's own DTO, never a party member's
+     * @returns {{gear: {id: string, name: string}, loadouts: Array, defaultLoadout: Object|null, skilling: boolean}}
+     *   `gear.id` is '' for what is worn
+     * @private
+     */
+    _wearForBestZone(store, choice, playerDTOs, selfHrid, gameData) {
+        const named = (snap) => ({ id: String(snap.id ?? snap.name), name: snap.name });
+        const combat = store.getAllSnapshots().filter((s) => s.actionTypeHrid === '/action_types/combat');
+        let snapshot =
+            choice === undefined
+                ? resolveCombatLoadout(store, config.getSettingValue('combatSim_defaultLoadout', '')).snapshot
+                : (combat.find((s) => named(s).id === choice) ?? null);
+        const self = playerDTOs.find((dto) => dto.hrid === selfHrid);
+        if (!self || (snapshot && !applyLoadoutSnapshotToDTO(self, snapshot, gameData, { keepWorn: true }))) {
+            snapshot = null;
+        }
+        const byDefault = store.findSnapshotForSkill?.('/action_types/combat');
+        const running = runningAction(dataManager.getCurrentActions?.() || []);
+        return {
+            gear: snapshot ? named(snapshot) : { id: '', name: 'what you wear now' },
+            loadouts: combat.map(named),
+            defaultLoadout: byDefault ? named(byDefault) : null,
+            skilling: Boolean(running) && !running.actionHrid.startsWith('/actions/combat/'),
+        };
+    }
+
+    /** Cancel the box's run, and only the box's: a sweep started by anything else is left running. */
+    cancelBestZone() {
+        const run = this._bestZoneRun;
+        if (!run) return;
+        this._bestZoneRun = null;
+        if (run.token === undefined) return;
+        if (run.token === this._runStartToken) {
+            this.isRunning = false;
+            this._flushPendingReprice();
+        } else if (this.isRunning || this._upgradeRunning) {
+            return;
+        }
+        cancelAllZonesSimulation();
+    }
+
+    /**
+     * Open Seek with the Best zone box's rows already in its table.
+     * @param {string} itemHrid
+     * @param {Array<Object>} rows
+     * @param {string} itemName
+     * @param {string} gearName - What the rows were simulated in
+     * @returns {boolean} False when the panel could not be opened on this item
+     */
+    showSeekRows(itemHrid, rows, itemName, gearName) {
+        if (!this.openSeek(itemHrid)) return false;
+        if (this.isRunning || this._runStarting || !rows.length) return true;
+        this._seekResults = rows;
+        this._seekSortCol = 'itemsPerHour';
+        this._seekSortAsc = false;
+        this._displaySeekResults(rows, itemName, itemHrid);
+        this._setStatus(
+            `Best zone run for ${itemName} (gear: ${gearName}). Seek again to use the Configure tab's build.`
+        );
+        return true;
     }
 
     /**
@@ -9750,6 +10006,10 @@ class CombatSimUI {
         // Nor the Talisman lines ranking's: a sim started here would cancel its runs
         if (this._talismanRanking?.isBusy()) {
             return stated('A talisman ranking is running. Stop it in the Upgrade tab first.');
+        }
+        // Not "running": Simulate is not this run's Stop, its box is
+        if (this._bestZoneRun?.token !== undefined) {
+            return stated('A Best zone run is going. Close its box first.');
         }
         if (this.isRunning) return { reason: 'A simulation is already running.', running: true };
         if (this._upgradeRunning) return { reason: 'An upgrade analysis is running.' };
@@ -14891,6 +15151,7 @@ class CombatSimUI {
      * Remove the panel and clean up.
      */
     destroy() {
+        this.closeBestZone();
         this._stopIconRefresh?.();
         this._stopIconRefresh = null;
         if (this.elapsedTimer) {

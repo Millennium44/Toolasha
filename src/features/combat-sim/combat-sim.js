@@ -11,6 +11,7 @@ import { cancelAllZonesSimulation } from './all-zones-runner.js';
 import { registerCommand, unregisterCommand } from '../../utils/command-registry.js';
 import { watchLoadoutModals } from './loadout-sim-button.js';
 import { createSimTabButton, removeSimTabStyleIfUnused } from './sim-tab-button.js';
+import { injectBestZoneButton, BEST_ZONE_BUTTON_CLASS, BEST_ZONE_SETTING } from './best-zone-box.js';
 
 const BUTTON_CLASS = 'toolasha-combat-sim-btn';
 
@@ -50,6 +51,20 @@ class CombatSim {
             this._injectButton(node);
         });
         this.unregisterHandlers.push(unregister);
+
+        // "Best zone" in the item menu, for items that drop in combat
+        this.unregisterHandlers.push(
+            domObserver.onClass('CombatSimBestZone', 'Item_actionMenu', (menu) => {
+                injectBestZoneButton(menu, combatSimUI);
+            })
+        );
+        const offBestZone = (enabled) => {
+            if (enabled) return;
+            combatSimUI.closeBestZone();
+            document.querySelectorAll(`.${BEST_ZONE_BUTTON_CLASS}`).forEach((btn) => btn.remove());
+        };
+        config.onSettingChange(BEST_ZONE_SETTING, offBestZone);
+        this.unregisterHandlers.push(() => config.offSettingChange?.(BEST_ZONE_SETTING, offBestZone));
 
         // "Open in sim" on the game's View Loadout modal; inert on a build without View Loadout
         this.unregisterHandlers.push(watchLoadoutModals());
@@ -113,6 +128,7 @@ class CombatSim {
             combatSimUI.destroy();
 
             // Remove all injected buttons
+            document.querySelectorAll(`.${BEST_ZONE_BUTTON_CLASS}`).forEach((btn) => btn.remove());
             document.querySelectorAll(`.${BUTTON_CLASS}`).forEach((btn) => btn.remove());
             removeSimTabStyleIfUnused();
 
