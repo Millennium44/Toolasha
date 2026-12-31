@@ -57,7 +57,6 @@ import alchemyProfitCalculator from '../features/market/alchemy-profit-calculato
 import marketplaceShortcuts from '../features/market/marketplace-shortcuts.js';
 import sellQueue from '../features/market/sell-queue.js';
 import collectionOptimizer from '../features/collection/collection-optimizer.js';
-import achievementFinisher from '../features/collection/achievement-finisher.js';
 import itemFinder from '../features/market/item-finder.js';
 
 // Not market features, but this is the bundle that owns them: the actions,
@@ -96,7 +95,6 @@ import inventoryBadgePrices from '../features/inventory/inventory-badge-prices.j
 import dungeonTokenTooltips from '../features/inventory/dungeon-token-tooltips.js';
 import inventoryTooltipBeside from '../features/inventory/inventory-tooltip-beside.js';
 import tooltipWheelScroll from '../features/market/tooltip-wheel-scroll.js';
-import dungeonShopPlanner from '../features/inventory/dungeon-shop-planner.js';
 import treasureTracker from '../features/inventory/treasure-tracker.js';
 import tradeLedgerStore from '../features/market/trade-ledger-store.js';
 import selfUseWanted, { isKeptForSelfUse, keptSignature } from '../features/market/self-use-wanted.js';
@@ -194,7 +192,6 @@ toolashaRoot.Market = {
     dungeonTokenTooltips,
     inventoryTooltipBeside,
     tooltipWheelScroll,
-    dungeonShopPlanner,
     treasureTracker,
     // Named exports a caller in another bundle reaches through this global
     selfUseWanted: Object.assign(selfUseWanted, { isKeptForSelfUse, keptSignature }),
@@ -235,7 +232,6 @@ toolashaRoot.Market = {
     marketplaceShortcuts,
     sellQueue,
     collectionOptimizer,
-    achievementFinisher,
     itemFinder,
     gatheringProfit,
     productionProfit,

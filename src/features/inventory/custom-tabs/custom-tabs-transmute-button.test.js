@@ -88,7 +88,11 @@ describe('Queue alchemy header button', () => {
         const el = button(tab);
         header.appendChild(el);
         el.click();
-        expect(state.walk.start).toHaveBeenCalledWith({ tabName: 'Transmute', entries: tab.items });
+        expect(state.walk.start).toHaveBeenCalledWith({
+            tabName: 'Transmute',
+            entries: tab.items,
+            allows: expect.any(Function),
+        });
         expect(toggled).not.toHaveBeenCalled();
     });
 
@@ -151,6 +155,7 @@ describe('Queue alchemy header button', () => {
             expect(state.walk.start).toHaveBeenCalledWith({
                 tabName: 'TX',
                 entries: ['/items/book', '/items/crystal_shard'],
+                allows: expect.any(Function),
             });
             expect(shownTabEntries(config, tx)).toEqual(['/items/book', '/items/crystal_shard']);
         });

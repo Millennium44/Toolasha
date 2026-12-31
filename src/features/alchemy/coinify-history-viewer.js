@@ -82,6 +82,9 @@ import alchemyProfitCalculator from '../market/alchemy-profit-calculator.js';
 import {
     PROFIT_PER_HOUR_HEADER_TITLE,
     PROFIT_PER_HOUR_LEGEND,
+    PROFIT_PER_DAY_HEADER_TITLE,
+    asProfitPerDay,
+    createProfitPerDayCell,
     createProfitPerHourCell,
     CSV_TIME_HEADERS,
     csvProfitPerHour,
@@ -134,6 +137,7 @@ const COINIFY_TOTALS_COLUMNS = [
             'Below this, coinifying paid; above it, the item was worth more than the game paid for it.',
     },
     { label: 'Profit/h', title: PROFIT_PER_HOUR_HEADER_TITLE },
+    { label: 'Profit/d', title: PROFIT_PER_DAY_HEADER_TITLE },
 ];
 
 /** Footnote markers under the coinify totals table. @type {Array<string>} */
@@ -200,6 +204,8 @@ class CoinifyHistoryViewer {
     constructor() {
         this.isInitialized = false;
         this.modal = null;
+        /** Where this type's sessions come from; the All tab reads through it */
+        this.tracker = coinifyHistoryTracker;
         this.sessions = [];
         this.filteredSessions = [];
         /** Bumped by every open and by disable(), so a read overtaken by either draws nothing */
@@ -239,6 +245,35 @@ class CoinifyHistoryViewer {
         this.cachedDateRange = null;
 
         this.timerRegistry = createTimerRegistry();
+    }
+
+    /** @returns {Array<{label: string}>} The totals table's columns, in the order a totals row's cells are built */
+    get totalsColumns() {
+        return COINIFY_TOTALS_COLUMNS;
+    }
+
+    /** @returns {Array<string>} The footnote lines under the totals table */
+    get totalsLegend() {
+        return COINIFY_TOTALS_LEGEND;
+    }
+
+    /**
+     * The Data Note of a session's export row.
+     * @param {Object} session
+     * @param {Object} detail - A `computeSessionProfit` result
+     * @returns {string}
+     */
+    exportNote(session, detail) {
+        return this.buildDataNote(detail, session);
+    }
+
+    /**
+     * The Results text of a session in the All tab's export.
+     * @param {Object} session
+     * @returns {string}
+     */
+    formatResultsText(session) {
+        return `${session.totalCoinsEarned || 0} coins`;
     }
 
     /**
@@ -583,6 +618,7 @@ class CoinifyHistoryViewer {
             { key: '_primeCatalyst', label: 'Prime Catalyst', filterable: false },
             { key: '_profit', label: 'Profit', filterable: false },
             { key: '_profitPerHour', label: 'Profit/h', filterable: false, title: PROFIT_PER_HOUR_HEADER_TITLE },
+            { key: '_profitPerDay', label: 'Profit/d', filterable: false, title: PROFIT_PER_DAY_HEADER_TITLE },
             { key: '_delete', label: '', filterable: false },
         ];
 
@@ -683,13 +719,7 @@ class CoinifyHistoryViewer {
                     background: ${index % 2 === 0 ? '#2a2a2a' : '#252525'};
                 `;
 
-                // Session Start
-                const dateCell = document.createElement('td');
-                dateCell.textContent = formatDateTime(new Date(session.startTime));
-                appendPreFixMarker(dateCell, session, 'coinify');
-                dateCell.style.padding = '6px 10px';
-                appendSessionSpan(dateCell, session, coinifyHistoryTracker.activeSession);
-                row.appendChild(dateCell);
+                row.appendChild(this.createStartCell(session));
 
                 // Input Item
                 const { cell: inputCell, line: inputLine } = createItemCell();
@@ -739,11 +769,7 @@ class CoinifyHistoryViewer {
                 }
                 row.appendChild(expectedCell);
 
-                // Coins Earned
-                const earnedCell = document.createElement('td');
-                earnedCell.textContent = formatKMB(session.totalCoinsEarned || 0, 1);
-                earnedCell.style.cssText = 'padding: 6px 10px; color: #fbbf24;';
-                row.appendChild(earnedCell);
+                row.appendChild(this.createCoinsCell(session));
 
                 // Catalyst of Coinification
                 const cocCell = document.createElement('td');
@@ -772,33 +798,9 @@ class CoinifyHistoryViewer {
                 row.appendChild(pcCell);
 
                 // Profit
-                const profitCell = document.createElement('td');
                 const profitDetail = this.profitCache.get(session.id) || this.computeSessionProfit(session);
-                // An unpriced input makes the figure incomplete, not zero-cost —
-                // the asterisk is what tells the two apart at a glance
-                profitCell.textContent =
-                    formatKMB(profitDetail.profit, 1) +
-                    (profitDetail.inputUnpriced ? '*' : '') +
-                    (profitDetail.inputAtTodaysPrice || profitDetail.catalystAtTodaysPrice ? TODAYS_PRICE_MARK : '') +
-                    (profitDetail.catalystUnpriced ? '†' : '') +
-                    (profitDetail.catalystUnrecorded ? '‡' : '');
-                profitCell.style.cssText = `
-                    padding: 6px 10px;
-                    font-weight: bold;
-                    color: ${profitDetail.profit >= 0 ? config.COLOR_PROFIT : config.COLOR_LOSS};
-                `;
-                profitCell.title =
-                    `Coins earned: ${formatKMB(profitDetail.revenue, 1)}\n` +
-                    `${formatInputCostLine(profitDetail)}\n` +
-                    `Catalysts: −${formatKMB(profitDetail.catalystCost, 1)}`;
-                row.appendChild(profitCell);
-
-                row.appendChild(
-                    createProfitPerHourCell(session, profitDetail, this.getTiming(session.inputItemHrid), {
-                        profit: config.COLOR_PROFIT,
-                        loss: config.COLOR_LOSS,
-                    })
-                );
+                row.appendChild(this.createProfitCell(session, profitDetail));
+                row.append(...this.createRateCells(session, profitDetail));
 
                 // Delete
                 const deleteCell = document.createElement('td');
@@ -841,6 +843,75 @@ class CoinifyHistoryViewer {
         this.renderPagination();
     }
 
+    /**
+     * The Session Start cell of a session row, also drawn by the All tab.
+     * @param {Object} session
+     * @returns {HTMLTableCellElement}
+     */
+    createStartCell(session) {
+        const cell = document.createElement('td');
+        cell.textContent = formatDateTime(new Date(session.startTime));
+        appendPreFixMarker(cell, session, 'coinify');
+        cell.style.padding = '6px 10px';
+        appendSessionSpan(cell, session, coinifyHistoryTracker.activeSession);
+        return cell;
+    }
+
+    /**
+     * The Coins Earned cell of a session row, also the All tab's Results cell for a coinify run.
+     * @param {Object} session
+     * @returns {HTMLTableCellElement}
+     */
+    createCoinsCell(session) {
+        const cell = document.createElement('td');
+        cell.textContent = formatKMB(session.totalCoinsEarned || 0, 1);
+        cell.style.cssText = 'padding: 6px 10px; color: #fbbf24;';
+        return cell;
+    }
+
+    /**
+     * The Profit cell of a session row, also drawn by the All tab.
+     * @param {Object} _session
+     * @param {Object} profitDetail - A `computeSessionProfit` result
+     * @returns {HTMLTableCellElement}
+     */
+    createProfitCell(_session, profitDetail) {
+        const profitCell = document.createElement('td');
+        // An unpriced input makes the figure incomplete, not zero-cost —
+        // the asterisk is what tells the two apart at a glance
+        profitCell.textContent =
+            formatKMB(profitDetail.profit, 1) +
+            (profitDetail.inputUnpriced ? '*' : '') +
+            (profitDetail.inputAtTodaysPrice || profitDetail.catalystAtTodaysPrice ? TODAYS_PRICE_MARK : '') +
+            (profitDetail.catalystUnpriced ? '†' : '') +
+            (profitDetail.catalystUnrecorded ? '‡' : '');
+        profitCell.style.cssText = `
+            padding: 6px 10px;
+            font-weight: bold;
+            color: ${profitDetail.profit >= 0 ? config.COLOR_PROFIT : config.COLOR_LOSS};
+        `;
+        profitCell.title =
+            `Coins earned: ${formatKMB(profitDetail.revenue, 1)}\n` +
+            `${formatInputCostLine(profitDetail)}\n` +
+            `Catalysts: −${formatKMB(profitDetail.catalystCost, 1)}`;
+        return profitCell;
+    }
+
+    /**
+     * The Profit/h and Profit/d cells of a session row, also drawn by the All tab.
+     * @param {Object} session
+     * @param {Object} detail - A `computeSessionProfit` result
+     * @returns {Array<HTMLTableCellElement>}
+     */
+    createRateCells(session, detail) {
+        const timing = this.getTiming(session.inputItemHrid);
+        const colors = { profit: config.COLOR_PROFIT, loss: config.COLOR_LOSS };
+        return [
+            createProfitPerHourCell(session, detail, timing, colors),
+            createProfitPerDayCell(session, detail, timing, colors),
+        ];
+    }
+
     // ─── Totals by Input Item ───────────────────────────────────────────────
 
     /**
@@ -859,9 +930,12 @@ class CoinifyHistoryViewer {
      *
      * @returns {Array<Object>} One entry per distinct inputItemHrid
      */
-    computeInputItemTotals() {
-        return groupSessionsByInputItem(totalsSessions(this.filteredSessions, this.includePreFix), {
-            getDetail: (session) => this.profitCache.get(session.id) || this.computeSessionProfit(session),
+    computeInputItemTotals(
+        sessions = totalsSessions(this.filteredSessions, this.includePreFix),
+        getDetail = (session) => this.profitCache.get(session.id) || this.computeSessionProfit(session)
+    ) {
+        return groupSessionsByInputItem(sessions, {
+            getDetail,
             getSortName: (hrid) => this.getItemName(hrid),
             createGroup: (hrid) => ({
                 inputItemHrid: hrid,
@@ -944,7 +1018,7 @@ class CoinifyHistoryViewer {
      * @param {number} index
      * @returns {HTMLTableRowElement}
      */
-    buildTotalsRow(group, index) {
+    buildTotalsRow(group, index, hoursMap = this.hoursMap) {
         const row = document.createElement('tr');
         row.style.cssText = totalsRowStyle(index);
 
@@ -1016,19 +1090,21 @@ class CoinifyHistoryViewer {
             )
         );
 
-        const hours = sumHours([this.hoursMap?.get(group.inputItemHrid)]);
+        const hours = sumHours([hoursMap?.get(group.inputItemHrid)]);
         const perHour = totalsProfitPerHour(group, hours);
         row.appendChild(createTotalsCell(perHour.text, { title: perHour.title, sort: perHour.value }));
+        const perDay = asProfitPerDay(perHour);
+        row.appendChild(createTotalsCell(perDay.text, { title: perDay.title, sort: perDay.value }));
 
         return row;
     }
 
     /**
-     * Build the "All items" summary row across every group.
+     * The figures of the "All items" line: every group summed. The All tab adds these up across types.
      * @param {Array<Object>} totals
-     * @returns {HTMLTableRowElement}
+     * @returns {Object} The sums and gap flags, with `net`
      */
-    buildOverallTotalsRow(totals) {
+    computeOverallTotals(totals) {
         const overall = totals.reduce(
             (acc, group) => {
                 acc.sessionCount += group.sessionCount;
@@ -1060,6 +1136,17 @@ class CoinifyHistoryViewer {
                 catalystUnrecordedSessions: 0,
             }
         );
+        overall.net = overall.revenue - overall.inputCost - overall.catalystCost;
+        return overall;
+    }
+
+    /**
+     * Build the "All items" summary row across every group.
+     * @param {Array<Object>} totals
+     * @returns {HTMLTableRowElement}
+     */
+    buildOverallTotalsRow(totals) {
+        const overall = this.computeOverallTotals(totals);
 
         const row = document.createElement('tr');
         row.style.cssText = 'border-top: 2px solid #555; background: #1f1f1f;';
@@ -1089,7 +1176,7 @@ class CoinifyHistoryViewer {
         const [catalystText, catalystTitle] = formatCoinifyCatalystTotal(overall);
         row.appendChild(createTotalsCell(catalystText, { bold: true, title: catalystTitle }));
 
-        const net = overall.revenue - overall.inputCost - overall.catalystCost;
+        const { net } = overall;
         row.appendChild(
             createTotalsCell(formatKMB(net, 1), {
                 bold: true,
@@ -1114,6 +1201,8 @@ class CoinifyHistoryViewer {
             sumHours(totals.map((group) => this.hoursMap?.get(group.inputItemHrid)))
         );
         row.appendChild(createTotalsCell(perHour.text, { bold: true, title: perHour.title }));
+        const perDay = asProfitPerDay(perHour);
+        row.appendChild(createTotalsCell(perDay.text, { bold: true, title: perDay.title }));
 
         return row;
     }
@@ -1545,6 +1634,7 @@ class CoinifyHistoryViewer {
             'Profit',
             'Data Note',
             'Profit/h',
+            'Profit/d',
             ...CSV_TIME_HEADERS,
         ];
         this.timing = new Map();
@@ -1575,6 +1665,7 @@ class CoinifyHistoryViewer {
                 Math.round(detail.profit),
                 [this.buildDataNote(detail, session), perHour.note, times.note].filter(Boolean).join('; '),
                 perHour.value,
+                perHour.dayValue,
                 ...times.values,
             ]
                 .map(escape)

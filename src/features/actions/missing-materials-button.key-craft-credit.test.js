@@ -63,7 +63,11 @@ vi.mock('../../core/data-manager.js', () => ({
 vi.mock('../../core/config.js', () => ({
     default: {
         getSetting: (key) =>
-            key === 'actions_missingMaterialsButton_ignoreQueue' ? state.ignoreQueue : state.settingsEnabled,
+            key === 'actions_missingMaterialsButton_ignoreQueue'
+                ? state.ignoreQueue
+                : key === 'actions_missingMaterialsButton_countOrders'
+                  ? state.countOrders !== false
+                  : state.settingsEnabled,
     },
 }));
 vi.mock('../../core/dom-observer.js', () => ({ default: { onClass: () => () => {} } }));
@@ -310,6 +314,14 @@ describe('a key craft bill opened with the key on order (#1135)', () => {
         const container = buildMarketplaceDom();
         await openCraftBill([entryCraft()]);
         expect(missingNow(container)).toBe(120);
+    });
+
+    test('with open orders not counted, the key order is not netted off the crafts', async () => {
+        state.countOrders = false;
+        const container = buildMarketplaceDom();
+        await openCraftBill([entryCraft()]);
+        expect(missingNow(container)).toBe(200);
+        state.countOrders = true;
     });
 
     test('the order resting unfilled changes nothing', async () => {

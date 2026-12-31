@@ -88,6 +88,9 @@ import alchemyProfitCalculator from '../market/alchemy-profit-calculator.js';
 import {
     PROFIT_PER_HOUR_HEADER_TITLE,
     PROFIT_PER_HOUR_LEGEND,
+    PROFIT_PER_DAY_HEADER_TITLE,
+    asProfitPerDay,
+    createProfitPerDayCell,
     createProfitPerHourCell,
     CSV_TIME_HEADERS,
     csvProfitPerHour,
@@ -145,6 +148,7 @@ const TRANSMUTE_TOTALS_COLUMNS = [
             'Above this, the recorded catalyst paid for itself; below it, it did not.',
     },
     { label: 'Profit/h', title: PROFIT_PER_HOUR_HEADER_TITLE },
+    { label: 'Profit/d', title: PROFIT_PER_DAY_HEADER_TITLE },
 ];
 
 /** Footnote markers under the totals table. @type {Array<string>} */
@@ -170,6 +174,8 @@ class TransmuteHistoryViewer {
     constructor() {
         this.isInitialized = false;
         this.modal = null;
+        /** Where this type's sessions come from; the All tab reads through it */
+        this.tracker = transmuteHistoryTracker;
         this.sessions = [];
         this.filteredSessions = [];
         /** Bumped by every open and by disable(), so a read overtaken by either draws nothing */
@@ -210,6 +216,59 @@ class TransmuteHistoryViewer {
         this.cachedDateRange = null;
 
         this.timerRegistry = createTimerRegistry();
+    }
+
+    /** @returns {Array<{label: string}>} The totals table's columns, in the order a totals row's cells are built */
+    get totalsColumns() {
+        return TRANSMUTE_TOTALS_COLUMNS;
+    }
+
+    /** @returns {Array<string>} The footnote lines under the totals table */
+    get totalsLegend() {
+        return TRANSMUTE_TOTALS_LEGEND;
+    }
+
+    /**
+     * The Data Note of a session's export row.
+     * @param {Object} session
+     * @param {Object} detail - A `computeSessionProfit` result
+     * @returns {string}
+     */
+    exportNote(session, detail) {
+        return this.buildDataNote(session, detail);
+    }
+
+    /**
+     * The Results text of a session's export row.
+     * @param {Object} session
+     * @returns {string}
+     */
+    formatResultsText(session) {
+        return Object.entries(session.results || {})
+            .sort(([, a], [, b]) => {
+                if (a.isSelfReturn && !b.isSelfReturn) return 1;
+                if (!a.isSelfReturn && b.isSelfReturn) return -1;
+                return (b.totalValue || 0) - (a.totalValue || 0);
+            })
+            .map(([hrid, result]) => {
+                const name = this.getItemName(hrid);
+                if (result.isSelfReturn) {
+                    return result.countBasis === 'derived'
+                        ? `${name} x${result.count} (self-return, derived from ${result.recordedCount})`
+                        : `${name} x${result.count} (self-return)`;
+                }
+                // The figure the Profit column used, not the recorded zero of an untradeable output
+                const shopValue = result.unpriced || !(result.totalValue > 0) ? getAlchemyOutputShopValue(hrid) : null;
+                if (shopValue) {
+                    const total = formatKMB(shopValue.valuePerUnit * (result.count || 0), 1);
+                    const each = formatKMB(shopValue.valuePerUnit, 1);
+                    return `${name} x${result.count} = ${total} (${each} each, Labyrinth Shop value)`;
+                }
+                const total = formatKMB(result.totalValue || 0, 1);
+                const each = formatKMB(result.priceEach || 0, 1);
+                return `${name} x${result.count} = ${total} (${each} each${isHistoryResultUnpriced(result) ? ', unpriced' : ''})`;
+            })
+            .join('; ');
     }
 
     /**
@@ -495,6 +554,7 @@ class TransmuteHistoryViewer {
             { key: '_primeCatalyst', label: 'Prime Catalyst', filterable: false },
             { key: '_profit', label: 'Profit', filterable: false },
             { key: '_profitPerHour', label: 'Profit/h', filterable: false, title: PROFIT_PER_HOUR_HEADER_TITLE },
+            { key: '_profitPerDay', label: 'Profit/d', filterable: false, title: PROFIT_PER_DAY_HEADER_TITLE },
             { key: '_delete', label: '', filterable: false },
         ];
 
@@ -601,13 +661,7 @@ class TransmuteHistoryViewer {
                     background: ${index % 2 === 0 ? '#2a2a2a' : '#252525'};
                 `;
 
-                // Session Start
-                const dateCell = document.createElement('td');
-                dateCell.textContent = formatDateTime(new Date(session.startTime));
-                appendPreFixMarker(dateCell, session, 'transmute');
-                dateCell.style.padding = '6px 10px';
-                appendSessionSpan(dateCell, session, transmuteHistoryTracker.activeSession);
-                row.appendChild(dateCell);
+                row.appendChild(this.createStartCell(session));
 
                 // Input Item
                 const { cell: inputCell, line: inputLine } = createItemCell();
@@ -660,49 +714,9 @@ class TransmuteHistoryViewer {
                 row.appendChild(pcCell);
 
                 // Profit
-                const profitCell = document.createElement('td');
                 const profitDetail = this.profitCache.get(session.id) || this.computeSessionProfit(session);
-                // An unpriced input makes the figure incomplete, not zero-cost,
-                // and an unpriced output is the same gap on the other side —
-                // each has its own mark so the two are never confused with a
-                // real loss or a real zero
-                profitCell.textContent =
-                    formatKMB(profitDetail.profit, 1) +
-                    (profitDetail.inputUnpriced ? '*' : '') +
-                    (profitDetail.inputAtTodaysPrice || profitDetail.catalystAtTodaysPrice ? TODAYS_PRICE_MARK : '') +
-                    (profitDetail.catalystUnpriced ? '†' : '') +
-                    (profitDetail.catalystUnrecorded ? '‡' : '') +
-                    (profitDetail.catalystEstimated ? '◇' : '') +
-                    (profitDetail.revenueUnpriced ? '¶' : '') +
-                    (profitDetail.revenueShopValued ? '‖' : '');
-                profitCell.style.cssText = `
-                    padding: 6px 10px;
-                    font-weight: bold;
-                    color: ${profitDetail.profit >= 0 ? config.COLOR_PROFIT : config.COLOR_LOSS};
-                `;
-                profitCell.title =
-                    `Output value: ${formatKMB(profitDetail.revenue, 1)}` +
-                    `${profitDetail.revenueUnpriced ? ' (¶ unpriced — incomplete, not zero)' : ''}` +
-                    `${profitDetail.revenueShopValued ? ' (‖ includes a shop-derived value — see the result line below)' : ''}\n` +
-                    `${formatInputCostLine(profitDetail)}\n` +
-                    `Transmute coins: −${formatKMB(profitDetail.coinCost, 1)}\n` +
-                    `${this.formatCatalystLine(profitDetail)}\n` +
-                    `${this.formatRepairLine(session)}` +
-                    `Excludes teas`;
-                row.appendChild(profitCell);
-
-                row.appendChild(
-                    createProfitPerHourCell(
-                        session,
-                        profitDetail,
-                        this.getTiming(session.inputItemHrid),
-                        {
-                            profit: config.COLOR_PROFIT,
-                            loss: config.COLOR_LOSS,
-                        },
-                        { shopMark: '‖' }
-                    )
-                );
+                row.appendChild(this.createProfitCell(session, profitDetail));
+                row.append(...this.createRateCells(session, profitDetail));
 
                 // Delete
                 const deleteCell = document.createElement('td');
@@ -745,6 +759,73 @@ class TransmuteHistoryViewer {
         this.renderPagination();
     }
 
+    /**
+     * The Session Start cell of a session row, also drawn by the All tab.
+     * @param {Object} session
+     * @returns {HTMLTableCellElement}
+     */
+    createStartCell(session) {
+        const cell = document.createElement('td');
+        cell.textContent = formatDateTime(new Date(session.startTime));
+        appendPreFixMarker(cell, session, 'transmute');
+        cell.style.padding = '6px 10px';
+        appendSessionSpan(cell, session, transmuteHistoryTracker.activeSession);
+        return cell;
+    }
+
+    /**
+     * The Profit cell of a session row, also drawn by the All tab.
+     * @param {Object} session
+     * @param {Object} profitDetail - A `computeSessionProfit` result
+     * @returns {HTMLTableCellElement}
+     */
+    createProfitCell(session, profitDetail) {
+        const profitCell = document.createElement('td');
+        // An unpriced input makes the figure incomplete, not zero-cost,
+        // and an unpriced output is the same gap on the other side —
+        // each has its own mark so the two are never confused with a
+        // real loss or a real zero
+        profitCell.textContent =
+            formatKMB(profitDetail.profit, 1) +
+            (profitDetail.inputUnpriced ? '*' : '') +
+            (profitDetail.inputAtTodaysPrice || profitDetail.catalystAtTodaysPrice ? TODAYS_PRICE_MARK : '') +
+            (profitDetail.catalystUnpriced ? '†' : '') +
+            (profitDetail.catalystUnrecorded ? '‡' : '') +
+            (profitDetail.catalystEstimated ? '◇' : '') +
+            (profitDetail.revenueUnpriced ? '¶' : '') +
+            (profitDetail.revenueShopValued ? '‖' : '');
+        profitCell.style.cssText = `
+            padding: 6px 10px;
+            font-weight: bold;
+            color: ${profitDetail.profit >= 0 ? config.COLOR_PROFIT : config.COLOR_LOSS};
+        `;
+        profitCell.title =
+            `Output value: ${formatKMB(profitDetail.revenue, 1)}` +
+            `${profitDetail.revenueUnpriced ? ' (¶ unpriced — incomplete, not zero)' : ''}` +
+            `${profitDetail.revenueShopValued ? ' (‖ includes a shop-derived value — see the result line below)' : ''}\n` +
+            `${formatInputCostLine(profitDetail)}\n` +
+            `Transmute coins: −${formatKMB(profitDetail.coinCost, 1)}\n` +
+            `${this.formatCatalystLine(profitDetail)}\n` +
+            `${this.formatRepairLine(session)}` +
+            `Excludes teas`;
+        return profitCell;
+    }
+
+    /**
+     * The Profit/h and Profit/d cells of a session row, also drawn by the All tab.
+     * @param {Object} session
+     * @param {Object} detail - A `computeSessionProfit` result
+     * @returns {Array<HTMLTableCellElement>}
+     */
+    createRateCells(session, detail) {
+        const timing = this.getTiming(session.inputItemHrid);
+        const colors = { profit: config.COLOR_PROFIT, loss: config.COLOR_LOSS };
+        return [
+            createProfitPerHourCell(session, detail, timing, colors, { shopMark: '‖' }),
+            createProfitPerDayCell(session, detail, timing, colors, { shopMark: '‖' }),
+        ];
+    }
+
     // ─── Totals by Input Item ───────────────────────────────────────────────
 
     /**
@@ -769,9 +850,12 @@ class TransmuteHistoryViewer {
      *
      * @returns {Array<Object>} One entry per distinct inputItemHrid
      */
-    computeInputItemTotals() {
-        return groupSessionsByInputItem(totalsSessions(this.filteredSessions, this.includePreFix), {
-            getDetail: (session) => this.profitCache.get(session.id) || this.computeSessionProfit(session),
+    computeInputItemTotals(
+        sessions = totalsSessions(this.filteredSessions, this.includePreFix),
+        getDetail = (session) => this.profitCache.get(session.id) || this.computeSessionProfit(session)
+    ) {
+        return groupSessionsByInputItem(sessions, {
+            getDetail,
             getSortName: (hrid) => this.getItemName(hrid),
             createGroup: (hrid) => ({
                 inputItemHrid: hrid,
@@ -1086,7 +1170,7 @@ class TransmuteHistoryViewer {
      * @param {number} index
      * @returns {HTMLTableRowElement}
      */
-    buildTotalsRow(group, index) {
+    buildTotalsRow(group, index, hoursMap = this.hoursMap) {
         const row = document.createElement('tr');
         const impossibleTitle =
             "This group's recorded counts are internally impossible (more results than successes, or a " +
@@ -1252,10 +1336,12 @@ class TransmuteHistoryViewer {
         );
 
         const hours = group.pooled
-            ? sumHours(group.memberHrids.map((hrid) => this.hoursMap?.get(hrid)))
-            : sumHours([this.hoursMap?.get(group.inputItemHrid)]);
+            ? sumHours(group.memberHrids.map((hrid) => hoursMap?.get(hrid)))
+            : sumHours([hoursMap?.get(group.inputItemHrid)]);
         const perHour = totalsProfitPerHour(group, hours, { shopMark: '‖' });
         row.appendChild(this.createTotalsCell(perHour.text, { title: perHour.title, sort: perHour.value }));
+        const perDay = asProfitPerDay(perHour);
+        row.appendChild(this.createTotalsCell(perDay.text, { title: perDay.title, sort: perDay.value }));
 
         return row;
     }
@@ -1285,11 +1371,11 @@ class TransmuteHistoryViewer {
     }
 
     /**
-     * Build the "All items" summary row across every group.
+     * The figures of the "All items" line: every group summed. The All tab adds these up across types.
      * @param {Array<Object>} totals
-     * @returns {HTMLTableRowElement}
+     * @returns {Object} The sums and gap flags, with `net`
      */
-    buildOverallTotalsRow(totals) {
+    computeOverallTotals(totals) {
         const overall = totals.reduce(
             (acc, group) => {
                 acc.sessionCount += group.sessionCount;
@@ -1336,6 +1422,17 @@ class TransmuteHistoryViewer {
                 hasImpossibleGroup: false,
             }
         );
+        overall.net = overall.revenue - overall.inputCost - overall.catalystCost - overall.coinCost;
+        return overall;
+    }
+
+    /**
+     * Build the "All items" summary row across every group.
+     * @param {Array<Object>} totals
+     * @returns {HTMLTableRowElement}
+     */
+    buildOverallTotalsRow(totals) {
+        const overall = this.computeOverallTotals(totals);
 
         const row = document.createElement('tr');
         row.style.cssText = 'border-top: 2px solid #555; background: #1f1f1f;';
@@ -1416,7 +1513,7 @@ class TransmuteHistoryViewer {
 
         row.appendChild(this.createTotalsCell(formatKMB(overall.coinCost, 1), { bold: true }));
 
-        const net = overall.revenue - overall.inputCost - overall.catalystCost - overall.coinCost;
+        const { net } = overall;
         row.appendChild(
             this.createTotalsCell(
                 (overall.hasImpossibleGroup ? '—' : formatKMB(net, 1)) +
@@ -1457,6 +1554,8 @@ class TransmuteHistoryViewer {
             { shopMark: '‖' }
         );
         row.appendChild(this.createTotalsCell(perHour.text, { bold: true, title: perHour.title }));
+        const perDay = asProfitPerDay(perHour);
+        row.appendChild(this.createTotalsCell(perDay.text, { bold: true, title: perDay.title }));
 
         return row;
     }
@@ -2307,6 +2406,7 @@ class TransmuteHistoryViewer {
             'Profit',
             'Data Note',
             'Profit/h',
+            'Profit/d',
             ...CSV_TIME_HEADERS,
         ];
         this.timing = new Map();
@@ -2315,32 +2415,6 @@ class TransmuteHistoryViewer {
             const start = formatDateTime(new Date(session.startTime));
             const inputName = this.getItemName(session.inputItemHrid);
             const failures = session.totalAttempts - session.totalSuccesses;
-
-            const resultParts = Object.entries(session.results || {})
-                .sort(([, a], [, b]) => {
-                    if (a.isSelfReturn && !b.isSelfReturn) return 1;
-                    if (!a.isSelfReturn && b.isSelfReturn) return -1;
-                    return (b.totalValue || 0) - (a.totalValue || 0);
-                })
-                .map(([hrid, result]) => {
-                    const name = this.getItemName(hrid);
-                    if (result.isSelfReturn) {
-                        return result.countBasis === 'derived'
-                            ? `${name} x${result.count} (self-return, derived from ${result.recordedCount})`
-                            : `${name} x${result.count} (self-return)`;
-                    }
-                    // The figure the Profit column used, not the recorded zero of an untradeable output
-                    const shopValue =
-                        result.unpriced || !(result.totalValue > 0) ? getAlchemyOutputShopValue(hrid) : null;
-                    if (shopValue) {
-                        const total = formatKMB(shopValue.valuePerUnit * (result.count || 0), 1);
-                        const each = formatKMB(shopValue.valuePerUnit, 1);
-                        return `${name} x${result.count} = ${total} (${each} each, Labyrinth Shop value)`;
-                    }
-                    const total = formatKMB(result.totalValue || 0, 1);
-                    const each = formatKMB(result.priceEach || 0, 1);
-                    return `${name} x${result.count} = ${total} (${each} each${isHistoryResultUnpriced(result) ? ', unpriced' : ''})`;
-                });
 
             const detail = this.profitCache.get(session.id) || this.computeSessionProfit(session);
 
@@ -2356,10 +2430,11 @@ class TransmuteHistoryViewer {
                 session.totalAttempts,
                 session.totalSuccesses,
                 failures,
-                resultParts.join('; '),
+                this.formatResultsText(session),
                 Math.round(detail.profit),
                 dataNote,
                 perHour.value,
+                perHour.dayValue,
                 ...times.values,
             ]
                 .map(escape)

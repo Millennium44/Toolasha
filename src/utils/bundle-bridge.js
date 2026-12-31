@@ -404,6 +404,14 @@ export function goalPlanner() {
 // ---------------------------------------------------------------------------
 
 /**
+ * The build score's talisman worth, so another bundle shows the same figure without a copy of the maths.
+ * @returns {Function|null} `talismanCostToMake(talisman)`, or null when the combat bundle is absent
+ */
+export function talismanCostToMake() {
+    return toolashaRoot()?.Combat?.talismanCostToMake || null;
+}
+
+/**
  * The initialized loadout snapshot store. Every other bundle's copy never
  * reads storage and answers "no loadout" to everything.
  * @returns {Object|null} The store, or null when the combat bundle is absent

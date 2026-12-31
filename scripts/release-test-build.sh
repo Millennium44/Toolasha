@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
 # Serve the release-shaped (split) build to the dev loader for a live check, and undo it.
 #
-#   bash scripts/release-test-build.sh load [<ref>=origin/main] [--companion-dir <repo> [--released]]
-#                                           [--companion-file <name in dist/>]
+#   bash scripts/release-test-build.sh load [<ref>=origin/main]
+#       [--companion-dir <repo> (--released | --companion-ref <ref>)] [--companion-file <name in dist/>]
 #   bash scripts/release-test-build.sh restore
 #   either, with: [--dry-run] [--dist <dir>] [--work <dir>]
 #
 # load builds <ref> in ../Toolasha-devload (under dev-load-branch.sh's lock), runs that ref's split-build.mjs
 # there, and copies the result to the main checkout's dist/Toolasha-dev.user.js, keeping the dev build aside in
-# dist/release-test-keep/. With --released it also builds a companion script's newest `chore: release` commit in a
+# dist/release-test-keep/. With --released it also builds a companion script's newest `chore: release` commit, and
+# with --companion-ref the branch or commit named (its shape as released, before it is released), in a
 # temporary worktree of its repo and serves that, keeping its dev copy aside first: a companion's own build may
 # mirror itself into the main checkout's dist/ whatever --dist says. A companion with a `build:release-shape`
 # script (released as several files) is built with that, so the code as released is what loads. Its dev copy is the one other *-dev.user.js
@@ -17,7 +18,8 @@
 set -euo pipefail
 
 usage() {
-    echo "usage: release-test-build.sh load [<ref>] [--companion-dir <repo> [--released]] [--companion-file <name>]" >&2
+    echo "usage: release-test-build.sh load [<ref>] [--companion-dir <repo> (--released | --companion-ref <ref>)]" >&2
+    echo "                             [--companion-file <name>]" >&2
     echo "       release-test-build.sh restore        (both take --dry-run, --dist <dir>, --work <dir>)" >&2
     exit 2
 }
@@ -27,11 +29,12 @@ note() { echo "[release-test] $*"; }
 cmd="${1:-}"
 [ "$cmd" = load ] || [ "$cmd" = restore ] || usage
 shift
-ref='' companion_dir='' companion_name='' released=0 dry=0 dist='' work=''
+ref='' companion_dir='' companion_name='' companion_ref='' released=0 dry=0 dist='' work=''
 while [ $# -gt 0 ]; do
     case "$1" in
     --companion-dir) [ $# -ge 2 ] || usage; companion_dir="$2"; shift ;;
     --companion-file) [ $# -ge 2 ] || usage; companion_name="$2"; shift ;;
+    --companion-ref) [ $# -ge 2 ] && [ -n "$2" ] || usage; companion_ref="$2"; shift ;;
     --released) released=1 ;;
     --dry-run) dry=1 ;;
     --dist) [ $# -ge 2 ] || usage; dist="$2"; shift ;;
@@ -42,6 +45,8 @@ while [ $# -gt 0 ]; do
     shift
 done
 ref="${ref:-origin/main}"
+[ "$released" = 0 ] || [ -z "$companion_ref" ] || die "--released and --companion-ref name two builds; pass one"
+[ -z "$companion_ref" ] || [ -n "$companion_dir" ] || die "--companion-ref needs --companion-dir <repo>"
 [ "$released" = 0 ] || [ -n "$companion_dir" ] || die "--released needs --companion-dir <repo>"
 
 # The main checkout, from any worktree of it
@@ -156,8 +161,10 @@ fi
 
 # ---- load ----
 release_sha='' repo=''
+# From here on "released" means: the companion is built and served too
+[ -z "$companion_ref" ] || released=1
 if [ -n "$companion_dir" ] && [ "$released" = 0 ]; then
-    note "--companion-dir without --released builds nothing; the companion's dev copy is left as it is"
+    note "--companion-dir without --released or --companion-ref builds nothing; the companion's dev copy is left as it is"
 fi
 if [ "$released" = 1 ]; then
     repo="$(git -C "$companion_dir" rev-parse --show-toplevel)" || die "not a git checkout: $companion_dir"
@@ -178,13 +185,18 @@ if [ "$released" = 1 ]; then
         die "$(cat "$keep/companion.name") is still kept from an earlier load; run restore first"
     fi
     [ "$dry" = 1 ] || git -C "$repo" fetch -q origin 2>/dev/null || note "could not fetch in $repo; using what it has"
-    # Both, so a release commit not pushed yet counts, and so does one the local branch is behind on
-    from=(HEAD)
-    ! git -C "$repo" rev-parse -q --verify origin/main >/dev/null || from+=(origin/main)
-    release_sha="$(git -C "$repo" log --format='%H %s' "${from[@]}" |
-        awk '!found && $2 == "chore:" && $3 == "release" { print $1; found = 1 }')"
-    [ -n "$release_sha" ] || die "no 'chore: release' commit on ${from[*]} in $repo"
-    note "companion release: $(git -C "$repo" log -1 --format='%h %s' "$release_sha"), dev copy $companion_name"
+    if [ -n "$companion_ref" ]; then
+        release_sha="$(git -C "$repo" rev-parse -q --verify "$companion_ref^{commit}")" || die "no such ref in $repo: $companion_ref"
+        note "companion build: $(git -C "$repo" log -1 --format='%h %s' "$release_sha"), dev copy $companion_name"
+    else
+        # Both, so a release commit not pushed yet counts, and so does one the local branch is behind on
+        from=(HEAD)
+        ! git -C "$repo" rev-parse -q --verify origin/main >/dev/null || from+=(origin/main)
+        release_sha="$(git -C "$repo" log --format='%H %s' "${from[@]}" |
+            awk '!found && $2 == "chore:" && $3 == "release" { print $1; found = 1 }')"
+        [ -n "$release_sha" ] || die "no 'chore: release' commit on ${from[*]} in $repo"
+        note "companion release: $(git -C "$repo" log -1 --format='%h %s' "$release_sha"), dev copy $companion_name"
+    fi
 fi
 
 if [ "$dry" = 1 ]; then

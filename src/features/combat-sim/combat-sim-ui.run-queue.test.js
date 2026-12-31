@@ -1033,10 +1033,11 @@ describe('what an entry holds', () => {
     });
 
     test('a setup Simulate would refuse is not added', async () => {
+        mocks.gameData = { itemDetailMap: {}, actionDetailMap: { '/zones/a': { name: 'Zone a', maxPartySize: 3 } } };
         for (let i = 2; i <= 4; i++) mocks.editedDTOs[`player${i}`] = { ...build(), hrid: `player${i}` };
         await add('a');
         expect(rows()).toHaveLength(0);
-        expect(ui.panel.textContent).toContain('max 3 players');
+        expect(ui.panel.textContent).toContain('at most 3 players');
     });
 
     test('a Sim All box turns Add to queue off and says why', async () => {

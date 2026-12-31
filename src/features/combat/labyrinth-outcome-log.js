@@ -322,6 +322,9 @@ export function foldFloorOutcomes(totals, seen, rooms, options = {}) {
         // Whether the entry now being fought was judged against a prediction, for the clear that may follow it in a
         // later update. Absent on a room last seen by a build that did not note it
         if (continuing && typeof before.judged === 'boolean') next.judged = before.judged;
+        // Set by a merge whose main bucket and rules shares came from different copies (`notedWithBuckets`)
+        if (continuing && before.bucketUnjudged && room.entryCount <= priorEntries) next.bucketUnjudged = true;
+        if (continuing && before.bucketCleared && !next.isCleared) next.bucketCleared = true;
         nextSeen[room.coord] = next;
         if (
             !before ||
@@ -356,14 +359,21 @@ export function foldFloorOutcomes(totals, seen, rooms, options = {}) {
         const predicted = held ? NaN : odds;
         if (newEntries > 0) next.judged = Number.isFinite(predicted);
         const entryJudged = next.judged;
-        const count = (bucket) =>
+        const countWith = (clear, judged) => (bucket) =>
             countEntries(
                 bucket,
                 { subjectHrid, kind, roomLevel },
-                { newEntries, newClear, predicted, entryJudged, simVersion }
+                { newEntries, newClear: clear, predicted, entryJudged: judged, simVersion }
             );
+        const count = countWith(newClear, entryJudged);
+        // A clear the main bucket already holds is for the shares alone, as is the judgement of an entry it lacks
+        const mainClear = continuing && before.bucketCleared ? 0 : newClear;
+        const countMain =
+            newEntries === 0 && mainClear === 0 && nextTotals[key]
+                ? (bucket) => bucket
+                : countWith(mainClear, next.bucketUnjudged ? false : entryJudged);
         const rulesKey = countedEntry ? rules.keyFor(subjectHrid) : null;
-        nextTotals[key] = countUnderRules(nextTotals[key], count, rulesKey);
+        nextTotals[key] = countUnderRules(nextTotals[key], countMain, rulesKey, count);
         fights.push({
             scope,
             coord: room.coord,
@@ -401,6 +411,11 @@ export function foldFloorOutcomes(totals, seen, rooms, options = {}) {
 export function judgeLateEntries(totals, seen, late, predicted, simVersion) {
     const { key, entries, won, rulesKey } = late;
     const p = rateOrNaN(predicted);
+    const { bucketUnjudged: _judgedNow, ...square } = seen?.[late.coord] ?? {};
+    const same =
+        square.scope === late.scope && square.subjectHrid === late.subjectHrid && square.entryCount === late.entryCount;
+    // A clear the caller never saw, brought in by a merge or a shroud, does not say how this entry's fight went
+    if (same && !won && (square.isCleared || square.bucketCleared)) return null;
     const fits = (held) => {
         if (!held) return false;
         const { judged, clears } = judgedThen(held);
@@ -424,11 +439,6 @@ export function judgeLateEntries(totals, seen, late, predicted, simVersion) {
         return next;
     };
     // The clear of the entry still being fought comes in a later update, and goes by this note
-    const square = seen?.[late.coord];
-    const same =
-        square?.scope === late.scope &&
-        square.subjectHrid === late.subjectHrid &&
-        square.entryCount === late.entryCount;
     return {
         totals: { ...totals, [key]: countUnderRules(held, judge, rulesKey) },
         seen: same ? { ...seen, [late.coord]: { ...square, judged: true } } : seen,
@@ -440,12 +450,13 @@ export function judgeLateEntries(totals, seen, late, predicted, simVersion) {
  * @param {Object|undefined} held - The bucket so far
  * @param {function(Object|undefined): Object} count - Bucket => bucket with the count added
  * @param {string|null} rulesKey - Null when nothing says which rules it was
+ * @param {function(Object|undefined): Object} [countShare] - For the share, where it differs
  * @returns {Object} The new bucket
  */
-function countUnderRules(held, count, rulesKey) {
+function countUnderRules(held, count, rulesKey, countShare = count) {
     const bucket = count(held);
     if (!rulesKey) return bucket;
-    return { ...bucket, byRules: { ...held?.byRules, [rulesKey]: count(held?.byRules?.[rulesKey]) } };
+    return { ...bucket, byRules: { ...held?.byRules, [rulesKey]: countShare(held?.byRules?.[rulesKey]) } };
 }
 
 /**

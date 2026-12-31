@@ -60,6 +60,7 @@ import { estimateBeltSims, runCombatBeltAdvisor } from './talisman-belt-run.js';
 import { prepareTalismanRerolls } from './talisman-upgrade-candidates.js';
 import { beltCandidates } from '../talismans/talisman-belt-advisor.js';
 import { SIM_BELT_SLOT, triedBeltKey, withTriedBelt } from '../talismans/try-belt.js';
+import { overZoneLimitText, partyForZone, zoneName } from './zone-party.js';
 
 /** What the Belt advisor says with no belt worn: it compares belts against the one worn, so a tried one is not used */
 const NO_BELT_TO_COMPARE =
@@ -1108,10 +1109,12 @@ export class TalismanLineRankingSection extends TalismanRankingSectionBase {
         this._etaStart();
         const { playerDTOs, selfHrid } = await this._loadRoster();
         if (!current()) return null;
+        const zoned = this._rosterForZone(playerDTOs, playerIndex, zoneHrid);
+        if (zoned.refusal) return zoned.refusal;
         const result = await runCombatBeltAdvisor(
             {
-                playerDTOs,
-                playerIndex,
+                playerDTOs: zoned.playerDTOs,
+                playerIndex: zoned.playerIndex,
                 selfHrid,
                 zoneHrid,
                 difficultyTier,
@@ -1137,7 +1140,8 @@ export class TalismanLineRankingSection extends TalismanRankingSectionBase {
                 playerDTOs[playerIndex]?.name ||
                 playerDTOs[playerIndex]?.hrid ||
                 '';
-            result.context = `${zone?.name || zoneHrid} T${difficultyTier}${playerName ? ` for ${playerName}` : ''}`;
+            const solo = zoned.soloed ? ' (solo zone, without your party)' : '';
+            result.context = `${zone?.name || zoneHrid} T${difficultyTier}${playerName ? ` for ${playerName}` : ''}${solo}`;
             result.hours = hours;
         }
         return result;
@@ -1153,6 +1157,26 @@ export class TalismanLineRankingSection extends TalismanRankingSectionBase {
         }
         const result = await buildAllPlayerDTOs({ selfOnly: this.host._editor?.ignoresParty?.() });
         return { playerDTOs: result.players, selfHrid: result.selfHrid ?? null };
+    }
+
+    /**
+     * The roster as the zone takes it: the measured player alone in a solo zone, refused when the party is larger
+     * than a limit above 1. The roster fingerprints keep reading the loaded one.
+     * @returns {{playerDTOs: Array<Object>, playerIndex: number, soloed: boolean, refusal: Object|null}}
+     * @private
+     */
+    _rosterForZone(playerDTOs, playerIndex, zoneHrid) {
+        const measured = playerDTOs?.[playerIndex];
+        const same = { playerDTOs, playerIndex, soloed: false, refusal: null };
+        if (!measured) return same;
+        const gameData = buildGameDataPayload();
+        const zoned = partyForZone(playerDTOs, gameData, zoneHrid, measured.hrid);
+        if (zoned.over) {
+            const message = overZoneLimitText(zoneName(gameData, zoneHrid), zoned.max, playerDTOs.length);
+            return { ...same, refusal: { status: 'refused', reason: 'party_over_limit', message } };
+        }
+        if (!zoned.soloed) return same;
+        return { playerDTOs: zoned.playerDTOs, playerIndex: 0, soloed: true, refusal: null };
     }
 
     async _runRanking(current, orbs) {
@@ -1176,12 +1200,14 @@ export class TalismanLineRankingSection extends TalismanRankingSectionBase {
         const tried = this._pinTriedBelt(tryState);
         if (tried) inputs.triedBelt = triedBeltKey(tried);
         else delete inputs.triedBelt;
+        const zoned = this._rosterForZone(playerDTOs, playerIndex, zoneHrid);
+        if (zoned.refusal) return zoned.refusal;
         const result = await runCombatLineRanking(
             {
                 playerDTOs: tried
-                    ? playerDTOs.map((dto, i) => (i === playerIndex ? withTriedBelt(dto, tried) : dto))
-                    : playerDTOs,
-                playerIndex,
+                    ? zoned.playerDTOs.map((dto, i) => (i === zoned.playerIndex ? withTriedBelt(dto, tried) : dto))
+                    : zoned.playerDTOs,
+                playerIndex: zoned.playerIndex,
                 selfHrid,
                 zoneHrid,
                 difficultyTier,
@@ -1223,6 +1249,7 @@ export class TalismanLineRankingSection extends TalismanRankingSectionBase {
         const gameData = buildGameDataPayload();
         result.zoneHrid = zoneHrid || null;
         result.zoneName = gameData?.actionDetailMap?.[zoneHrid]?.name || zoneHrid;
+        if (zoned.soloed) result.zoneName += ' (solo zone, without your party)';
         result.difficultyTier = difficultyTier;
         result.inputs = inputs;
         result.buildFingerprint = buildNow;

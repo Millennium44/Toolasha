@@ -14,6 +14,7 @@
 import dataManager from '../../core/data-manager.js';
 import { buildAllPlayerDTOs, buildGameDataPayload, getCommunityBuffs } from '../combat-sim/combat-sim-adapter.js';
 import { runSimulation } from '../combat-sim/combat-sim-runner.js';
+import { partyForZone } from '../combat-sim/zone-party.js';
 import { TASK_DAMAGE_PER_MONSTER } from '../combat-sim/engine/task-damage-mode.js';
 import { resolveZoneTier } from '../../utils/zone-tier-memory.js';
 import { characterIdentityChanged } from '../../utils/combat-zone-open.js';
@@ -117,7 +118,7 @@ export async function computeAllZoneProgress({
     const byZone = groupCombatTasksByZone(gameData.actionDetailMap);
     if (byZone.size === 0) return [];
 
-    const { players } = await buildAllPlayerDTOs();
+    const { players, selfHrid } = await buildAllPlayerDTOs();
     if (stale()) return null;
     if (!players.length) return [];
 
@@ -132,13 +133,18 @@ export async function computeAllZoneProgress({
     for (const [zoneHrid, monsters] of byZone) {
         const tier = resolveZoneTier(zoneHrid).tier;
 
+        // A zone too small for the loaded party is estimated for you alone
+        const self = players.find((p) => p?.hrid === selfHrid) || players[0];
+        const zoned = partyForZone(players, gameData, zoneHrid, self.hrid);
+        const roster = zoned.over ? [{ ...self, debuffOnLevelGap: 0 }] : zoned.playerDTOs;
+
         let simResult;
         try {
             // preempt: false, so this does not kill a task card's sim that is running at the same time
             simResult = await runSimulation(
                 {
                     gameData,
-                    playerDTOs: players,
+                    playerDTOs: roster,
                     zoneHrid,
                     difficultyTier: tier,
                     hours: ZONE_SIM_HOURS,

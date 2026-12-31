@@ -75,7 +75,10 @@ vi.mock('../../core/data-manager.js', async () => {
                 talismanInfo: fixtures.TALISMAN_INFO,
                 talismanModifierDetailMap: fixtures.REROLL_MODIFIERS,
                 itemDetailMap: fixtures.ORB_ITEMS,
-                actionDetailMap: { '/actions/combat/fly': { name: 'Smelly Planet' } },
+                actionDetailMap: {
+                    '/actions/combat/fly': { name: 'Smelly Planet' },
+                    '/actions/foraging/asteroid_belt': { name: 'Asteroid Belt', type: '/action_types/foraging' },
+                },
             }),
             on: (event, handler) => game.handlers.set(event, handler),
             off: (event) => game.handlers.delete(event),
@@ -631,6 +634,18 @@ describe('Suggest', () => {
         game.actions = [{ actionHrid: '/actions/combat/fly', difficultyTier: 0, ordinal: 1, isDone: false }];
         await pressSuggest();
         expect(q('suggest-note').textContent).not.toContain('you are on');
+    });
+
+    test('a combat ranking while a skilling action runs gives that action no tier', async () => {
+        savedRanking(GOOD_ROWS());
+        game.actions = [
+            { actionHrid: '/actions/foraging/asteroid_belt', difficultyTier: 0, ordinal: 1, isDone: false },
+        ];
+        openWindow(THREE_LINES());
+        await pressSuggest();
+        expect(q('suggest-note').textContent).toContain(
+            'It was measured for Smelly Planet T3; you are on Asteroid Belt now.'
+        );
     });
 
     test('a skilling ranking for an action you are not running names both', async () => {

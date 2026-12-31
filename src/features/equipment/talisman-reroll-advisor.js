@@ -451,8 +451,10 @@ function staleNote(forWhat, queue, actionName) {
     }
     const front = runningAction(live);
     if (!front) return '';
+    // Only a fight has a tier: the queue carries difficultyTier 0 on a skilling action too
+    const fighting = forWhat.kind === 'combat' && front.actionHrid.startsWith('/actions/combat/');
     return `It was measured for ${measured}; you are on ${name(front.actionHrid)}${
-        forWhat.kind === 'combat' ? tierOf(front.difficultyTier) : ''
+        fighting ? tierOf(front.difficultyTier) : ''
     } now.`;
 }
 
