@@ -396,6 +396,24 @@ function shrineNote(tokens, unpricedCredits) {
 }
 
 /**
+ * The talisman section of either score. Drawn at zero too: none slotted is a reading, unlike a server without them.
+ * @param {string} id - Fold key
+ * @param {number} [score]
+ * @param {Array<Object>} [rows]
+ * @returns {Object} A section definition for `contributionSection`
+ */
+function talismanSection(id, score, rows) {
+    return {
+        id,
+        title: 'Talismans',
+        score: score || 0,
+        rows: rows || [],
+        suffixOf: (entry) => `slot ${entry.slot}`,
+        note: 'Cores plus the average orbs to roll grades at least this good, whatever the lines are.',
+    };
+}
+
+/**
  * The sections of the combat score, largest first.
  *
  * Ordered by what they are worth rather than by the order the calculator
@@ -440,6 +458,10 @@ function combatSections(score) {
         });
     }
 
+    if (score.talismanKnown) {
+        sections.push(talismanSection('combat-talismans', score.talismanCombat, score.breakdown?.talismans));
+    }
+
     return sections.sort((a, b) => b.score - a.score);
 }
 
@@ -470,6 +492,10 @@ function skillerSections(score) {
         });
     }
 
+    if (score.talismanKnown) {
+        sections.push(talismanSection('skiller-talismans', score.skillerTalisman, score.skillerBreakdown?.talismans));
+    }
+
     return sections.sort((a, b) => b.score - a.score);
 }
 
@@ -489,7 +515,7 @@ export function topContributors(score) {
         for (const entry of rows || []) {
             // Keyed by section and name, so the same item reached through both
             // equipment lists lands on the same key and is kept once
-            const key = `${from}:${entry.name}`;
+            const key = `${from}:${entry.key || entry.name}`;
             if (seen.has(key)) continue;
             seen.set(key, { ...entry, from });
         }
@@ -500,6 +526,8 @@ export function topContributors(score) {
     add(score.breakdown?.abilities, 'Ability');
     add(score.breakdown?.houses, 'House');
     if (score.guildShrineKnown) add(score.breakdown?.guildShrines, 'Shrine');
+    add(score.breakdown?.talismans, 'Talisman');
+    add(score.skillerBreakdown?.talismans, 'Talisman');
 
     return [...seen.values()].sort((a, b) => rowCost(b) - rowCost(a)).slice(0, TOP_CONTRIBUTORS);
 }
@@ -527,7 +555,7 @@ export const buildScorePanel = createPanel({
     draw: (body) => {
         const note = panelNote(HEADER_NOTE);
         note.title =
-            'Houses, ability books, worn gear and shrine levels, priced at what they would cost to buy today, ' +
+            'Houses, ability books, worn gear, shrine levels and slotted talismans, priced at what they would cost today, ' +
             'divided by a million. The same figure as the one on the profile card.';
         body.appendChild(note);
 

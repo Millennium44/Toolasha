@@ -45,6 +45,8 @@ vi.mock('../../utils/market-data.js', () => ({
     getItemPrice: (hrid, options) =>
         options?.enhancementLevel > 0 && mocks.baseOnly.has(hrid) ? 0 : (mocks.askPrices[hrid] ?? 0),
     getItemPrices: (hrid) => mocks.books[hrid] ?? null,
+    getItemPriceInfo: (hrid) =>
+        mocks.askPrices[hrid] > 0 ? { price: mocks.askPrices[hrid], source: 'book' } : { price: null, source: null },
 }));
 vi.mock('../../core/config.js', () => ({ default: { getSetting: (key) => mocks.settings[key] ?? null } }));
 vi.mock('../../utils/enhancement-worker-manager.js', () => ({
@@ -112,6 +114,8 @@ vi.mock('../../utils/enhancement-calculator.js', async (importOriginal) => {
 });
 
 const { calculateCombatScore } = await import('./score-calculator.js');
+const { TALISMAN_INFO } = await import('../../__fixtures__/talisman-reroll.js');
+const { talismanWorth } = await import('../../utils/talisman-worth.js');
 
 const CREDIT = '/items/guild_credit_1';
 
@@ -789,5 +793,147 @@ describe('a profile that sends no gear', () => {
 
         expect(absent.equipmentHidden).toBe(true);
         expect(empty.equipmentHidden).toBe(false);
+    });
+});
+
+describe('slotted talismans', () => {
+    const M = 1_000_000;
+    const PRICES = {
+        '/items/basic_talisman_core': 45.1 * M,
+        '/items/advanced_talisman_core': 127 * M,
+        '/items/expert_talisman_core': 625 * M,
+        '/items/attunement_orb': 700 * M,
+        '/items/binding_orb': 1992 * M,
+        '/items/reforging_orb': 94 * M,
+        '/items/reshaping_orb': 26 * M,
+        '/items/mutation_orb': 450 * M,
+    };
+    const CORES_ONLY = {
+        '/items/basic_talisman_core': 45.1 * M,
+        '/items/advanced_talisman_core': 127 * M,
+        '/items/expert_talisman_core': 625 * M,
+    };
+    const talisman = (slotIndex, grades, type = 'combat', extra = {}) => ({
+        talismanTypeHrid: `/talisman_types/${type}`,
+        slotIndex,
+        modifiers: grades.map((grade, i) => ({ hrid: `/talisman_modifiers/line_${i}`, grade })),
+        ...extra,
+    });
+    const score = (slottedTalismans) =>
+        calculateCombatScore({ profile: { equippedAbilities: [], wearableItemMap: {}, slottedTalismans } });
+
+    beforeEach(() => {
+        mocks.clientData.talismanInfo = TALISMAN_INFO;
+    });
+
+    test.each([
+        ['four G1 lines cost the cores alone', [talisman(1, [1, 1, 1, 1])], PRICES, 1022.6, false],
+        ['grades in any order', [talisman(1, [1, 4, 5, 3])], PRICES, 3780.4, false],
+        // 1022.6 of cores plus 94 / (1 - 0.988^4) of Reforging: cheaper than rolling one line 83 times
+        ['one G6 line is worth no more than beside three G1s', [talisman(1, [6])], PRICES, 3016.1, false],
+        ['two of one type both count', [talisman(1, [1, 1, 1, 1]), talisman(2, [1, 1, 1, 1])], PRICES, 2045.2, false],
+        [
+            'a pending roll is not one of the lines',
+            [talisman(1, [1, 1, 1, 1], 'combat', { pendingModifiers: talisman(1, [6, 6, 6, 6]).modifiers })],
+            PRICES,
+            1022.6,
+            false,
+        ],
+        ['no orb priced counts the cores, as a floor', [talisman(1, [5, 4])], CORES_ONLY, 270.6, true],
+        [
+            'an unlisted orb is priced from its recipe',
+            [talisman(1, [6, 1, 1, 1])],
+            // 0.9 of one part is 94M, the listed Reforging price
+            { ...CORES_ONLY, '/items/part': (94 * M) / 0.9 },
+            3016.5,
+            false,
+        ],
+    ])('%s', async (_name, slotted, prices, expected, incomplete) => {
+        mocks.askPrices = prices;
+        mocks.clientData.actionDetailMap = {
+            '/actions/reforging': {
+                inputItems: [{ itemHrid: '/items/part', count: 1 }],
+                outputItems: [{ itemHrid: '/items/reforging_orb', count: 1 }],
+            },
+        };
+        const result = await score(slotted);
+        expect(result.talismanCombat).toBeCloseTo(expected, 0);
+        expect(result.total).toBeCloseTo(expected, 0);
+        expect(result.incomplete).toBe(incomplete);
+        expect(result.breakdown.talismans).toHaveLength(slotted.length);
+    });
+
+    test.each([
+        [
+            'a shared profile with a combat and a skilling one',
+            [talisman(1, [1]), talisman(2, [1], 'skilling')],
+            true,
+            1,
+        ],
+        ['none slotted is read as none', [], true, 0],
+        ['a payload without the field draws no line', undefined, false, 0],
+    ])('%s', async (_name, slotted, known, rows) => {
+        mocks.askPrices = PRICES;
+        const result = await score(slotted);
+        expect(result.talismanKnown).toBe(known);
+        expect(result.breakdown.talismans).toHaveLength(rows);
+        expect(result.skillerBreakdown.talismans).toHaveLength(rows);
+        expect(result.skillerTotal).toBeCloseTo(rows * 45.1, 1);
+    });
+
+    test('two scores at once share one solve and pause while it runs', async () => {
+        // A clock that moves a slice at every reading, so each step of the maths is one pause
+        let now = 0;
+        const clock = vi.spyOn(performance, 'now').mockImplementation(() => (now += 10));
+        const turns = vi.spyOn(globalThis, 'setTimeout');
+        const pausesOf = async (reforging, askers) => {
+            mocks.askPrices = { ...PRICES, '/items/reforging_orb': reforging };
+            turns.mockClear();
+            const results = await Promise.all(Array.from({ length: askers }, () => score([talisman(1, [5, 4, 3, 1])])));
+            return { pauses: turns.mock.calls.length, worths: results.map((result) => result.talismanCombat) };
+        };
+
+        await pausesOf(91 * M, 1); // the move graphs are built once, whoever asks first
+        const alone = await pausesOf(92 * M, 1);
+        const two = await pausesOf(93 * M, 2);
+        const again = await pausesOf(93 * M, 1);
+        clock.mockRestore();
+        turns.mockRestore();
+
+        expect(alone.pauses).toBeGreaterThan(5);
+        expect(two.pauses).toBe(alone.pauses);
+        expect(again.pauses).toBe(0);
+        expect(two.worths).toEqual([again.worths[0], again.worths[0]]);
+    });
+
+    test('raising a grade or adding a line never lowers the worth', async () => {
+        const coreCosts = {};
+        [45.1, 270.6, 397.6, 1022.6].forEach((cost, i) => {
+            coreCosts[i + 1] = { cost: cost * M, complete: true };
+        });
+        const worth = async (grades) =>
+            (
+                await talismanWorth({
+                    grades,
+                    coreCosts,
+                    orbPrices: PRICES,
+                    rerollInputMap: TALISMAN_INFO.rerollInputMap,
+                    bindingHrid: TALISMAN_INFO.lockInputItemHrid,
+                })
+            ).cost;
+        const sets = (size, from = 1) =>
+            size === 0
+                ? [[]]
+                : [1, 2, 3, 4, 5, 6]
+                      .filter((g) => g >= from)
+                      .flatMap((g) => sets(size - 1, g).map((rest) => [g, ...rest]));
+        const lower = [];
+        for (const grades of [1, 2, 3, 4].flatMap((size) => sets(size))) {
+            const base = await worth(grades);
+            const better = grades.map((g, i) => grades.map((v, j) => (i === j ? Math.min(6, g + 1) : v)));
+            if (grades.length < 4) better.push([...grades, 1]);
+            for (const next of better) if ((await worth(next)) < base - 1) lower.push([grades, next]);
+        }
+        expect(lower).toEqual([]);
     });
 });

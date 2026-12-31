@@ -386,6 +386,38 @@ class CombatScore {
     }
 
     /**
+     * The talisman contribution line. Nothing for a payload that sent no talismans; a player with none slotted
+     * gets a zero, which is what was read.
+     *
+     * @param {Object} scoreData - Result of `calculateCombatScore`
+     * @param {string} scope - 'combat' or 'skiller'
+     * @returns {string} HTML for the toggle and its breakdown, or ''
+     */
+    buildTalismanHTML(scoreData, scope) {
+        if (!scoreData?.talismanKnown) return '';
+
+        const isCombat = scope === 'combat';
+        const score = (isCombat ? scoreData.talismanCombat : scoreData.skillerTalisman) || 0;
+        const breakdown = (isCombat ? scoreData.breakdown?.talismans : scoreData.skillerBreakdown?.talismans) || [];
+        const prefix = isCombat ? 'mwi-talisman' : 'mwi-skiller-talisman';
+        const rows = breakdown
+            .map(
+                (item) =>
+                    `<div style="margin-left: 10px; font-size: 0.8rem; color: ${config.COLOR_TEXT_SECONDARY};">${escapeHtml(item.name)}: ${item.partial ? '≥ ' : ''}${escapeHtml(item.value)}</div>`
+            )
+            .join('');
+
+        return `
+                <div style="cursor: pointer; margin-bottom: 4px;" id="${prefix}-toggle" title="Cores plus the average orbs to roll grades at least this good, whatever the lines are.">
+                    + Talismans: ${numberFormatter(score.toFixed(1))}
+                </div>
+                <div id="${prefix}-breakdown" style="display: none; margin-bottom: 6px;">
+                    ${rows}
+                </div>
+        `;
+    }
+
+    /**
      * Whether the profile on screen is the character you are playing.
      *
      * The id lives in a different place depending on which of the three shapes
@@ -545,14 +577,16 @@ class CombatScore {
         // Guild shrine lines — present whenever the payload carried the levels (own or shared profile)
         const guildShrineHTML = this.buildGuildShrineHTML(scoreData, 'combat');
         const skillerGuildShrineHTML = this.buildGuildShrineHTML(scoreData, 'skiller');
+        const talismanHTML = this.buildTalismanHTML(scoreData, 'combat');
+        const skillerTalismanHTML = this.buildTalismanHTML(scoreData, 'skiller');
 
         // A way through to the standalone breakdown, on every profile. The score
         // behind this card has already been computed for whoever is on it, so
         // the panel is pointed at that rather than at the character you are
         // playing — see `openBreakdown`.
         const breakdownTitle = this.isOwnProfile(profileData)
-            ? 'Open the Build Score panel: every house, ability, item and shrine the score is made of.'
-            : `Open the Build Score panel: every house, ability, item and shrine ${playerName}'s score is made of.`;
+            ? 'Open the Build Score panel: every house, ability, item, shrine and talisman the score is made of.'
+            : `Open the Build Score panel: every house, ability, item, shrine and talisman in ${playerName}'s score.`;
         const breakdownLinkHTML = `<span id="mwi-score-breakdown-link" style="
                     cursor: pointer;
                     font-size: 0.75rem;
@@ -641,6 +675,7 @@ class CombatScore {
                     ${equipmentBreakdownHTML}
                 </div>
                 ${guildShrineHTML}
+                ${talismanHTML}
             </div>
 
             <div style="cursor: pointer; font-weight: bold; margin-top: 12px; margin-bottom: 8px; color: ${config.COLOR_PROFIT}; ${!config.getSetting('combatScore') ? 'display: none;' : ''}" id="mwi-skiller-score-toggle">
@@ -654,6 +689,7 @@ class CombatScore {
                     ${skillerEquipmentBreakdownHTML}
                 </div>
                 ${skillerGuildShrineHTML}
+                ${skillerTalismanHTML}
             </div>
 
             <div id="mwi-button-container" style="margin-top: 12px; display: flex; flex-direction: column; gap: 6px;">
@@ -1013,10 +1049,12 @@ class CombatScore {
             });
         }
 
-        // Toggle guild shrine breakdowns — absent when the payload carried no shrine levels
-        for (const [prefix, score] of [
-            ['mwi-guild-shrine', scoreData.guildShrineCombat],
-            ['mwi-skiller-guild-shrine', scoreData.skillerGuildShrine],
+        // Toggle guild shrine and talisman breakdowns — absent when the payload carried neither
+        for (const [prefix, score, label] of [
+            ['mwi-guild-shrine', scoreData.guildShrineCombat, 'Guild Shrine'],
+            ['mwi-skiller-guild-shrine', scoreData.skillerGuildShrine, 'Guild Shrine'],
+            ['mwi-talisman', scoreData.talismanCombat, 'Talismans'],
+            ['mwi-skiller-talisman', scoreData.skillerTalisman, 'Talismans'],
         ]) {
             const shrineToggle = panel.querySelector(`#${prefix}-toggle`);
             const shrineBreakdown = panel.querySelector(`#${prefix}-breakdown`);
@@ -1025,7 +1063,7 @@ class CombatScore {
                 const isCollapsed = shrineBreakdown.style.display === 'none';
                 shrineBreakdown.style.display = isCollapsed ? 'block' : 'none';
                 shrineToggle.textContent =
-                    (isCollapsed ? '- ' : '+ ') + `Guild Shrine: ${numberFormatter((score || 0).toFixed(1))}`;
+                    (isCollapsed ? '- ' : '+ ') + `${label}: ${numberFormatter((score || 0).toFixed(1))}`;
             });
         }
 

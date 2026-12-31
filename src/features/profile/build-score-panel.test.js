@@ -356,6 +356,29 @@ describe('guild shrines, which only your own character has', () => {
     });
 });
 
+describe('talismans', () => {
+    test('get their own section, and two that read the same are both listed', () => {
+        const row = (slot) => ({
+            name: 'Combat talisman G5 G4',
+            value: '9000.0',
+            cost: 9e9,
+            slot,
+            key: `talisman-combat-${slot}`,
+        });
+        const score = scored({
+            talismanKnown: true,
+            talismanCombat: 18000,
+            breakdown: { talismans: [row(1), row(2)] },
+            skillerBreakdown: {},
+        });
+        setScoreSource(() => score);
+        buildScorePanel.show();
+
+        expect(header('combat-talismans').textContent).toContain('18000.0');
+        expect(topContributors(score)).toHaveLength(2);
+    });
+});
+
 describe('biggest contributors', () => {
     test('the largest five lines across both scores, largest first', () => {
         const top = topContributors(scored());

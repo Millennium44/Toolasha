@@ -6,6 +6,7 @@ const game = vi.hoisted(() => ({
     combined: null,
     equipment: [],
     guildBuffMap: {},
+    talismans: null,
     wsHandlers: {},
     dmHandlers: {},
     rows: {},
@@ -48,6 +49,8 @@ vi.mock('../../core/data-manager.js', () => ({
             return game.guildBuffMap;
         },
         getCombinedData: () => game.combined,
+        hasTalismansLoaded: () => Array.isArray(game.talismans),
+        getSlottedTalismans: () => (game.talismans || []).filter((t) => t.slotIndex >= 1),
         getEquipment: () => game.equipment,
         on: (event, handler) => {
             game.dmHandlers[event] = handler;
@@ -91,7 +94,7 @@ vi.mock('./build-score-panel.js', () => ({
     },
 }));
 
-const { ownProfileData, ensureOwnScore, scorePricingStamp } = await import('./build-score-row.js');
+const { ownProfileData, buildFingerprint, ensureOwnScore, scorePricingStamp } = await import('./build-score-row.js');
 const buildScore = (await import('./build-score-row.js')).default;
 
 describe('ownProfileData', () => {
@@ -159,6 +162,56 @@ describe('ownProfileData', () => {
 
         game.characterData.combatUnit.combatAbilities = [{ abilityHrid: '/abilities/ice_spike' }];
         expect(ownProfileData().profile.equippedAbilities).toEqual([{ abilityHrid: '/abilities/ice_spike', level: 1 }]);
+    });
+});
+
+describe('talismans in the own profile', () => {
+    const row = (slotIndex, grades, extra = {}) => ({
+        id: 100 + slotIndex,
+        talismanTypeHrid: '/talisman_types/combat',
+        slotIndex,
+        modifiers: grades.map((grade) => ({ hrid: '/talisman_modifiers/armor', grade })),
+        ...extra,
+    });
+    const shape = (slotIndex, grades) => {
+        const { talismanTypeHrid, modifiers } = row(slotIndex, grades);
+        return { talismanTypeHrid, modifiers, slotIndex };
+    };
+
+    beforeEach(() => {
+        game.characterData = { characterAbilities: [], combatUnit: { combatAbilities: [] } };
+        game.combined = { characterHouseRoomMap: {} };
+        game.equipment = [];
+    });
+
+    afterEach(() => {
+        game.talismans = null;
+    });
+
+    test.each([
+        ['a server without talismans sends no field', null, undefined],
+        ['none slotted is an empty list', [row(0, [3])], []],
+        [
+            'only slotted ones, in the shared shape, without the id or a pending roll',
+            [row(1, [1], { pendingModifiers: row(1, [6]).modifiers }), row(0, [2])],
+            [shape(1, [1])],
+        ],
+    ])('%s', (_name, talismans, expected) => {
+        game.talismans = talismans;
+        expect(ownProfileData().profile.slottedTalismans).toEqual(expected);
+    });
+
+    test.each([
+        ['none sent and none slotted', null, [], false],
+        ['a slotted talisman', [], [row(1, [1])], false],
+        ['a changed grade', [row(1, [1])], [row(1, [2])], false],
+        ['a moved slot', [row(1, [1])], [row(2, [1])], false],
+        ['lines in another order', [row(1, [1, 2])], [row(1, [2, 1])], true],
+    ])('the fingerprint: %s', (_name, before, after, same) => {
+        game.talismans = before;
+        const first = buildFingerprint(ownProfileData());
+        game.talismans = after;
+        expect(buildFingerprint(ownProfileData()) === first).toBe(same);
     });
 });
 
