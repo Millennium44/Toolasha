@@ -633,6 +633,27 @@ function knownWorth(itemHrid, enhancementLevel, bid = null) {
 }
 
 /**
+ * What an item usually goes for, as the check of a price the player is about to post reads it, whatever the price
+ * checks switch says: the average paid, the game's value and the price remembered from past market files, those there
+ * are. Of three the middle one, so one lifted or lowballed figure decides nothing. Of two, the higher for a sale and
+ * the lower for a purchase, the side on which a slip costs the player.
+ * @param {string} itemHrid - Item HRID
+ * @param {number} enhancementLevel - Enhancement level
+ * @param {'buy'|'sell'} side - What the player is about to do
+ * @returns {number|null} Null when nothing is known
+ */
+export function usualWorth(itemHrid, enhancementLevel, side) {
+    refreshMarketValues();
+    const figures = knownWorth(itemHrid, enhancementLevel);
+    const remembered = usualPriceOf?.(itemHrid, enhancementLevel);
+    if (remembered > 0) figures.push(remembered);
+    figures.sort((a, b) => a - b);
+    if (figures.length === 0) return null;
+    if (figures.length === 3) return figures[1];
+    return side === 'sell' ? figures[figures.length - 1] : figures[0];
+}
+
+/**
  * Whether two prices are within {@link WIDE_BAND_FACTOR} of each other.
  * @param {number} a - A price above 0
  * @param {number} b - A price above 0
@@ -835,7 +856,7 @@ function ownListingIds(isSell) {
 }
 
 /** This many other listings, all within 10% of the lowest of them, are the market rather than bait */
-const GROUP_ROWS = 5;
+export const GROUP_ROWS = 5;
 
 /**
  * Whether every order at one price of a book side is the player's own active listing, so stepping past it would only

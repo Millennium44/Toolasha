@@ -92,6 +92,7 @@ import {
     undercutListings,
     withoutListings,
 } from './bulk-sell-relist.js';
+import { priceSlipHooks } from './price-slip-hooks.js';
 import { getGameObject } from '../../utils/item-navigation.js';
 import { showToast } from '../../utils/toast.js';
 import { setReactInputValue } from '../../utils/react-input.js';
@@ -3620,6 +3621,26 @@ class BulkSellAssistant {
         this._vendorArmedAt = null;
     }
 
+    /**
+     * Whether Bulk Sell has already put a form's price to the player: the step's price, untouched, that the strip
+     * warned about or asked a second press for. A price it only followed was never asked about.
+     * @param {Element} modal - The form
+     * @param {number} price - Its price
+     * @returns {boolean}
+     */
+    _agreesToPrice(modal, price) {
+        return (
+            this.state === 'awaiting_confirm' &&
+            Boolean(this.current) &&
+            Boolean(this.decision) &&
+            !this.decision.vendor &&
+            this.decision.price === price &&
+            (Boolean(this.decision.warning) || this._askedPrice === `${this._stepKey()}|${price}`) &&
+            !this._playerPricedForms.has(modal) &&
+            !this._modalIdentityProblem(modal)
+        );
+    }
+
     /** Mark the step sent and press the game's button — the one game action of this step */
     _pressConfirm(button) {
         // Last line of defense for every route here: the button can be disabled between the target check and
@@ -3633,7 +3654,15 @@ class BulkSellAssistant {
         this._retractPost = null;
         // Read before the press: the label is what says this is the vendor sale
         const vendorSale = !!this.decision?.vendor && !!vendorLabel(button);
-        const untold = vendorSale ? null : this._announcePost(button.closest('[class*="Modal_modalContainer"]'));
+        const form = button.closest('[class*="Modal_modalContainer"]');
+        // A price the player changed to one far off is asked about first, as their own press of the form is
+        const question = vendorSale ? null : priceSlipHooks.hold?.(form);
+        if (question) {
+            this.confirmNote = question;
+            this._render();
+            return;
+        }
+        const untold = vendorSale ? null : this._announcePost(form);
         if (untold) {
             this.confirmNote = untold;
             this._render();
@@ -5406,6 +5435,8 @@ class BulkSellAssistant {
                 return false;
             }
             this._agreed.price = listing.price;
+            // The player pressed past the strip saying the price moves far down, so it has been put to them
+            this._askedPrice = `${this._stepKey()}|${listing.price}`;
         }
         const {
             price: _price,
@@ -6409,6 +6440,7 @@ class BulkSellAssistant {
         this._agreed = null;
         this._keptFar = false;
         this._farOffer = null;
+        this._askedPrice = null;
         this._strandTold = false;
         this._changingChoice = false;
         // A form left open is the player's again
@@ -6520,4 +6552,5 @@ class BulkSellAssistant {
 }
 
 const bulkSellAssistant = new BulkSellAssistant();
+priceSlipHooks.agrees = (modal, price) => bulkSellAssistant._agreesToPrice(modal, price);
 export default bulkSellAssistant;

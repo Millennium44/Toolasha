@@ -86,6 +86,8 @@ vi.mock('../inventory/custom-tabs/custom-tabs-data.js', () => ({
 const shortcuts = vi.hoisted(() => ({ insta: [], listing: [], calls: [] }));
 // A settable tradable band for the decision tests; null = no band, pass-through
 const band = vi.hoisted(() => ({ value: null }));
+/** What the price slip check reads as the usual price; null = nothing known */
+const usual = vi.hoisted(() => ({ value: null }));
 vi.mock('../../utils/market-values.js', () => ({
     absurdAsksHeld: () => false,
     withAbsurdAsksHeld: (fn) => fn(),
@@ -97,6 +99,8 @@ vi.mock('../../utils/market-values.js', () => ({
     usualPriceBounds: () => null,
     listingPastLowAsk: () => null,
     followedSellPrice: () => null,
+    usualWorth: () => usual.value,
+    GROUP_ROWS: 5,
 }));
 vi.mock('./marketplace-shortcuts.js', () => ({
     default: {
@@ -189,6 +193,8 @@ vi.mock('../../utils/server-notices.js', () => ({
 }));
 
 const { default: bulkSell, unitsKeptForPlans } = await import('./bulk-sell-assistant.js');
+const { priceSlipHooks } = await import('./price-slip-hooks.js');
+const { default: priceSlipCheck } = await import('./price-slip-check.js');
 
 const inventory = (itemHrid, count = 5, enhancementLevel = 0) => ({
     itemHrid,
@@ -1943,6 +1949,37 @@ describe('confirming from the strip', () => {
         expect(statusText()).toMatch(/quantity cannot be read/);
         // Not a comparison against the price, dressed up as a quantity mismatch
         expect(statusText()).not.toMatch(/45,?000,?000/);
+    });
+
+    test('a far-off price Bulk Sell only followed is asked about once, by the strip and the real check', () => {
+        settings.market_priceSlipCheck = true;
+        usual.value = 8_000_000;
+        priceSlipCheck.initialize();
+        const modal = openModal({ price: 796000 });
+        // The game's own icon sheet, which the check reads the item from
+        modal.querySelector('use').setAttribute('href', '/static/media/items_sprite.svg#cheese');
+        runAtStep0();
+
+        // The strip presses through the game's own handler, so what counts is whether that was reached
+        const sent = reactClicks.calls.length;
+        pressMain();
+        expect(reactClicks.calls.length).toBe(sent);
+        expect(statusText()).toContain('90% under the usual');
+
+        vi.advanceTimersByTime(1000);
+        pressMain();
+        expect(reactClicks.calls.length).toBe(sent + 1);
+
+        // One its strip warned about was put to the player already
+        expect(priceSlipHooks.agrees(modal, 796000)).toBe(false);
+        bulkSell.decision.warning = 'far below the usual price';
+        expect(priceSlipHooks.agrees(modal, 796000)).toBe(true);
+        bulkSell._playerPricedForms.add(modal);
+        expect(priceSlipHooks.agrees(modal, 796000)).toBe(false);
+
+        priceSlipCheck.disable();
+        settings.market_priceSlipCheck = false;
+        usual.value = null;
     });
 
     describe('the stack is re-read at the press', () => {

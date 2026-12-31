@@ -1050,6 +1050,15 @@ function registerFeatures() {
             liveStop: true,
         },
         {
+            key: 'priceSlipCheck',
+            name: 'Price Slip Check',
+            category: 'Market',
+            module: Market.priceSlipCheck,
+            async: false,
+            setting: 'market_priceSlipCheck',
+            liveStop: true,
+        },
+        {
             key: 'proBidCheck',
             name: 'Pro Bid Check',
             category: 'Market',

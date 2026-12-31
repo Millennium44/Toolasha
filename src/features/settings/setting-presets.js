@@ -296,6 +296,7 @@ const MARKET_EXTRAS = [
     'market_multiplierButtons',
     'market_showOwnedInBuyModal',
     'market_instantOrderGap',
+    'market_priceSlipCheck',
     'market_marketplaceShortcuts',
     'market_visibleItemCount',
     'market_visibleItemCountIncludeEquipped',

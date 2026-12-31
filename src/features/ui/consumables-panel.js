@@ -73,6 +73,7 @@ import {
     modalQuantity,
     buyFormKind,
     findBuyConfirmButton,
+    walkPostAllowed,
     buyModalIdentityProblem,
 } from '../../utils/market-modal.js';
 import connectionState from '../../core/connection-state.js';
@@ -2991,6 +2992,10 @@ class ConsumablesPanel {
             }
             if (Date.now() - clickedAt > BUY_PRESS_MAX_LAG_MS) {
                 handBack('the page was too busy to send it in time, so press again');
+                return;
+            }
+            if (!walkPostAllowed(again.button)) {
+                handBack('the price you typed is far off: see the form, then press again');
                 return;
             }
             if (clickThroughReact(again.button, { reactFirst: true, ownHandlerOnly: true }) === 'none') {

@@ -22,6 +22,7 @@ import estimatedListingAge from '../features/market/estimated-listing-age.js';
 import queueLengthEstimator from '../features/market/queue-length-estimator.js';
 import marketDepthCap from '../features/market/market-depth-cap.js';
 import instantOrderGap from '../features/market/instant-order-gap.js';
+import priceSlipCheck from '../features/market/price-slip-check.js';
 import proBidCheck from '../features/market/pro-bid-check.js';
 import enhanceProfitColumn from '../features/market/enhance-profit-column.js';
 import enhanceProfitAllLevels from '../features/market/enhance-profit-all-levels.js';
@@ -154,6 +155,7 @@ toolashaRoot.Market = {
     queueLengthEstimator,
     marketDepthCap,
     instantOrderGap,
+    priceSlipCheck,
     proBidCheck,
     enhanceProfitColumn,
     enhanceProfitAllLevels,

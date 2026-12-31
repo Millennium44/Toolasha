@@ -38,6 +38,7 @@ import {
     modalQuantity,
     buyFormKind,
     findBuyConfirmButton,
+    walkPostAllowed,
     buyModalIdentityProblem,
 } from '../../utils/market-modal.js';
 import { buyStrategy, ownBuyOrders } from '../../utils/consumable-forecast.js';
@@ -1824,7 +1825,10 @@ export class ShrineWalker {
             return this._refuseBuy(step, why);
         };
         if (again.why) return undo(again.why);
-        const how = clickThroughReact(again.button, { reactFirst: true });
+        if (!walkPostAllowed(again.button))
+            return undo('the price you typed is far off: see the form, then press again');
+        // The handler or nothing: a fallback click the price check holds would be recorded here as sent
+        const how = clickThroughReact(again.button, { reactFirst: true, ownHandlerOnly: true });
         if (how === 'none') {
             undo("the game's confirm could not be pressed; press it yourself");
             return 'failed';

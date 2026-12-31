@@ -856,6 +856,29 @@ describe('ShrineWalker buy press', () => {
         await vi.advanceTimersByTimeAsync(BUY_OPEN_DELAY_MS + 250);
     }
 
+    test('a press the price check holds presses nothing and can be pressed again', async () => {
+        const el = host();
+        await openForm(el);
+        await vi.advanceTimersByTimeAsync(BUY_ARM_MS + 20);
+        const hold = (event) => event.preventDefault();
+        window.addEventListener('toolasha:before-walk-post', hold, true);
+        await press();
+        expect(form.current.presses).toBe(0);
+
+        window.removeEventListener('toolasha:before-walk-post', hold, true);
+        expect(await press()).toBe('sent');
+        expect(form.current.presses).toBe(1);
+    });
+
+    test('never presses the confirm by a click: with no handler of its own it says to press by hand', async () => {
+        const el = host();
+        await openForm(el);
+        await vi.advanceTimersByTimeAsync(BUY_ARM_MS + 20);
+        document.getElementById('root')._reactRootContainer = null;
+        expect(await press()).toBe('failed');
+        expect(walker.buyStep.phase).toBe('ready');
+    });
+
     test('press one opens the Buy Now form with the count; press two confirms it once; the ✓ line is what arrived', async () => {
         const el = host();
         await openForm(el);

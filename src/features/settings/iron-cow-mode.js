@@ -41,6 +41,8 @@ export const IRON_COW_SETTINGS = new Set([
     'market_autoFillBuyStrategy',
     'market_autoClickMax',
     'market_instantOrderGap',
+    'market_priceSlipCheck',
+    'market_priceSlipPercent',
     'market_quickInputButtons',
     'market_marketplaceShortcuts',
     'market_visibleItemCount',

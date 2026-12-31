@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### A second press for a far-off market price
+
+Selling far under the usual price, or buying far over it, now needs a second press of the game's button. The check is on by default, and you can change how far off a price has to be (20%) in Settings.
+
 ### Compare talisman targets by gain and cost
 
 Suggest in the talisman window now also lists targets for the talisman you have open, such as "Any 3 of 8 at G3, one at G6", with the gain from your last ranking, the cost from here and the gain per 1B. Aim picks one. It also says whether a new talisman would cost less than rerolling this one.
