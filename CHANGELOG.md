@@ -28,7 +28,7 @@ Add a shrine level as a Craft Planner target, from the planner or the shrine pla
 
 ### Plan an Iron Cow's short food and drinks
 
-On Iron Cow characters the Consumables panel has a "Plan these" button. It adds the food and drinks you are short of to the Craft Planner, ready to walk, and raises the numbers when you press it again later.
+On Iron Cow characters the Consumables panel has a "Plan these" button. It adds the food, drinks and labyrinth supplies you are short of to the Craft Planner, ready to walk, and raises the numbers when you press it again later.
 
 ### Go back and forward in a guided walk
 
