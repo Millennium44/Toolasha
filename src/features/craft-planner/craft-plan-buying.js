@@ -119,8 +119,8 @@ function needsOf(...plans) {
  * @param {Set<string>} options.buys - The items on Buy now, for those that cannot be compared
  * @param {Map<string, Object>} options.needs - From {@link needsOf}
  * @returns {(itemHrid: string) => Object} `{side: 'buy'|'make', why, way, price, units, seconds, materials}`. `why`:
- *   `cheaper`, `tie`, `free` (gathered, with time left out), `level` (too low to make it), `only` (nothing makes,
- *   gathers or sells it for coins), or for one left on its side `unpriced` or `unknown`
+ *   `cheaper`, `tie`, `free` (gathered, with time left out), `level` (too low to make it), or for one left on
+ *   its side `unpriced` or `unknown`
  */
 function judgeWith(state, { rate, buys, needs }) {
     const known = new Map();
@@ -131,7 +131,9 @@ function judgeWith(state, { rate, buys, needs }) {
         if (itemHrid === COIN) return 1;
         const { side, way, price, unit } = judge(itemHrid);
         if (side === 'buy') return price;
-        if (way.kind !== 'gather') return unit;
+        // Nothing makes, gathers or sells it for coins: its price is the only cost known
+        if (way.kind === 'other') return unit ?? price;
+        if (way.kind === 'craft') return unit;
         if (!rate) return price;
         const seconds = way.level || way.levelUnknown ? null : way.seconds(into);
         return seconds === null ? null : (seconds * rate) / 3600;
@@ -170,7 +172,6 @@ function judgeWith(state, { rate, buys, needs }) {
         let why = 'cheaper';
         if (price === null) why = 'unpriced';
         else if (way.level) [side, why] = ['buy', 'level'];
-        else if (way.kind === 'other' && way.shop === null) [side, why] = ['buy', 'only'];
         else if (way.kind === 'gather' && !rate) [side, why] = ['make', 'free'];
         else if (make.total === null) why = 'unknown';
         else {
@@ -200,7 +201,8 @@ function judgeWith(state, { rate, buys, needs }) {
  */
 export function judgePlan(targets, state, plan, { rate, buys }) {
     // The time a bought item would take is only in a plan that makes everything
-    return judgeWith(state, { rate, buys, needs: needsOf(buildCraftPlan(targets, state), plan) });
+    const judge = judgeWith(state, { rate, buys, needs: needsOf(buildCraftPlan(targets, state), plan) });
+    return (itemHrid) => withSharedActionContexts(() => judge(itemHrid));
 }
 
 /**

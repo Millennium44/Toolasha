@@ -12,6 +12,7 @@ import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
 import storage from '../../core/storage.js';
 import marketAPI from '../../api/marketplace.js';
+import { withSharedActionContexts } from '../../utils/action-context.js';
 import assetManifest from '../../utils/asset-manifest.js';
 import { missingMaterialsButton, shrinePlanner } from '../../utils/bundle-bridge.js';
 import { registerCommand, unregisterCommand } from '../../utils/command-registry.js';
@@ -1089,8 +1090,10 @@ const craftPlanner = {
         let state = null;
         const buys = boughtItems(this.record);
         try {
-            state = readCraftPlanState();
-            plan = buildCraftPlan(targets, state, { buys });
+            withSharedActionContexts(() => {
+                state = readCraftPlanState();
+                plan = buildCraftPlan(targets, state, { buys });
+            });
         } catch (error) {
             console.error('[CraftPlanner] The plan could not be worked out:', error);
         }

@@ -53,11 +53,12 @@ function walkStep({ itemHrid, actionHrid, queueable }) {
 }
 
 /**
- * The plan from what is queued now, with some actions left unqueued.
+ * The plan from what is queued now, with some actions left unqueued. Every plan of the walk is given `buys`: without
+ * it the walk would make what the player chose to buy.
  * @param {Set<string>} buys - Items bought rather than made
  * @returns {Object} With no steps while the game is not loaded
  */
-function planWithout(targets, buys, visited) {
+function planWithout(targets, visited, buys) {
     const skip = new Set(visited.map((step) => step.actionHrid));
     return buildCraftPlan(targets, undefined, { skip, buys });
 }
@@ -67,10 +68,10 @@ const queuedName = ({ queuedCount, itemName: name, perCraft }) =>
     `${queuedCount === null ? '∞' : formatWithSeparator(queuedCount * perCraft)} ${name}`;
 
 /** The crafts the walk did not finish, each with what it waits for. Skipped ones are named apart */
-function stillWaiting(targets, buys, steps) {
+function stillWaiting(targets, steps, buys) {
     const gameData = dataManager.getInitClientData();
     const left = new Set(steps.filter((step) => step.skipped).map((step) => step.actionHrid));
-    const plan = planWithout(targets, buys, steps);
+    const plan = planWithout(targets, steps, buys);
     const toBuy = new Set(plan.buy.filter((row) => row.short > 0).map((row) => row.itemHrid));
     const partName = (itemHrid) => `${itemName(itemHrid)}${toBuy.has(itemHrid) ? ' (to buy)' : ''}`;
     return plan.steps
@@ -88,7 +89,7 @@ function stillWaiting(targets, buys, steps) {
 }
 
 /** One line: what was queued, what was skipped and what still waits for what */
-function endLine(targets, buys, steps, warn) {
+function endLine(targets, steps, warn, buys) {
     const queued = steps.filter((step) => step.done);
     const skipped = steps.filter((step) => step.skipped);
     const parts = [queued.length ? `Queued ✓ ${queued.map(queuedName).join(', ')}.` : 'Nothing queued.'];
@@ -96,7 +97,7 @@ function endLine(targets, buys, steps, warn) {
 
     let waiting = [];
     try {
-        waiting = stillWaiting(targets, buys, steps);
+        waiting = stillWaiting(targets, steps, buys);
     } catch (error) {
         console.error('[CraftPlanner] What still waits could not be worked out:', error);
     }
@@ -119,11 +120,11 @@ function endLine(targets, buys, steps, warn) {
  * @returns {boolean} False when there was nothing to walk or another walk is in the way
  */
 export function startCraftWalk(targetsNow, buysNow) {
-    const first = walkableSteps(planWithout(targetsNow(), buysNow(), []));
+    const first = walkableSteps(planWithout(targetsNow(), [], buysNow()));
     if (!first.length) return false;
     return craftingPlanWalk.start(first.map(walkStep), CRAFT_PLANNER_STARTER, {
-        replan: (visited) => walkableSteps(planWithout(targetsNow(), buysNow(), visited)).map(walkStep),
-        endLine: (steps, warn) => endLine(targetsNow(), buysNow(), steps, warn),
+        replan: (visited) => walkableSteps(planWithout(targetsNow(), visited, buysNow())).map(walkStep),
+        endLine: (steps, warn) => endLine(targetsNow(), steps, warn, buysNow()),
         standing: queueBlockerLine,
     });
 }

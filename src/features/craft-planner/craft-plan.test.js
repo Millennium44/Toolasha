@@ -630,6 +630,18 @@ describe('buy or make', () => {
         });
     });
 
+    it('leaves alone what only drops, and prices what it goes into by it', () => {
+        const withGem = structuredClone(tradable);
+        withGem.actionDetailMap['/actions/crafting/bench'].inputItems.push({ itemHrid: item('gem'), count: 1 });
+        game.prices.gem = 2000;
+
+        // The bench would take a gem of 2,000 and sells at 1,000; with it bought nothing else is asked for
+        const state = { ...timed(), gameData: withGem };
+        const of = (name) => cheapestSwitches([more(name, 1)], state, { rate: 0, buys: new Set() });
+        expect(of('gem')).toMatchObject({ changes: [], buy: 0, unknown: 1 });
+        expect(of('bench')).toMatchObject({ changes: [[item('bench'), true]], buy: 1, unknown: 0 });
+    });
+
     it('puts back on Make what is dearer to buy now, and leaves what has no price where it is', () => {
         game.prices.log = null;
         const options = { rate: RATE, buys: set('lumber', 'log') };
