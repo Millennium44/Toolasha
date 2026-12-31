@@ -1242,6 +1242,14 @@ describe('gathering a material with Iron Cow Mode on', () => {
         expect(stripText()).not.toContain('already queued');
     });
 
+    test('the get-it-yourself line survives the walk planning again before the next step', () => {
+        const plan = () => [material('/items/hide', 'Hide'), material('/items/milk', 'Milk')];
+
+        craftingPlanWalk.start(plan(), CRAFTING_PLAN_STARTER, { replan: plan });
+
+        expect(stripText()).toContain('Skipped Hide: get it yourself. Step 2 of 2');
+    });
+
     test('Skip on a gather already queued does not call it skipped, and one with no count says so', () => {
         craftingPlanWalk.start([material('/items/milk', 'Milk')]);
         mocks.currentActions = [{ id: 'g1', actionHrid: '/actions/milking/cow', hasMaxCount: false }];
@@ -1502,6 +1510,10 @@ describe('the walk bar and the game’s action window', () => {
         craftingPlanWalk.start([step('/b')], CRAFTING_PLAN_STARTER);
         vi.advanceTimersByTime(400);
         expect(modal().className).toContain('mwi-walk-clear-top');
+        // With the window gone the bar rests where the other panels do, not where its end line was raised to
+        modal().remove();
+        vi.advanceTimersByTime(400);
+        expect(strip().style.zIndex).toBe('150');
     });
 
     test.each([
@@ -1634,13 +1646,16 @@ describe('back and forward between steps', () => {
         craftingPlanWalk.start([first, { ...second }], CRAFTING_PLAN_STARTER, { replan });
         press('forward');
         panel('/b');
-        document.querySelector('input').value = '4';
+        const input = document.querySelector('[class*="SkillActionDetail_skillActionDetail"] input');
+        mocks.filled = [];
+        input.value = '4';
 
         queue('/a');
         vi.advanceTimersByTime(2000);
 
         expect(stripText()).toContain('Step 2 of 2: craft 9 X');
-        expect(document.querySelector('input').value).toBe('4');
+        expect(mocks.filled).toEqual([]);
+        expect(input.value).toBe('4');
     });
 
     test('a walk that plans again keeps what became of earlier steps and recounts an open one', () => {

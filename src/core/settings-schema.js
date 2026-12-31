@@ -5174,7 +5174,7 @@ export const settingsGroups = {
                 help:
                     'A window (Ctrl+K → Craft Planner) where you save items, house rooms and guild shrines as targets and ' +
                     'see what to gather, craft and get, from your bag and queue. No prices. Its walk queues the ' +
-                    'gathering first, then the crafts. Adds Plan buttons to craft, house and shrine pages.',
+                    'gathering first, then crafts. Adds Plan buttons to craft pages, house rooms and the shrine planner.',
             },
             ironCowFarm: {
                 // Display name is "Iron Bell Farming"; the setting id is kept as

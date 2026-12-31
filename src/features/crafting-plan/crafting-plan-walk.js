@@ -1422,8 +1422,12 @@ class CraftingPlanWalk {
         if (before === `${step.count}|${step.actions}|${step.nothingNow}`) return;
         step.countFilled = false;
         if (hadNothing && !step.nothingNow && !step.waiting && !step.playerEdited) {
-            this._fillCleanup?.();
-            this._prefillSoon(step);
+            // As on showing it: nothing is typed while the upgrade item is not in the bag
+            if (!upgradeHeld(step)) step.waiting = true;
+            else {
+                this._fillCleanup?.();
+                this._prefillSoon(step);
+            }
         }
         this._armIdleTimeout();
     }
