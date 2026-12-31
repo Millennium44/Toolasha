@@ -12,7 +12,7 @@ import storage from '../../core/storage.js';
 import assetManifest from '../../utils/asset-manifest.js';
 import { registerCommand, unregisterCommand } from '../../utils/command-registry.js';
 import { formatKMB, formatWithSeparator, timeReadable } from '../../utils/formatters.js';
-import { GAME_COLORS, styleGameButton } from '../../utils/game-look.js';
+import { GAME_COLORS, setButtonVariant, styleGameButton } from '../../utils/game-look.js';
 import { ensureReservationsLoaded, onReservationsChanged } from '../../utils/inventory-reservations.js';
 import { navigateToAction } from '../../utils/item-navigation.js';
 import { hasCoarsePointer, isMobileMode } from '../../utils/mobile.js';
@@ -24,10 +24,12 @@ import {
     changeCraftTargets,
     CRAFT_TARGETS_KEY,
     loadCraftTargets,
+    markDone,
     moveTarget,
     newTarget,
     removeTarget,
     shownTargets,
+    unenhancedHeld,
 } from './craft-targets-store.js';
 
 export const CRAFT_PLANNER_SETTING = 'craftPlanner';
@@ -107,6 +109,10 @@ const craftPlanner = {
     timerDue: 0,
     /** Targets whose save failed, by character: kept until saved, removed or the page closes */
     unsavedBy: new Map(),
+    /** The last "more" or "have" picked, for this session */
+    mode: 'more',
+    /** Targets whose done mark is being written */
+    marking: new Set(),
 
     initialize() {
         if (this.panel || !config.getSetting(CRAFT_PLANNER_SETTING)) return;
@@ -418,8 +424,8 @@ const craftPlanner = {
             search.addEventListener('keydown', (event) => event.key === 'Enter' && submit());
             suggest();
             const count = number('count', form.count, (value) => (form.count = value));
-            count.title = 'How many to make';
-            row.append(search, el('span', { color: QUIET }, 'x'), count);
+            count.title = 'How many';
+            row.append(search, el('span', { color: QUIET }, 'x'), count, this._modeSwitch());
         } else {
             const rooms = Object.entries(gameData.houseRoomDetailMap || {}).sort((a, b) =>
                 a[1].name.localeCompare(b[1].name)
@@ -441,6 +447,36 @@ const craftPlanner = {
         row.appendChild(button('Add', submit, { variant: 'primary', key: 'add' }));
         box.append(row, suggestions, problem);
         return box;
+    },
+
+    /** "more" (on top of what is held now) or "have" (counting what is held) */
+    _modeSwitch() {
+        const group = el('span', { display: 'inline-flex', gap: '2px' });
+        group.setAttribute('role', 'group');
+        const picks = ['more', 'have'].map((mode) => {
+            const pick = button(
+                mode,
+                () => {
+                    this.mode = mode;
+                    show();
+                },
+                {
+                    key: `mode-${mode}`,
+                    title: mode === 'more' ? 'This many on top of what you hold now' : 'Count what you already hold',
+                }
+            );
+            pick.dataset.panelControl = `craft-mode-${mode}`;
+            group.appendChild(pick);
+            return [mode, pick];
+        });
+        const show = () => {
+            for (const [mode, pick] of picks) {
+                setButtonVariant(pick, mode === this.mode ? 'primary' : 'quiet');
+                pick.setAttribute('aria-pressed', String(mode === this.mode));
+            }
+        };
+        show();
+        return group;
     },
 
     /** The item names matching what is typed, as buttons under the search box */
@@ -483,7 +519,11 @@ const craftPlanner = {
             const count = Math.floor(Number(form.count));
             if (!itemHrid) return 'Pick an item from the list.';
             if (!(count >= 1)) return 'Enter a count of at least 1.';
-            return { type: 'item', itemHrid, count };
+            if (this.mode === 'have') return { type: 'item', itemHrid, count, mode: 'have' };
+            const inventory = dataManager.getInventory();
+            // The start cannot be filled in later: by then the bag may already hold what was asked for
+            if (!inventory) return 'Your bag is not loaded yet. Try again in a moment.';
+            return { type: 'item', itemHrid, count, mode: 'more', start: unenhancedHeld(inventory).get(itemHrid) || 0 };
         }
         const room = gameData.houseRoomDetailMap?.[form.roomHrid];
         const current = dataManager.getHouseRoomLevel(form.roomHrid) || 0;
@@ -515,8 +555,31 @@ const craftPlanner = {
         box.appendChild(this._buildTargets(targets, plan));
         if (!plan) box.appendChild(panelNote('The lists could not be worked out.'));
         else if (!plan.ready) box.appendChild(panelNote('Waiting for game data...'));
-        else this._buildLists(box, plan);
+        else {
+            this._buildLists(box, plan);
+            this._markDone(targets, plan);
+        }
         return box;
+    },
+
+    /** Save the "more" targets this build found met. Only a window being drawn does this */
+    async _markDone(targets, plan) {
+        const who = this.owner;
+        const generation = this.generation;
+        // Never one character's targets against another's bag
+        if (who !== dataManager.getCurrentCharacterId()) return;
+        const met = plan.targets
+            .filter((entry) => entry.reached !== undefined)
+            .map((entry) => [targets[entry.index], entry.reached])
+            .filter(([target]) => !target.unsaved && !target.doneAt && !this.marking.has(target.id));
+        if (!met.length) return;
+        for (const [target] of met) this.marking.add(target.id);
+        // A failed write leaves the target open, and the next build tries again
+        const record = await changeCraftTargets(who, ...met.map(([target, reached]) => markDone(target.id, reached)));
+        for (const [target] of met) this.marking.delete(target.id);
+        if (!record || generation !== this.generation) return;
+        this.record = record;
+        this._touch(0);
     },
 
     _buildTargets(targets, plan) {
@@ -543,7 +606,8 @@ const craftPlanner = {
             if (target.type === 'item') {
                 const name = gameData.itemDetailMap[target.itemHrid]?.name || 'Unknown item';
                 row.appendChild(this._icon(target.itemHrid));
-                label = `${name} x${amount(target.count)}`;
+                const asked = target.mode === 'have' ? `have ${amount(target.count)}` : `${amount(target.count)} more`;
+                label = `${plan?.targets[index]?.done ? '✓ ' : ''}${name}, ${asked}`;
             } else {
                 const name = gameData.houseRoomDetailMap?.[target.roomHrid]?.name || 'Unknown house room';
                 const current = dataManager.getHouseRoomLevel(target.roomHrid) || 0;

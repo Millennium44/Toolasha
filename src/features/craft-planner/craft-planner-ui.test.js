@@ -11,6 +11,8 @@ const game = vi.hoisted(() => ({
     opened: [],
     onWrite: null,
     holdRead: null,
+    inventory: [],
+    writes: 0,
 }));
 
 vi.mock('../../core/data-manager.js', () => {
@@ -30,6 +32,7 @@ vi.mock('../../core/data-manager.js', () => {
             }),
             getHouseRoomLevel: () => 0,
             getBuffStateVersion: () => 1,
+            getInventory: () => game.inventory,
             on: (event, handler) => game.handlers.set(event, handler),
             off: (event) => game.handlers.delete(event),
         },
@@ -54,6 +57,7 @@ vi.mock('../../core/storage.js', () => ({
         },
         update: async (key, mutate) => {
             if (game.failWrites) return null;
+            if (key.startsWith('craftPlannerTargets_')) game.writes += 1;
             const next = mutate(structuredClone(game.stored.get(key)));
             if (next !== undefined) game.stored.set(key, structuredClone(next));
             return { written: next !== undefined };
@@ -70,14 +74,23 @@ vi.mock('../../utils/item-navigation.js', () => ({
     navigateToAction: (hrid) => game.opened.push(hrid) > 0,
 }));
 vi.mock('../../utils/inventory-reservations.js', () => ({
+    INVENTORY_LOCATION: '/item_locations/inventory',
     ensureReservationsLoaded: async () => {},
     onReservationsChanged: () => () => {},
 }));
 vi.mock('./craft-plan.js', () => ({ buildCraftPlan: (targets) => game.plan(targets) }));
 
 const { default: craftPlanner } = await import('./craft-planner-ui.js');
-const { addTarget, changeCraftTargets, loadCraftTargets, mergeCraftTargets, moveTarget, removeTarget, shownTargets } =
-    await import('./craft-targets-store.js');
+const {
+    addTarget,
+    changeCraftTargets,
+    loadCraftTargets,
+    markDone,
+    mergeCraftTargets,
+    moveTarget,
+    removeTarget,
+    shownTargets,
+} = await import('./craft-targets-store.js');
 
 const { restampRestoredRecord } = await import('../../utils/restored-curated-records.js');
 
@@ -103,7 +116,9 @@ async function open() {
 
 beforeEach(() => {
     vi.useFakeTimers();
-    Object.assign(game, { character: 'c1', unreadable: false, failWrites: false, opened: [] });
+    Object.assign(game, { character: 'c1', unreadable: false, failWrites: false, opened: [], writes: 0 });
+    game.inventory = [{ itemHrid: '/items/log', count: 7, enhancementLevel: 0 }];
+    craftPlanner.mode = 'more';
     game.stored.clear();
     game.plan = () => emptyPlan();
 });
@@ -159,6 +174,23 @@ describe('saved targets', () => {
         expect(mergeCraftTargets('garbage', record(addTarget(target('a'))))).toBe('garbage');
     });
 
+    it('keeps a done mark through a merge either way round and a restore, with its start', () => {
+        const open = record(addTarget(target('a', { mode: 'more', start: 7, madeAt: 1 })));
+        const done = structuredClone(open);
+        markDone('a', 12)(done);
+        markDone('a', 99)(done);
+
+        for (const merged of [mergeCraftTargets(open, done), mergeCraftTargets(done, open)]) {
+            expect(merged.targets.a).toMatchObject({ start: 7, reached: 12, doneAt: done.targets.a.doneAt });
+        }
+        expect(restampRestoredRecord('craftPlannerTargets_c1', done).targets.a).toMatchObject({
+            start: 7,
+            madeAt: 1,
+            reached: 12,
+            doneAt: done.targets.a.doneAt,
+        });
+    });
+
     it('writes nothing over a record it cannot read', async () => {
         game.stored.set('craftPlannerTargets_c1', 'garbage');
 
@@ -169,6 +201,12 @@ describe('saved targets', () => {
 });
 
 describe('the window', () => {
+    const addItem = (name) => {
+        const search = document.querySelector('[data-panel-control="craft-search"]');
+        search.value = name;
+        search.dispatchEvent(new Event('input'));
+        press('Add');
+    };
     const save = (...list) => game.stored.set('craftPlannerTargets_c1', record(...list.map(addTarget)));
 
     it.each([
@@ -239,7 +277,7 @@ describe('the window', () => {
         press('Add');
         await settle();
 
-        expect(body()).toContain('1 Lumber x1 (not saved)');
+        expect(body()).toContain('1 Lumber, 1 more (not saved)');
 
         game.failWrites = false;
         document.querySelector('[data-craft-target] button[title="Remove"]').click();
@@ -276,15 +314,8 @@ describe('the window', () => {
         game.onWrite({ storeName: 'settings', keys: ['craftPlannerTargets_c1'], origin: 'remote' });
         await settle();
 
-        expect(body()).toContain('1 Log x5');
+        expect(body()).toContain('1 Log, 5 more');
     });
-
-    const addItem = (name) => {
-        const search = document.querySelector('[data-panel-control="craft-search"]');
-        search.value = name;
-        search.dispatchEvent(new Event('input'));
-        press('Add');
-    };
 
     it('keeps a failed target through another save and a character switch', async () => {
         await open();
@@ -297,12 +328,12 @@ describe('the window', () => {
         game.failWrites = false;
         craftPlanner.panel.render();
         await settle();
-        expect(body()).toContain('Lumber x1 (not saved)');
+        expect(body()).toContain('Lumber, 1 more (not saved)');
 
         addItem('Log');
         await settle();
-        expect(body()).toContain('Lumber x1');
-        expect(body()).toContain('Log x1');
+        expect(body()).toContain('Lumber, 1 more');
+        expect(body()).toContain('Log, 1 more');
         expect(body()).not.toContain('(not saved)');
     });
 
@@ -317,7 +348,7 @@ describe('the window', () => {
         release();
         await settle();
 
-        expect(body()).toContain('1 Log x5');
+        expect(body()).toContain('1 Log, 5 more');
     });
 
     it.each([
@@ -348,7 +379,48 @@ describe('the window', () => {
 
         end();
         await settle();
-        expect(body()).toContain('2 Lumber x5');
+        expect(body()).toContain('2 Lumber, 5 more');
+    });
+
+    it('adds "more" from what is held, or "have", and remembers the pick', async () => {
+        await open();
+        addItem('Log');
+        await settle();
+        document.querySelector('[data-panel-control="craft-mode-have"]').click();
+        addItem('Lumber');
+        await settle();
+
+        const [first, second] = shownTargets(game.stored.get('craftPlannerTargets_c1'));
+        expect(first).toMatchObject({ mode: 'more', start: 7 });
+        expect(second).toMatchObject({ mode: 'have' });
+        expect(second.start).toBeUndefined();
+        expect(body()).toContain('1 Log, 1 more');
+        expect(body()).toContain('2 Lumber, have 1');
+        const pressed = document.querySelector('[data-panel-control="craft-mode-have"]').getAttribute('aria-pressed');
+        expect(pressed).toBe('true');
+    });
+
+    it('does not add "more" before the bag is loaded', async () => {
+        await open();
+        game.inventory = null;
+        addItem('Log');
+
+        expect(body()).toContain('Your bag is not loaded yet.');
+        expect(game.writes).toBe(0);
+    });
+
+    it('saves a met "more" target once and shows it checked', async () => {
+        save(target('a', { mode: 'more', start: 7, madeAt: 1 }));
+        game.plan = () => ({ ...emptyPlan(), targets: [{ index: 0, done: true, covered: true, reached: 12 }] });
+
+        await open();
+        await vi.advanceTimersByTimeAsync(5000);
+        game.handlers.get('items_updated')();
+        await vi.advanceTimersByTimeAsync(5000);
+
+        expect(body()).toContain('✓ Log, 5 more');
+        expect(game.stored.get('craftPlannerTargets_c1').targets.a.reached).toBe(12);
+        expect(game.writes).toBe(1);
     });
 
     it('says what is to collect and what an endless action uses', async () => {
@@ -368,13 +440,13 @@ describe('the window', () => {
     it('never shows one character the targets of another', async () => {
         save(target('a'));
         await open();
-        expect(body()).toContain('Log x5');
+        expect(body()).toContain('Log, 5 more');
 
         game.character = 'c2';
         craftPlanner.panel.render();
         await settle();
 
-        expect(body()).not.toContain('Log x5');
+        expect(body()).not.toContain('Log, 5 more');
         expect(body()).toContain('No targets yet.');
     });
 });
