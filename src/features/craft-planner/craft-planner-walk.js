@@ -1,15 +1,18 @@
 /**
- * The Craft Planner's walk: the crafts that can be queued now, one at a time, through the Crafting Plan's guided walk.
+ * The Craft Planner's walk: the gathering it is short of, then the crafts that can be queued, one at a time through
+ * the Crafting Plan's guided walk.
  *
  * The walk opens the action and types the count; the press that queues it is the player's. After each step is queued
  * or skipped the plan is built again from the real queue, leaving out every action already visited, so a skipped or
- * short step is never counted on and each action is offered once.
+ * short step is never counted on and each action is offered once. A gathering step is a craft step to the guided walk:
+ * open the action, type the count, wait for the queued row.
  */
 
 import dataManager from '../../core/data-manager.js';
 import { formatWithSeparator } from '../../utils/formatters.js';
 import craftingPlanWalk from '../crafting-plan/crafting-plan-walk.js';
-import { buildCraftPlan, queueBlockerLine } from './craft-plan.js';
+import { buildCraftPlan, queueBlockerLine, readCraftPlanState } from './craft-plan.js';
+import { gatherSteps, gatherYield } from './craft-planner-gather.js';
 
 export const CRAFT_PLANNER_STARTER = 'craft-planner';
 /** Waiting crafts named in the end line before "and N more" */
@@ -23,7 +26,7 @@ let lastLine = '';
  * @param {Object} plan - From `buildCraftPlan`
  * @returns {Array<Object>}
  */
-export const walkableSteps = (plan) => plan.steps.filter((step) => step.queueable > 0);
+const walkableSteps = (plan) => plan.steps.filter((step) => step.queueable > 0);
 
 const itemName = (itemHrid) => dataManager.getInitClientData()?.itemDetailMap?.[itemHrid]?.name || 'Unknown item';
 
@@ -52,25 +55,99 @@ function walkStep({ itemHrid, actionHrid, queueable }) {
     };
 }
 
+/** `about 300 Egg and about 60 Wheat`: what a count of a gathering step is expected to keep */
+function aboutYield(actionHrid, items, count) {
+    const action = dataManager.getInitClientData().actionDetailMap[actionHrid];
+    return items
+        .map(({ itemHrid, odds }) => {
+            const units = gatherYield(action, itemHrid, count, odds);
+            return `about ${formatWithSeparator(units)} ${itemName(itemHrid)}`;
+        })
+        .join(' and ');
+}
+
+/** A gathering step of the guided walk */
+function gatherWalkStep({ actionHrid, count, items }) {
+    const name = dataManager.getInitClientData().actionDetailMap[actionHrid].name || 'Unknown action';
+    return {
+        key: `gather:${actionHrid}`,
+        kind: 'craft',
+        gather: items,
+        itemName: items.map(({ itemHrid }) => itemName(itemHrid)).join(' and '),
+        actionHrid,
+        count,
+        actions: count,
+        verifyCount: true,
+        // A count is not a number of items: a row kept with more is worded "count N"
+        perCraft: Infinity,
+        label: `gather at ${name}, count ${formatWithSeparator(count)} (${aboutYield(actionHrid, items, count)})`,
+    };
+}
+
+/** A gathering step the game queued with no count: it never ends, so nothing after it gets a turn */
+const endlessGather = (step) => step.gather && step.done && step.queuedCount === null;
+
 /**
- * The plan from what is queued now, with some actions left unqueued.
- * @returns {Object} With no steps while the game is not loaded
+ * The steps to walk from what is queued now, with the actions already visited left unqueued: gathering first, then
+ * the crafts that can be queued once it is.
+ * @param {Array<Object>} targets
+ * @param {Array<Object>} [visited] - Steps of this walk already queued or skipped
+ * @param {Object} [built] - The plan from what is queued now, when the caller has it already
+ * @returns {Array<Object>} Empty while the game is not loaded
  */
-function planWithout(targets, visited) {
+export function walkSteps(targets, visited = [], built = null) {
+    if (visited.some(endlessGather)) return [];
     const skip = new Set(visited.map((step) => step.actionHrid));
-    return buildCraftPlan(targets, undefined, { skip });
+    let plan = built || buildCraftPlan(targets, undefined, { skip });
+    const gameData = dataManager.getInitClientData();
+    const gathers = gatherSteps(plan, gameData, skip);
+    // Behind an endless row the gathering will bring nothing, so no craft is listed on the strength of it
+    if (gathers.length && !plan.blockedLine) {
+        const state = readCraftPlanState();
+        const coming = new Map(state.coming);
+        for (const { actionHrid, count, items } of gathers) {
+            const action = gameData.actionDetailMap[actionHrid];
+            for (const { itemHrid, odds } of items) {
+                coming.set(itemHrid, (coming.get(itemHrid) || 0) + gatherYield(action, itemHrid, count, odds));
+            }
+        }
+        plan = buildCraftPlan(targets, { ...state, coming }, { skip });
+    }
+    return [...gathers.map(gatherWalkStep), ...walkableSteps(plan).map(walkStep)];
 }
 
 /** What a queued step will make, as `30 Torch` */
-const queuedName = ({ queuedCount, itemName: name, perCraft }) =>
-    `${queuedCount === null ? '∞' : formatWithSeparator(queuedCount * perCraft)} ${name}`;
+function queuedName({ gather, actionHrid, queuedCount, itemName: name, perCraft }) {
+    if (queuedCount === null) return gather ? `${name} with no count` : `∞ ${name}`;
+    if (gather) return aboutYield(actionHrid, gather, queuedCount);
+    return `${formatWithSeparator(queuedCount * perCraft)} ${name}`;
+}
 
-/** The crafts the walk did not finish, each with what it waits for. Skipped ones are named apart */
+/** What still keeps a material from being covered, '' for one the walk has said already */
+function materialWaits(row, plan, visited) {
+    const gameData = dataManager.getInitClientData();
+    const name = itemName(row.itemHrid);
+    const step = visited.find((done) => done.actionHrid === row.actionHrid);
+    if (step?.skipped || (step && endlessGather(step))) return '';
+    if (!row.actionHrid) return `${name} is still to get`;
+    if (row.level) {
+        const skill = gameData.skillDetailMap?.[row.level.skillHrid]?.name || 'level';
+        return `${name} needs ${skill} ${row.level.level}`;
+    }
+    if (row.levelUnknown) return `${name} is still to gather, its level is unknown`;
+    if (!row.odds) return `${name} is still to gather, its rate is unknown`;
+    if (plan.behind?.includes(row.actionHrid))
+        return `${name} is queued behind an endless action, so it will not start`;
+    return step ? `more ${name} can be gathered` : `${name} is still to gather`;
+}
+
+/** What the walk did not finish, each with what it waits for. Skipped steps are named apart */
 function stillWaiting(targets, steps) {
     const gameData = dataManager.getInitClientData();
     const left = new Set(steps.filter((step) => step.skipped).map((step) => step.actionHrid));
-    return planWithout(targets, steps)
-        .steps.filter((step) => !left.has(step.actionHrid))
+    const plan = buildCraftPlan(targets, undefined, { skip: new Set(steps.map((step) => step.actionHrid)) });
+    const crafts = plan.steps
+        .filter((step) => !left.has(step.actionHrid))
         .map((step) => {
             const name = itemName(step.itemHrid);
             if (step.level) {
@@ -81,6 +158,11 @@ function stillWaiting(targets, steps) {
             if (step.waitsFor.length) return `${name} waits for ${step.waitsFor.map(itemName).join(' and ')}`;
             return `more ${name} can be queued`;
         });
+    const materials = [...plan.gather, ...plan.other]
+        .filter((row) => row.short > 0)
+        .map((row) => materialWaits(row, plan, steps))
+        .filter(Boolean);
+    return [...crafts, ...materials];
 }
 
 /** One line: what was queued, what was skipped and what still waits for what */
@@ -109,15 +191,15 @@ function endLine(targets, steps, warn) {
 }
 
 /**
- * Walk the crafts the targets can queue now.
+ * Walk the gathering the targets are short of and the crafts behind it.
  * @param {() => Array<Object>} targetsNow - The saved targets, asked again at each step
  * @returns {boolean} False when there was nothing to walk or another walk is in the way
  */
 export function startCraftWalk(targetsNow) {
-    const first = walkableSteps(buildCraftPlan(targetsNow()));
+    const first = walkSteps(targetsNow());
     if (!first.length) return false;
-    return craftingPlanWalk.start(first.map(walkStep), CRAFT_PLANNER_STARTER, {
-        replan: (visited) => walkableSteps(planWithout(targetsNow(), visited)).map(walkStep),
+    return craftingPlanWalk.start(first, CRAFT_PLANNER_STARTER, {
+        replan: (visited) => walkSteps(targetsNow(), visited),
         endLine: (steps, warn) => endLine(targetsNow(), steps, warn),
         standing: queueBlockerLine,
     });

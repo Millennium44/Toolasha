@@ -33,6 +33,7 @@ vi.mock('../../utils/efficiency.js', async (importOriginal) => ({
 }));
 
 const { buildCraftPlan, defaultShrinePays, readCraftPlanState } = await import('./craft-plan.js');
+const { gatherCount, gatherSteps } = await import('./craft-planner-gather.js');
 const { default: config } = await import('../../core/config.js');
 const { default: storage } = await import('../../core/storage.js');
 const { addTarget, lowerStart, markDone, mergeCraftTargets, shownTargets } = await import('./craft-targets-store.js');
@@ -793,5 +794,53 @@ describe('shrine targets', () => {
         const [below, above] = buildCraftPlan([shrine(2), shrine(3)], state).targets;
 
         expect([below.shrine.built, above.shrine.built]).toEqual([null, 2]);
+    });
+});
+
+describe('gathering steps', () => {
+    const drop = (name, dropRate = 1, minCount = 1, maxCount = 3) => ({
+        itemHrid: item(name),
+        dropRate,
+        minCount,
+        maxCount,
+    });
+    const plain = { gathering: 0, abundance: 0, processing: 0, repeats: 1 };
+    const tea = { ...plain, processing: 0.15, repeats: 2.5 };
+
+    // Each count was checked against 20,000 simulated runs: short in about 1 of 20 or fewer
+    it.each([
+        ['a need of 1', drop('log'), 1, plain, 2],
+        ['no efficiency read', drop('log'), 100, { ...plain, repeats: 0 }, 55],
+        ['a huge need, little over the average', drop('log'), 100000, plain, 50151],
+        ['a rare drop', drop('log', 0.05, 1, 1), 1, plain, 70],
+        ['Processing with a need of 1', drop('log'), 1, tea, 5],
+        ['Processing', drop('log'), 500, tea, 318],
+        [
+            'gathering bonus and Abundance',
+            drop('log'),
+            200,
+            { ...plain, gathering: 0.3, abundance: 0.05, repeats: 1.4 },
+            80,
+        ],
+    ])('counts %s', (_name, table, need, odds, count) => {
+        expect(gatherCount({ dropTable: [table] }, item('log'), need, odds)).toBe(count);
+    });
+
+    it('makes one step of an action, counted for the item that needs most', () => {
+        const gameData = { actionDetailMap: { farm: { dropTable: [drop('log'), drop('milk', 0.5)] } } };
+        const row = (name, extra) => ({ itemHrid: item(name), actionHrid: 'farm', odds: plain, short: 10, ...extra });
+        const gather = [row('log'), row('milk'), row('gem', { level: { level: 5 } }), row('gem', { odds: null })];
+
+        expect(gatherSteps({ gather }, gameData)).toEqual([
+            {
+                actionHrid: 'farm',
+                count: gatherCount(gameData.actionDetailMap.farm, item('milk'), 10, plain),
+                items: [
+                    { itemHrid: item('log'), odds: plain },
+                    { itemHrid: item('milk'), odds: plain },
+                ],
+            },
+        ]);
+        expect(gatherSteps({ gather, behind: ['farm'] }, gameData)).toEqual([]);
     });
 });

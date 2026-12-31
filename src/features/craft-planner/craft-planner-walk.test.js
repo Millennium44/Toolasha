@@ -7,6 +7,7 @@ const game = vi.hoisted(() => ({
     stored: new Map(),
     opened: [],
     events: new Map(),
+    logs: 16,
     socket: new Map(),
 }));
 
@@ -23,11 +24,19 @@ const GAME = {
         [item('log')]: { name: 'Log' },
         [item('lumber')]: { name: 'Lumber' },
         [item('bench')]: { name: 'Bench' },
+        [item('vise')]: { name: 'Vise' },
     },
     actionDetailMap: {
         '/actions/crafting/lumber': craft('lumber', { log: 2 }),
         '/actions/crafting/bench': craft('bench', { lumber: 4 }),
-        '/actions/woodcutting/tree': { name: 'Tree', type: '/action_types/woodcutting', dropTable: [] },
+        '/actions/crafting/vise': { ...craft('vise', { lumber: 1 }), upgradeItemHrid: item('bench') },
+        '/actions/woodcutting/tree': {
+            name: 'Tree',
+            type: '/action_types/woodcutting',
+            levelRequirement: { skillHrid: '/skills/woodcutting', level: 1 },
+            baseTimeCost: 6e9,
+            dropTable: [{ itemHrid: item('log'), dropRate: 1, minCount: 1, maxCount: 1 }],
+        },
     },
     houseRoomDetailMap: {},
     skillDetailMap: {},
@@ -38,7 +47,7 @@ vi.mock('../../core/data-manager.js', () => ({
         characterData: {},
         getCurrentCharacterId: () => 'c1',
         getInitClientData: () => GAME,
-        getInventory: () => [{ itemHrid: item('log'), count: 16, enhancementLevel: 0 }],
+        getInventory: () => [{ itemHrid: item('log'), count: game.logs, enhancementLevel: 0 }],
         getCurrentActions: () => game.actions,
         getActionDetails: (hrid) => GAME.actionDetailMap[hrid],
         getItemDetails: (hrid) => GAME.itemDetailMap[hrid],
@@ -46,8 +55,12 @@ vi.mock('../../core/data-manager.js', () => ({
         getHouseRoomLevel: () => 0,
         getBuffStateVersion: () => 1,
         getEquipment: () => new Map(),
+        getPersonalBuffFlatBoost: () => 0,
+        getAchievementBuffFlatBoost: () => 0,
+        getCommunityBuffLevel: () => 0,
+        getHouseRooms: () => new Map(),
         getActionDrinkSlots: () => [],
-        getSkills: () => [],
+        getSkills: () => ['crafting', 'woodcutting'].map((name) => ({ skillHrid: `/skills/${name}`, level: 1 })),
         on: (event, handler) => game.events.set(event, handler),
         off: (event) => game.events.delete(event),
     },
@@ -87,6 +100,7 @@ vi.mock('../../utils/item-navigation.js', () => ({
 vi.mock('./craft-planner-buttons.js', () => ({ startPlanButtons: () => () => {} }));
 
 const { default: craftPlanner } = await import('./craft-planner-ui.js');
+const { walkSteps } = await import('./craft-planner-walk.js');
 const { default: craftingPlanWalk } = await import('../crafting-plan/crafting-plan-walk.js');
 const { addTarget, mergeCraftTargets } = await import('./craft-targets-store.js');
 
@@ -99,7 +113,7 @@ const settle = () => vi.advanceTimersByTimeAsync(0);
 /** The player's press on the game's own button: the row lands, data-manager first */
 async function queue(actionHrid, maxCount) {
     const row = { id: game.actions.length + 1, ordinal: game.actions.length, actionHrid };
-    Object.assign(row, { hasMaxCount: true, maxCount, currentCount: 0 });
+    Object.assign(row, { hasMaxCount: maxCount !== null, maxCount: maxCount ?? 0, currentCount: 0 });
     game.actions.push(row);
     game.events.get('actions_updated')?.({ endCharacterActions: [row] });
     game.socket.get('actions_updated')?.({ endCharacterActions: [row] });
@@ -119,6 +133,7 @@ beforeEach(() => {
     vi.useFakeTimers();
     game.actions = [];
     game.opened = [];
+    game.logs = 16;
 });
 afterEach(() => {
     craftPlanner.disable();
@@ -166,6 +181,43 @@ describe('walk what can start', () => {
 
         expect(strip()).toContain(end);
         expect(game.opened).toEqual(opened);
+    });
+
+    // 2 benches from nothing: 16 logs, and a tree that always gives one is asked for 17
+    it.each([
+        ['as typed', 17, ['craft 8 Lumber', 'craft 2 Bench'], 'Queued ✓ about 17 Log, 8 Lumber, 2 Bench.'],
+        [
+            'with fewer, which is all that is counted on',
+            8,
+            ['craft 4 Lumber', 'craft 1 Bench'],
+            'Queued ✓ about 8 Log, 4 Lumber, 1 Bench. Lumber waits for Log; Bench waits for Lumber; more Log can',
+        ],
+        ['with no count, which ends the walk', null, [], 'Queued ✓ Log with no count.'],
+        ['not at all', 'skip', [], 'Nothing queued. Skipped: Log. Lumber waits for Log; Bench waits for Lumber.'],
+    ])('gathers first, the gathering queued %s', async (_case, logs, crafts, end) => {
+        game.logs = 0;
+        await open();
+        press('▶ Walk gathering and crafts (3)');
+        expect(strip()).toContain('Step 1 of 3: gather at Tree, count 17 (about 17 Log)');
+
+        if (logs === 'skip') press('Skip');
+        else await queue('/actions/woodcutting/tree', logs);
+        for (const [index, label] of crafts.entries()) {
+            press('Next');
+            expect(strip()).toContain(label);
+            const count = Number(label.split(' ')[1]);
+            await queue(index ? '/actions/crafting/bench' : '/actions/crafting/lumber', count);
+        }
+
+        expect(craftingPlanWalk.active).toBe(false);
+        expect(strip()).toContain(end);
+    });
+
+    it('keeps a craft that uses up an item it does not hold waiting, gathering or not', () => {
+        game.logs = 0;
+        const steps = walkSteps([{ type: 'item', itemHrid: item('vise'), count: 1, mode: 'have' }]);
+
+        expect(steps.map((step) => step.actionHrid.split('/').pop())).toEqual(['tree', 'lumber', 'bench']);
     });
 
     it('does not offer again what is queued behind an endless action', async () => {
