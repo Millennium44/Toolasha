@@ -5,6 +5,7 @@ const game = vi.hoisted(() => ({
     inventory: [],
     actions: [],
     efficiency: null,
+    skills: [],
 }));
 
 vi.mock('../../core/data-manager.js', () => ({
@@ -19,6 +20,7 @@ vi.mock('../../core/data-manager.js', () => ({
         getHouseRoomLevel: () => 0,
         getEquipment: () => new Map(),
         getActionDrinkSlots: () => [],
+        getSkills: () => game.skills,
     },
 }));
 vi.mock('../../utils/efficiency.js', async (importOriginal) => ({
@@ -46,7 +48,10 @@ const gather = (type, name, level) => ({
 
 const GAME = {
     itemDetailMap: Object.fromEntries(
-        ['coin', 'log', 'lumber', 'milk', 'cheese', 'bench', 'vise', 'gem'].map((name) => [item(name), { name }])
+        ['coin', 'log', 'lumber', 'milk', 'cheese', 'bench', 'vise', 'torch', 'gem'].map((name) => [
+            item(name),
+            { name },
+        ])
     ),
     actionDetailMap: {
         '/actions/woodcutting/tree': gather('woodcutting', 'log', 1),
@@ -54,6 +59,12 @@ const GAME = {
         '/actions/crafting/lumber': craft('crafting', 'lumber', { log: 2 }),
         '/actions/crafting/bench': craft('crafting', 'bench', { lumber: 4 }),
         '/actions/crafting/vise': craft('crafting', 'vise', { lumber: 1 }, { upgradeItemHrid: item('bench') }),
+        '/actions/crafting/torch': craft(
+            'crafting',
+            'torch',
+            { log: 1 },
+            { outputItems: [{ itemHrid: item('torch'), count: 10 }] }
+        ),
         '/actions/cheesesmithing/cheese': craft('cheesesmithing', 'cheese', { milk: 2 }),
     },
     houseRoomDetailMap: {
@@ -62,6 +73,10 @@ const GAME = {
                 1: [
                     { itemHrid: item('coin'), count: 100 },
                     { itemHrid: item('lumber'), count: 10 },
+                ],
+                2: [
+                    { itemHrid: item('coin'), count: 50 },
+                    { itemHrid: item('lumber'), count: 5 },
                 ],
             },
         },
@@ -138,6 +153,16 @@ describe('buildCraftPlan', () => {
         ['Artisan down a chain', [more('bench', 1)], { artisan: 0.3 }, { log: 6 }, ['lumber 3/0/0', 'bench 1/0/0']],
         ['nothing asked', [more('bench', 0)], {}, {}, []],
         ['no known source', [more('gem', 2)], { bag: { gem: 5 } }, { gem: 2 }, []],
+        // One craft of 10 torches: 3 for the top target, 4 of the 7 left over go to the next
+        [
+            'the rest of a whole craft serves the next target',
+            [more('torch', 3), { type: 'shrine', needs: [{ itemHrid: item('torch'), count: 4 }] }],
+            {},
+            { log: 1 },
+            ['torch 1/0/0'],
+        ],
+        // levels 1 and 2: 15 lumber, 150 coins
+        ['two house levels are summed', [{ ...shed, targetLevel: 2 }], {}, { log: 30, coin: 150 }, ['lumber 15/0/0']],
         // 3 vises on a held bench and 2 new ones: all 11 lumber and the benches queue ahead, one vise can
         [
             'an upgrade item must be held to queue',
@@ -154,7 +179,7 @@ describe('buildCraftPlan', () => {
 
     it('says the level or source it lacks, and what it cannot read', () => {
         const plan = buildCraftPlan(
-            [more('cheese', 2), more('gem', 1), more('nothing', 1), { ...shed, targetLevel: 2 }],
+            [more('cheese', 2), more('gem', 1), more('nothing', 1), { ...shed, targetLevel: 3 }],
             stateOf({ blocked: ['milking', 'cheesesmithing'] })
         );
 
@@ -163,6 +188,51 @@ describe('buildCraftPlan', () => {
         expect(plan.other[0]).toMatchObject({ itemHrid: item('gem'), sources: [], sourceUnknown: true });
         expect(plan.unknown.map((entry) => entry.index)).toEqual([2, 3]);
         expect(buildCraftPlan([shed], null)).toMatchObject({ ready: false, gather: [] });
+    });
+
+    it('names where an item comes from when nothing makes or gathers it', () => {
+        // Rows as the game data has them (the monster drop's item renamed to one of these)
+        const gameData = {
+            ...GAME,
+            shopItemDetailMap: {
+                '/shop_items/acrobats_ribbon': {
+                    itemHrid: item('gem'),
+                    costs: [{ itemHrid: item('sinister_token'), count: 2000 }],
+                },
+            },
+            taskShopItemDetailMap: {
+                '/task_shop_items/large_artisans_crate': {
+                    itemHrid: item('gem'),
+                    cost: { itemHrid: item('task_token'), count: 30 },
+                },
+            },
+            openableLootDropMap: {
+                [item('small_artisans_crate')]: [{ itemHrid: item('gem'), dropRate: 0.1, minCount: 1, maxCount: 2 }],
+            },
+            combatMonsterDetailMap: {
+                '/monsters/fly': { dropTable: [{ itemHrid: item('gem'), dropRate: 0.8, minCount: 8, maxCount: 40 }] },
+            },
+            actionDetailMap: {
+                ...GAME.actionDetailMap,
+                '/actions/combat/fly': {
+                    type: '/action_types/combat',
+                    maxDifficulty: 5,
+                    combatZoneInfo: {
+                        isDungeon: false,
+                        fightInfo: { randomSpawnInfo: { spawns: [{ combatMonsterHrid: '/monsters/fly' }] } },
+                    },
+                },
+            },
+        };
+
+        const plan = buildCraftPlan([more('gem', 1)], { ...stateOf(), gameData });
+
+        expect(plan.other[0].sources.map((source) => source.type)).toEqual([
+            'tokenShop',
+            'taskShop',
+            'chest',
+            'combat',
+        ]);
     });
 
     it('times raw items by what Processing leaves, unless they are wanted for the processed item', () => {
@@ -208,6 +278,13 @@ describe('readCraftPlanState', () => {
         expect(state.coming.get(item('lumber'))).toBe(5);
         expect(state.coming.get(item('log'))).toBe(12);
         expect(state.endless).toEqual(['/actions/crafting/bench']);
+        game.skills = [
+            { skillHrid: '/skills/woodcutting', level: 1 },
+            { skillHrid: '/skills/milking', level: 49 },
+        ];
+        expect(state.eligibility(GAME.actionDetailMap['/actions/woodcutting/tree']).status).toBe('available');
+        expect(state.eligibility(GAME.actionDetailMap['/actions/milking/cow']).status).toBe('blocked');
+        expect(state.artisanBonus('/action_types/crafting')).toBe(0);
         // 600 actions an hour x 1.5 efficiency x 3 logs
         expect(state.gatherRate(GAME.actionDetailMap['/actions/woodcutting/tree'], item('log')).gathered).toBe(2700);
     });
