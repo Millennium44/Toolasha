@@ -6,6 +6,14 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Queue alchemy can queue items again for what comes back
+
+After the normal steps, the Queue alchemy box fills your free queue slots with the tab's items most likely to come back, one press each, and says about how many it expects and how many should be left at the end. It also names items that should come back but cannot be queued because you hold none. The "Queue again what comes back" tick turns it off.
+
+### Queue alchemy box is shorter
+
+Items you do not have fold into one line under the buttons; press it for the names. The queue slots line sits beside the step.
+
 ### Fake sell offers no longer inflate net worth
 
 Net worth remembers what each item normally costs and uses that when somebody lists it at a silly price, or when nobody sells it and a few silly trades pushed up its average. A real rise is followed within hours, slower for items that rarely sell. Hours in your history where only the house value jumped and came back show the real value, so the All-Time High is right again.

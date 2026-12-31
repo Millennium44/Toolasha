@@ -76,6 +76,7 @@ import {
     findTab,
     getAssignedItemSet,
     shownTabEntries,
+    claimedBeforeTab,
     setTabRule,
     tabClaimPlan,
     addLoadoutBinding,
@@ -1706,6 +1707,36 @@ export default class CustomTabsUI {
             live: liveRules(),
             topTabPriority,
         });
+    }
+
+    /**
+     * What this tab would hold, by hand or by its rule, that another tab shows instead. Named only where the tabs as
+     * drawn and the live rules agree on which tab that is.
+     * @param {Object} tab
+     * @returns {Array<{entry: string, tabName: string}>}
+     */
+    _walkElsewhere(tab) {
+        const topTabPriority = config.getSetting('inventoryTabs_topTabPriority');
+        const under = (rules) => {
+            const view = resolveRuleTabs(this._config, rules, topTabPriority);
+            const owners = new Map();
+            // Null: the tab is not drawn, and the owners gathered would include the tabs below it
+            const claimed = claimedBeforeTab(view, tab.id, topTabPriority, owners);
+            const wanted = isRuleTab(tab) ? (rules?.get(tab.rule)?.items ?? []) : tab.items;
+            const ownerOf = (key) => owners.get(key) ?? owners.get(otherBeltHrid(key));
+            return new Map(claimed ? wanted.map((key) => [key, ownerOf(key)]).filter(([, name]) => name) : []);
+        };
+        let shown;
+        if (hasRuleTab(this._config?.tabs)) {
+            const live = liveRules();
+            const drawn = this._drawnRules();
+            const now = under(live);
+            const seen = drawn === undefined ? now : under(drawn);
+            shown = [...seen].filter(([key, name]) => now.get(key) === name);
+        } else {
+            shown = [...under(null)];
+        }
+        return shown.map(([entry, tabName]) => ({ entry, tabName }));
     }
 
     /**
@@ -4059,10 +4090,12 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
             event.stopPropagation();
             const walk = transmuteQueueWalk();
             const entries = this._walkEntries(tab);
+            const elsewhere = this._walkElsewhere(tab);
             const result = walk?.start({
                 tabName: tab.name,
                 entries: this._asShown(tab, entries).entries,
                 ...this._walkGuard(tab),
+                ...(elsewhere.length && { elsewhere }),
             });
             if (result && !result.started && !result.shown && result.message) {
                 button.textContent = result.message;
