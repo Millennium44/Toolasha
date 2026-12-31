@@ -153,7 +153,8 @@ function restampCraftTargets(record, now) {
                       ...target,
                       addedAt: atLeast(target.addedAt, floor),
                       // The backup's start, not one the gist changed since
-                      ...(target.startAt ? { startAt: atLeast(target.startAt, floor) } : {}),
+                      // One never changed has no stamp yet, and would lose to any the gist has
+                      ...(target.start !== undefined ? { startAt: atLeast(target.startAt, floor) } : {}),
                       // A shrine target's picks too, each by its own stamp
                       ...(target.pays
                           ? {

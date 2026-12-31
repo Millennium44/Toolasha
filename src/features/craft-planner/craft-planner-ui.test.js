@@ -227,6 +227,17 @@ describe('saved targets', () => {
         expect(ids(await loadCraftTargets('c2'))).toEqual([]);
     });
 
+    it('keeps the restored start of a "more" target that never changed over one the gist lowered', () => {
+        const backup = record(addTarget(target('a', { mode: 'more', start: 5 })));
+        const gist = record(addTarget(target('a', { mode: 'more', start: 5 })));
+        lowerStart('a', 0, undefined)(gist);
+
+        vi.advanceTimersByTime(1000);
+        const restored = restampRestoredRecord('craftPlannerTargets_c1', backup);
+
+        expect(mergeCraftTargets(restored, gist).targets.a.start).toBe(5);
+    });
+
     it('keeps a restored target over the gist that removed it, and can remove it again', () => {
         const backup = record(addTarget(target('a')));
         const gist = record(addTarget(target('a')), removeTarget('a'));

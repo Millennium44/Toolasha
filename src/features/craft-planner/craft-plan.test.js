@@ -281,6 +281,10 @@ describe('buildCraftPlan', () => {
 
         expect(raw.gather[0].seconds).toBe(3600);
         expect(forCheese.gather[0]).toMatchObject({ need: 1000, unitsPerHour: 800, seconds: 3600 });
+        // Held milk covers the cheese, so none of what is still short is saved by a dropped cheese
+        const held = stateOf({ bag: { milk: 200 }, rate });
+        const covered = buildCraftPlan([more('cheese', 100), more('milk', 800)], held);
+        expect(covered.gather[0]).toMatchObject({ need: 1000, seconds: 3600 });
     });
 });
 

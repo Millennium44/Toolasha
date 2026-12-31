@@ -620,7 +620,8 @@ function plan(targets, state, skip) {
         artisanInputTotal(input.count, bonusOf(action.type), crafts, ARTISAN_MATERIAL_MODE.WORST_CASE);
 
     const steps = new Map();
-    const usedBy = new Map();
+    // Per item, what each craft that uses it is still short of: only that can be saved by Processing
+    const shortFor = new Map();
     const result = { ...empty, ready: true, endless: state.endless, behind: state.behind || [] };
 
     const plannedLevels = new Map();
@@ -656,7 +657,7 @@ function plan(targets, state, skip) {
             result.targets.push({ index, done: true, covered: true });
             return;
         }
-        const addLeaf = (itemHrid, units, fromBag) => {
+        const addLeaf = (itemHrid, units, fromBag, into) => {
             const [held, later] = fromBag ? take(itemHrid, units) : [0, 0];
             const row = rowOf(itemHrid);
             row.need += units;
@@ -665,6 +666,11 @@ function plan(targets, state, skip) {
             row.collect += collecting(itemHrid, later);
             row.short += units - held - later;
             if (units > held + later) covered = false;
+            if (into && units > held + later) {
+                const all = shortFor.get(itemHrid) || {};
+                all[into] = (all[into] || 0) + units - held - later;
+                shortFor.set(itemHrid, all);
+            }
         };
         if (more) {
             // "Have" is met by any copy in the bag the targets above leave; "more" only by copies over its start.
@@ -733,13 +739,13 @@ function plan(targets, state, skip) {
             asks.set(itemHrid, ask);
         }
 
-        const walk = (node) => {
-            if (node.actionHrid) return node.children.forEach(walk);
+        const walk = (node, into = null) => {
+            if (node.actionHrid) return node.children.forEach((child) => walk(child, node.actionHrid));
             const isRoot = node.itemHrid.startsWith(MORE);
             const itemHrid = isRoot ? node.itemHrid.slice(MORE.length) : node.itemHrid;
-            if (node.quantity > 0) addLeaf(itemHrid, node.quantity, !isRoot);
+            if (node.quantity > 0) addLeaf(itemHrid, node.quantity, !isRoot, into);
         };
-        expanded.nodes.forEach(walk);
+        expanded.nodes.forEach((node) => walk(node));
         for (const [itemHrid, units] of expanded.drawn) take(itemHrid, units);
 
         for (const step of expanded.steps) {
@@ -772,9 +778,6 @@ function plan(targets, state, skip) {
                 itemHrid,
                 Object.values(uses).reduce((sum, units) => sum + units, 0)
             );
-            const all = usedBy.get(itemHrid) || {};
-            for (const [actionHrid, units] of Object.entries(uses)) all[actionHrid] = (all[actionHrid] || 0) + units;
-            usedBy.set(itemHrid, all);
         }
         const changed = {
             ...(reached === undefined ? {} : { reached }),
@@ -855,7 +858,7 @@ function plan(targets, state, skip) {
         }
         const conversion = processing.get(row.itemHrid);
         const made = conversion && craftOf(conversion.outputItemHrid);
-        const forProcessing = made ? Math.min(row.short, usedBy.get(row.itemHrid)?.[made.actionHrid] || 0) : 0;
+        const forProcessing = made ? Math.min(row.short, shortFor.get(row.itemHrid)?.[made.actionHrid] || 0) : 0;
         const perCraftRaw = forProcessing > 0 ? inputUnits(made.action, made.action.inputItems[0], 1) : 0;
         result.gather.push(gatherRow(state, row, spot, forProcessing, perCraftRaw));
     }
