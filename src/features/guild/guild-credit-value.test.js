@@ -57,7 +57,13 @@ vi.mock('../../utils/bundle-bridge.js', async (importOriginal) => ({
               },
 }));
 vi.mock('../../core/config.js', () => ({
-    default: { getSetting: (key, fallback) => (key in game.settings ? game.settings[key] : fallback) },
+    default: {
+        getSetting: (key, fallback) => (key in game.settings ? game.settings[key] : fallback),
+        onSettingChange: (key, callback) => {
+            (game.settingListeners ||= {})[key] = callback;
+            return () => {};
+        },
+    },
 }));
 /**
  * The client data with the Guild Shop's rates published the way the game does: on the guild token item's
@@ -1934,17 +1940,18 @@ describe('shrine upgrade planner — saved plan and next-buy suggestions', () =>
             expect(shopping.calls[0].options).toEqual({ heading: 'Shrine plan' });
         });
 
-        test.each([
-            [false, true, 'gold'],
-            [true, false, 'Gather or get items that exchange for 50 Trade'],
-        ])('Iron Cow Mode %s: the marketplace button', (ironCow, offered, words) => {
-            game.settings.ironCow_enabled = ironCow;
+        test('switching Iron Cow Mode redraws the open planner without the marketplace button', () => {
             const modal = openModal();
             setTarget(modal, FORCE, 3);
-            delete game.settings.ironCow_enabled;
+            expect(matsButton(modal)).toBeTruthy();
 
-            expect(Boolean(matsButton(modal))).toBe(offered);
-            expect(modal.querySelector('.mwi-shrine-planner').textContent).toContain(words);
+            game.settings.ironCow_enabled = true;
+            game.settingListeners.ironCow_enabled();
+
+            expect(matsButton(modal)).toBeFalsy();
+            expect(modal.querySelector('.mwi-shrine-planner').textContent).toContain(
+                'Gather or get items that exchange for 50 Trade'
+            );
         });
 
         test('a part-filled conversion still costs a whole one', () => {

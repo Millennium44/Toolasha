@@ -368,16 +368,16 @@ export function buildWalkSteps(plan, inventory) {
         const top = (conversions?.[creditHrid] || [])[0];
         if (top?.hrid && top.itemCount > 0 && top.creditCount > 0) continue;
         const creditName = itemName(itemDetailMap, creditHrid);
+        const text = `unpriced: nothing on the market converts into ${shortName(creditName)} at a known price`;
         out.push({
             id: `unpriced:${creditHrid}`,
             kind: 'unpriced',
             creditHrid,
             creditName,
             owed,
-            blocked: {
-                code: 'unpriced',
-                text: `unpriced: nothing on the market converts into ${shortName(creditName)} at a known price`,
-            },
+            blocked: canBuy
+                ? { code: 'unpriced', text }
+                : { code: 'get', text: 'gather or get items that exchange for them' },
         });
     }
     return out;
