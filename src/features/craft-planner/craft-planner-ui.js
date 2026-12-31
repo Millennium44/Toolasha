@@ -24,6 +24,7 @@ import {
     changeCraftTargets,
     CRAFT_TARGETS_KEY,
     loadCraftTargets,
+    lowerStart,
     markDone,
     moveTarget,
     newTarget,
@@ -523,7 +524,13 @@ const craftPlanner = {
             const inventory = dataManager.getInventory();
             // The start cannot be filled in later: by then the bag may already hold what was asked for
             if (!inventory) return 'Your bag is not loaded yet. Try again in a moment.';
-            return { type: 'item', itemHrid, count, mode: 'more', start: unenhancedHeld(inventory).get(itemHrid) || 0 };
+            return {
+                type: 'item',
+                itemHrid,
+                count,
+                mode: 'more',
+                start: unenhancedHeld(inventory, { worn: true }).get(itemHrid) || 0,
+            };
         }
         const room = gameData.houseRoomDetailMap?.[form.roomHrid];
         const current = dataManager.getHouseRoomLevel(form.roomHrid) || 0;
@@ -557,26 +564,33 @@ const craftPlanner = {
         else if (!plan.ready) box.appendChild(panelNote('Waiting for game data...'));
         else {
             this._buildLists(box, plan);
-            this._markDone(targets, plan);
+            this._settle(targets, plan);
         }
         return box;
     },
 
-    /** Save the "more" targets this build found met. Only a window being drawn does this */
-    async _markDone(targets, plan) {
+    /**
+     * Save what this build found about the "more" targets, in one write: those met, and lower starts. Only a window
+     * being drawn does this.
+     */
+    async _settle(targets, plan) {
         const who = this.owner;
         const generation = this.generation;
         // Never one character's targets against another's bag
         if (who !== dataManager.getCurrentCharacterId()) return;
-        const met = plan.targets
-            .filter((entry) => entry.reached !== undefined)
-            .map((entry) => [targets[entry.index], entry.reached])
+        const changed = plan.targets
+            .map((entry) => [targets[entry.index], entry])
+            // Only what differs from what is saved, so a redraw alone writes nothing
+            .filter(([target, { reached, lower }]) => reached !== undefined || target.start > lower)
             .filter(([target]) => !target.unsaved && !target.doneAt && !this.marking.has(target.id));
-        if (!met.length) return;
-        for (const [target] of met) this.marking.add(target.id);
-        // A failed write leaves the target open, and the next build tries again
-        const record = await changeCraftTargets(who, ...met.map(([target, reached]) => markDone(target.id, reached)));
-        for (const [target] of met) this.marking.delete(target.id);
+        if (!changed.length) return;
+        for (const [target] of changed) this.marking.add(target.id);
+        const edits = changed.map(([target, { reached, lower }]) =>
+            reached === undefined ? lowerStart(target.id, lower) : markDone(target.id, reached)
+        );
+        // A failed write changes nothing, and the next build tries again
+        const record = await changeCraftTargets(who, ...edits);
+        for (const [target] of changed) this.marking.delete(target.id);
         if (!record || generation !== this.generation) return;
         this.record = record;
         this._touch(0);
