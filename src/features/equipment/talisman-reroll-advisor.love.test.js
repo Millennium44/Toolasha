@@ -840,6 +840,24 @@ describe('the list of targets under Suggest', () => {
         expect(q('targets').textContent).toContain("1 of this talisman's lines uses an item with no price");
     });
 
+    test.each([
+        ['an orb of a target', { row: { orb: 2 }, fresh: {} }, 'nobody sells one of the ingredients: Orb'],
+        ['only a core of the new talisman', { row: {}, fresh: { core: 1 } }, 'ingredients: Core'],
+        ['neither uses it', { row: { other: 1 }, fresh: { other: 1 } }, null],
+    ])('says which prices are estimates: %s', (_name, { row: counts, fresh: freshCounts }, expected) => {
+        const el = document.createElement('div');
+        const rowShown = { counts, label: 'Any 1', targets: [], need: 1, gainPct: 1, leastPct: 1, value: 5 };
+        const names = { orb: 'Orb', core: 'Core', other: 'Other' };
+        const shown = { rows: [rowShown], freshCounts, itemName: (hrid) => names[hrid], lineName: String };
+        feature.drawTargetList(el, { id: 1 }, shown, {
+            prices: { orb: 10, core: 10, other: 10 },
+            estimated: ['orb', 'core'],
+            belowAsk: [],
+        });
+        if (expected) expect(el.textContent).toContain(expected);
+        else expect(el.textContent).not.toContain('Estimated');
+    });
+
     test('without prices: costs in orbs, no gain per 1B, and it says so', async () => {
         await list();
         expect(rows().every((cells) => cells[2].textContent.includes('Reforging Orb'))).toBe(true);

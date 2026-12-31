@@ -1676,6 +1676,15 @@ class TalismanRerollAdvisor {
         }
         if (rows[0].gainPct === null && metric) notes.push(`Gains are in ${metric}.`);
         if (inputs.belowAsk.length > 0) notes.push('Prices follow your Buy setting, so your orders must wait to fill.');
+        // The new talisman's cores count too: their price decides the comparison above
+        const guessed = (inputs.estimated || []).filter(
+            (hrid) => freshCounts?.[hrid] > 0 || rows.some((row) => row.counts?.[hrid] > 0)
+        );
+        if (guessed.length > 0) {
+            notes.push(
+                `Estimated, since nobody sells one of the ingredients: ${guessed.map(itemName).join(', ')} (usual price used).`
+            );
+        }
         if (unranked > 0) {
             notes.push(
                 `${unranked} of this talisman's lines ${unranked === 1 ? 'is' : 'are'} not in the ranking and count${unranked === 1 ? 's' : ''} as nothing.`
