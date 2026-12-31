@@ -144,10 +144,34 @@ export const markDone = (id, reached) => (record) => {
     }
 };
 
-/** Edit: fewer are held than an open "more" target counts from, so it counts from those */
-export const lowerStart = (id, held) => (record) => {
+/**
+ * The copies of an item the player still owns, by hrid: at any enhancement level, in the bag or worn, and in their own
+ * sell listings (the unfilled rest of an open one, and returned items not yet collected). What a "more" target's start
+ * is lowered by, so a copy away for a moment (enhanced, or listed and taken back) does not count as used.
+ * @param {Array<Object>} inventory - Character item rows
+ * @param {Array<Object>} listings - Own market listings
+ * @returns {Map<string, number>}
+ */
+export function ownedCopies(inventory, listings) {
+    const owned = new Map();
+    const add = (itemHrid, units) => owned.set(itemHrid, (owned.get(itemHrid) || 0) + (Number(units) || 0));
+    for (const row of inventory) add(row.itemHrid, row.count);
+    for (const listing of listings) {
+        if (!listing?.isSell) continue;
+        const open = ['active', 'paused'].some((status) => listing.status === `/market_listing_status/${status}`);
+        if (open) add(listing.itemHrid, Math.max(0, listing.orderQuantity - (listing.filledQuantity || 0)));
+        add(listing.itemHrid, listing.unclaimedItemCount);
+    }
+    return owned;
+}
+
+/**
+ * Edit: fewer are held than an open "more" target counts from, so it counts from those. `startAt` is that of the start
+ * the lower count was seen against: a start changed since (raised by a done mark) is left alone
+ */
+export const lowerStart = (id, held, startAt) => (record) => {
     const target = record.targets[id];
-    if (target?.mode !== 'more' || target.doneAt || !(target.start > held)) return;
+    if (target?.mode !== 'more' || target.doneAt || target.startAt !== startAt || !(target.start > held)) return;
     record.targets[id] = withStart(target, held);
 };
 

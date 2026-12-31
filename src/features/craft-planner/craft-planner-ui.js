@@ -37,6 +37,10 @@ export const CRAFT_PLANNER_SETTING = 'craftPlanner';
 const COMMAND_NAME = 'Craft Planner';
 /** How often the lists are rebuilt for bag changes alone */
 const BAG_INTERVAL_MS = 2000;
+/** A move between the bag and a listing arrives as two messages: read them once both are in */
+const SETTLE_MS = 250;
+/** How often a falling start is saved, so a steadily used stock does not write every build */
+const LOW_SAVE_MS = 60000;
 /** Changes that move the plan at once: the queue, levels, house rooms, gear and teas */
 const NOW_EVENTS = [
     'actions_updated',
@@ -114,6 +118,10 @@ const craftPlanner = {
     mode: 'more',
     /** Targets whose done mark is being written */
     marking: new Set(),
+    /** Lower starts not saved yet, by character then target: `{start, startAt}` */
+    lows: new Map(),
+    lowTimer: null,
+    lowSavedAt: 0,
 
     initialize() {
         if (this.panel || !config.getSetting(CRAFT_PLANNER_SETTING)) return;
@@ -130,6 +138,12 @@ const craftPlanner = {
             refreshMs: 2 ** 31 - 1,
             draw: (body, panel) => this._draw(body, panel),
         });
+        // The close button and Escape go through this handle
+        const hide = this.panel.hide;
+        this.panel.hide = (options) => {
+            this._flushLows();
+            hide(options);
+        };
         registerCommand({
             name: COMMAND_NAME,
             hint: 'What to gather and craft for your targets',
@@ -147,14 +161,16 @@ const craftPlanner = {
         for (const event of NOW_EVENTS) listen(event, () => this._touch(0));
         listen('items_updated', () => {
             const gear = dataManager.getBuffStateVersion?.() !== this.builtVersion;
-            this._touch(gear ? 0 : BAG_INTERVAL_MS);
+            this._touch(gear ? 0 : BAG_INTERVAL_MS, SETTLE_MS);
         });
-        listen('market_listings_updated', () => this._touch(BAG_INTERVAL_MS));
+        listen('market_listings_updated', () => this._touch(BAG_INTERVAL_MS, SETTLE_MS));
+        listen('character_switching', () => this._flushLows());
         listen('character_switched', () => this._reset());
         this.offs.push(onReservationsChanged(() => this._touch(BAG_INTERVAL_MS)));
         this.offs.push(storage.onWrite((write) => this._onWrite(write)));
         const shown = () => {
-            if (!document.hidden && this.stale) this._touch(0);
+            if (document.hidden) this._flushLows();
+            else if (this.stale) this._touch(0);
         };
         document.addEventListener('visibilitychange', shown);
         this.offs.push(() => document.removeEventListener('visibilitychange', shown));
@@ -163,6 +179,7 @@ const craftPlanner = {
             this.pressing = false;
             if (this.stale) this._touch(0);
         };
+        this.offs.push(storage.onBeforeTeardown(() => this._flushLows()));
         for (const event of ['pointerup', 'pointercancel']) {
             document.addEventListener(event, released, true);
             this.offs.push(() => document.removeEventListener(event, released, true));
@@ -180,7 +197,10 @@ const craftPlanner = {
 
     /** Forget everything that belongs to one character */
     _reset() {
+        this._flushLows();
         this.generation += 1;
+        clearTimeout(this.lowTimer);
+        this.lowTimer = null;
         clearTimeout(this.timer);
         this.timer = null;
         this.owner = null;
@@ -210,9 +230,9 @@ const craftPlanner = {
     },
 
     /** Rebuild the lists, no sooner than `interval` after the last build */
-    _touch(interval) {
+    _touch(interval, settle = 0) {
         if (!this._visible()) return;
-        const due = Math.max(Date.now(), this.lastBuilt + interval);
+        const due = Math.max(Date.now() + settle, this.lastBuilt + interval);
         if (this.timer && this.timerDue <= due) return;
         clearTimeout(this.timer);
         this.timerDue = due;
@@ -302,6 +322,11 @@ const craftPlanner = {
         this.panel?.render();
     },
 
+    _lows(characterId) {
+        if (!this.lows.has(characterId)) this.lows.set(characterId, new Map());
+        return this.lows.get(characterId);
+    },
+
     _unsaved(characterId) {
         if (!this.unsavedBy.has(characterId)) this.unsavedBy.set(characterId, new Map());
         return this.unsavedBy.get(characterId);
@@ -312,7 +337,13 @@ const craftPlanner = {
         const unsaved = [...this._unsaved(this.owner).values()]
             .filter((target) => !this.record?.targets[target.id])
             .map((target) => ({ ...target, unsaved: true }));
-        return [...shownTargets(this.record), ...unsaved];
+        const lows = this._lows(this.owner);
+        const saved = shownTargets(this.record).map((target) => {
+            const low = lows.get(target.id);
+            const lower = low && low.startAt === target.startAt && target.start > low.start;
+            return lower ? { ...target, start: low.start } : target;
+        });
+        return [...saved, ...unsaved];
     },
 
     _draw(body, panel) {
@@ -570,28 +601,55 @@ const craftPlanner = {
     },
 
     /**
-     * Save what this build found about the "more" targets, in one write: those met, and lower starts. Only a window
-     * being drawn does this.
+     * Take what this build found about the "more" targets. A met one is saved at once; a lower start is kept here and
+     * saved at most once a minute. Only a window being drawn does this.
      */
-    async _settle(targets, plan) {
+    _settle(targets, plan) {
         const who = this.owner;
-        const generation = this.generation;
         // Never one character's targets against another's bag
         if (who !== dataManager.getCurrentCharacterId()) return;
-        const changed = plan.targets
-            .map((entry) => [targets[entry.index], entry])
-            // Only what differs from what is saved, so a redraw alone writes nothing
-            .filter(([target, { reached, lower }]) => reached !== undefined || target.start > lower)
-            .filter(([target]) => !target.unsaved && !target.doneAt && !this.marking.has(target.id));
-        if (!changed.length) return;
-        for (const [target] of changed) this.marking.add(target.id);
-        const edits = changed.map(([target, { reached, lower }]) =>
-            reached === undefined ? lowerStart(target.id, lower) : markDone(target.id, reached)
+        const lows = this._lows(who);
+        const marks = [];
+        for (const entry of plan.targets) {
+            const target = targets[entry.index];
+            if (target.unsaved || target.doneAt) continue;
+            if (entry.lower !== undefined && target.start > entry.lower) {
+                lows.set(target.id, { start: entry.lower, startAt: target.startAt });
+            }
+            if (entry.reached !== undefined && !this.marking.has(target.id)) marks.push([target.id, entry.reached]);
+        }
+        const wait = this.lowSavedAt + LOW_SAVE_MS - Date.now();
+        if (marks.length || (lows.size && wait <= 0)) this._flushLows(marks);
+        else if (lows.size && !this.lowTimer) this.lowTimer = setTimeout(() => this._flushLows(), wait);
+    },
+
+    /**
+     * Save the lower starts kept for the window's character, and any done marks, in one write. The write is asked for
+     * before anything is awaited, so a closing page still makes it.
+     * @param {Array<[string, number]>} [marks] - Target id and the count held that met it
+     */
+    async _flushLows(marks = []) {
+        const who = this.owner;
+        if (!who) return;
+        const generation = this.generation;
+        const lows = this._lows(who);
+        const carried = [...lows];
+        if (!carried.length && !marks.length) return;
+        clearTimeout(this.lowTimer);
+        this.lowTimer = null;
+        if (carried.length) this.lowSavedAt = Date.now();
+        for (const [id] of marks) this.marking.add(id);
+        // The starts first: a done mark raises the others past them
+        const record = await changeCraftTargets(
+            who,
+            ...carried.map(([id, low]) => lowerStart(id, low.start, low.startAt)),
+            ...marks.map(([id, reached]) => markDone(id, reached))
         );
-        // A failed write changes nothing, and the next build tries again
-        const record = await changeCraftTargets(who, ...edits);
-        for (const [target] of changed) this.marking.delete(target.id);
-        if (!record || generation !== this.generation) return;
+        for (const [id] of marks) this.marking.delete(id);
+        // A failed write changes nothing: the lower starts stay here, and the next build marks again
+        if (!record) return;
+        for (const [id, low] of carried) if (lows.get(id) === low) lows.delete(id);
+        if (generation !== this.generation) return;
         this.record = record;
         this._touch(0);
     },

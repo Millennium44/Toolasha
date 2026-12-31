@@ -31,7 +31,7 @@ import { findProducingAction } from '../../utils/production-index.js';
 import { GATHERING_TYPES } from '../../utils/profit-constants.js';
 import { calculateActionsPerHour } from '../../utils/profit-helpers.js';
 import { isTesterShopEntry } from '../../utils/shop-index.js';
-import { unenhancedHeld } from './craft-targets-store.js';
+import { ownedCopies, unenhancedHeld } from './craft-targets-store.js';
 
 const COIN = '/items/coin';
 /** Marks an item target's own root, which must be newly made rather than taken from the bag */
@@ -292,6 +292,7 @@ export function readCraftPlanState() {
         bag: held,
         held: owned,
         worn,
+        possessed: ownedCopies(inventory, dataManager.getMarketListings?.() || []),
         use,
         coming,
         bought,
@@ -541,8 +542,9 @@ function plan(targets, state) {
             let base = spoken.get(itemHrid) || 0;
             if (target.mode !== 'have') {
                 const saved = Number.isFinite(target.start) ? target.start : owned;
-                if (saved > owned) lower = owned;
-                base = Math.max(Math.min(saved, owned), level.get(itemHrid) || 0);
+                const possessed = (state.possessed || state.held || state.bag).get(itemHrid) || 0;
+                if (saved > possessed) lower = possessed;
+                base = Math.max(Math.min(saved, possessed), level.get(itemHrid) || 0);
             }
             const met = Math.min(wanted, Math.max(0, owned - base));
             done = met >= wanted;
