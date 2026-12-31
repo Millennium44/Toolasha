@@ -953,7 +953,8 @@ function ledgerNotes(context, best) {
     // Same shape as a spent stack: a cap with a reason. A method you cannot
     // start is the one thing worse than a method that runs out, because the
     // plan reads as though you could begin it today.
-    for (const blocked of ask(context, 'capitalBlocks', [], []) || []) {
+    const capital = ask(context, 'noMarket', [], false) === true ? [] : ask(context, 'capitalBlocks', [], []) || [];
+    for (const blocked of capital) {
         if (!(num(blocked.goldPerHour) >= floor)) continue;
         notes.push(
             `${blocked.label} needs ~${coins(blocked.upfront)} upfront to start — you have ${coins(blocked.available)}`
@@ -1120,13 +1121,15 @@ function fundingStep(context, spend, spenderIds, holds = null) {
     const shortfall = Math.max(0, spend - have);
     if (shortfall <= 0) return { step: null, warnings: [] };
 
-    const { best, rates } = goldRates(context, holds);
-    const earning = planEarnings(rates, shortfall);
-    noteRatesRead(context, rates, earning, true);
+    // With nothing sold for the player to plan on, only the coins still needed are said
+    const noMarket = ask(context, 'noMarket', [], false) === true;
+    const { best, rates } = noMarket ? { best: null, rates: [] } : goldRates(context, holds);
+    const earning = noMarket ? { legs: [], hours: null, covered: false } : planEarnings(rates, shortfall);
+    if (!noMarket) noteRatesRead(context, rates, earning, true);
     const warnings = [];
-    if (!best) {
+    if (!noMarket && !best) {
         warnings.push('No earning rate could be measured, so the time to raise the shortfall is unknown.');
-    } else if (!earning.covered) {
+    } else if (!noMarket && !earning.covered) {
         warnings.push(
             `Nothing you can do covers the whole ${coins(shortfall)} — the methods ranked here run out of ` +
                 `what they consume after ${coins(earning.gold)}.`
@@ -1184,13 +1187,14 @@ function planGoldGoal(goal, context) {
     const shortfall = Math.max(0, target - have);
     const satisfied = shortfall <= 0;
 
-    const { best, rates } = goldRates(context, { goalId: goal.id });
-    const earning = planEarnings(rates, shortfall);
-    noteRatesRead(context, rates, earning, !satisfied);
+    const noMarket = ask(context, 'noMarket', [], false) === true;
+    const { best, rates } = noMarket ? { best: null, rates: [] } : goldRates(context, { goalId: goal.id });
+    const earning = noMarket ? { legs: [], hours: null, covered: false } : planEarnings(rates, shortfall);
+    if (!noMarket) noteRatesRead(context, rates, earning, !satisfied);
     const warnings = [];
-    if (!satisfied && !best) {
+    if (!noMarket && !satisfied && !best) {
         warnings.push('No earning rate could be measured — train a gathering or production skill first.');
-    } else if (!satisfied && !earning.covered) {
+    } else if (!noMarket && !satisfied && !earning.covered) {
         warnings.push(
             `Nothing you can do covers the whole ${coins(shortfall)} — the methods ranked here run out of ` +
                 `what they consume after ${coins(earning.gold)}.`
@@ -1204,7 +1208,7 @@ function planGoldGoal(goal, context) {
             ? `Already holding ${coins(have)} coins`
             : earning.legs.length
               ? `Earn ${coins(shortfall)} coins — ${describeEarning(earning)}`
-              : `Earn ${coins(shortfall)} coins`,
+              : `Earn ${coins(shortfall)} ${noMarket ? 'more ' : ''}coins`,
         goldDelta: satisfied ? 0 : shortfall,
         timeHours: satisfied ? 0 : earning.hours,
         details: {
@@ -1379,8 +1383,11 @@ function planEquipmentGoal(goal, context) {
         }
     }
 
+    // Iron Cow: nothing is bought, so the steps say what to get and charge no market price
+    const noMarket = ask(context, 'noMarket', [], false) === true;
+
     if (!haveBase) {
-        const costKnown = acquisition != null && Number.isFinite(acquisition.totalCost);
+        const costKnown = acquisition != null && (noMarket || Number.isFinite(acquisition.totalCost));
         const cost = costKnown ? num(acquisition.totalCost) : 0;
         const strategy = acquisition?.strategy === 'craft' ? 'Craft' : 'Buy';
         const rival =
@@ -1396,9 +1403,12 @@ function planEquipmentGoal(goal, context) {
             makeStep({
                 id: 'base',
                 kind: 'acquire',
-                description: costKnown
-                    ? `${strategy} ${name} for ${coins(cost)} — ${rival}`
-                    : `Acquire ${name} — cost unknown`,
+                description: noMarket
+                    ? `${strategy === 'Craft' ? 'Craft' : acquisition?.getVerb || 'Get'} ${name}` +
+                      (strategy !== 'Craft' && acquisition?.where ? ` (${acquisition.where})` : '')
+                    : costKnown
+                      ? `${strategy} ${name} for ${coins(cost)} — ${rival}`
+                      : `Acquire ${name} — cost unknown`,
                 goldDelta: -cost,
                 costKnown,
                 timeHours: costKnown ? num(acquisition?.timeHours) : null,
@@ -1439,8 +1449,9 @@ function planEquipmentGoal(goal, context) {
         const unpricedInputs = remainingBill.filter(
             (line) => line.count > 0 && (!(num(line.unitPrice) > 0) || line.partial === true)
         );
-        const runCostKnown = run != null && Number.isFinite(run.totalCost) && unpricedInputs.length === 0;
-        if (unpricedInputs.length) {
+        const runCostKnown =
+            run != null && (noMarket || (Number.isFinite(run.totalCost) && unpricedInputs.length === 0));
+        if (unpricedInputs.length && !noMarket) {
             warnings.push(
                 `${name} needs ${unpricedInputs.length} enhancement input price${unpricedInputs.length === 1 ? '' : 's'} that could not be read.`
             );
@@ -1455,7 +1466,11 @@ function planEquipmentGoal(goal, context) {
                 ? run.primaryBaseCost
                 : num(billBasePrice)
             : num(run?.baseCost);
-        const runCost = run && Number.isFinite(run.totalCost) ? Math.max(0, num(run.totalCost) - primaryBasePrice) : 0;
+        let runCost = run && Number.isFinite(run.totalCost) ? Math.max(0, num(run.totalCost) - primaryBasePrice) : 0;
+        // Only the coins the attempts charge are a spend when the materials cannot be bought
+        if (noMarket) {
+            runCost = remainingBill.reduce((sum, line) => sum + (line.itemHrid === COIN_HRID ? num(line.count) : 0), 0);
+        }
         const bill = enhancementShoppingList(run, itemHrid);
         steps.push(
             makeStep({
@@ -1463,7 +1478,7 @@ function planEquipmentGoal(goal, context) {
                 kind: 'enhance',
                 description: runCostKnown
                     ? `Enhance ${name} +${startLevel} → +${target} — ${Math.round(num(run.attempts))} attempts, ` +
-                      `${coins(runCost)} in materials${run.protectFrom > 0 ? ` (protect from +${run.protectFrom})` : ''}`
+                      `${coins(runCost)} in ${noMarket ? 'coins' : 'materials'}${run.protectFrom > 0 ? ` (protect from +${run.protectFrom})` : ''}`
                     : `Enhance ${name} +${startLevel} → +${target} — cost unknown`,
                 goldDelta: -runCost,
                 costKnown: runCostKnown,
@@ -1926,9 +1941,11 @@ function planHouseGoal(goal, context) {
             })
             .filter((material) => material.missing > 0);
 
-        const missingValue = shortfall.reduce((sum, material) => sum + material.missingValue, 0);
-        const unknownMaterials = shortfall.filter((material) => !material.costKnown);
-        const vendorMaterials = shortfall.filter((material) => material.vendorPriced);
+        // Iron Cow: the materials are gathered or got, so no market value is a spend of this plan
+        const noMarket = ask(context, 'noMarket', [], false) === true;
+        const missingValue = noMarket ? 0 : shortfall.reduce((sum, material) => sum + material.missingValue, 0);
+        const unknownMaterials = noMarket ? [] : shortfall.filter((material) => !material.costKnown);
+        const vendorMaterials = noMarket ? [] : shortfall.filter((material) => material.vendorPriced);
         if (vendorMaterials.length) {
             warnings.push(
                 `No market price for ${vendorMaterials.map((material) => material.name || material.itemHrid).join(', ')}: ` +
@@ -1956,9 +1973,12 @@ function planHouseGoal(goal, context) {
                 id: 'materials',
                 kind: 'acquire',
                 description: shortfall.length
-                    ? `Buy ${shortfall.length} material${shortfall.length === 1 ? '' : 's'} for ${name} ` +
-                      `${level} → ${target} — ${vendorMaterials.length ? '≥ ' : ''}` +
-                      (unknownMaterials.length ? `${coins(missingValue)}+ (price unknown)` : coins(missingValue))
+                    ? `${noMarket ? 'Gather or get' : 'Buy'} ${shortfall.length} material` +
+                      `${shortfall.length === 1 ? '' : 's'} for ${name} ${level} → ${target}` +
+                      (noMarket
+                          ? ''
+                          : ` — ${vendorMaterials.length ? '≥ ' : ''}` +
+                            (unknownMaterials.length ? `${coins(missingValue)}+ (price unknown)` : coins(missingValue)))
                     : `Materials for ${name} ${level} → ${target} are already held`,
                 goldDelta: -missingValue,
                 costKnown: unknownMaterials.length === 0,
@@ -2036,6 +2056,11 @@ export function describeGoal(goal, context = {}) {
     }
 }
 
+/** A plan's warnings, without the ones about prices for a character that cannot buy */
+function playerWarnings(warnings, noMarket) {
+    return warnings.filter((warning) => warning && !(noMarket && /market|price/i.test(warning)));
+}
+
 /**
  * Plan one goal.
  *
@@ -2083,6 +2108,7 @@ export function planGoal(rawGoal, context = {}) {
         if (funding) funding.description = funding.description.replace(/^Earn /, 'Earn at least ');
     }
     const totals = summarize(steps);
+    const noMarket = ask(context, 'noMarket', [], false) === true;
 
     // A goal planned after one whose cost could not be fully priced sees more
     // free coins than it really has: the ledger only reserves what it could
@@ -2115,12 +2141,13 @@ export function planGoal(rawGoal, context = {}) {
             // Every figure below leans on the order book except a pure level
             // grind, and even that is priced when it earns or spends
             priceDependent: true,
-            note:
-                context?.pricingNote ||
-                'Costs are priced against the market data now loaded, and move with it. Re-price before committing.',
-            warnings: result.warnings.filter(Boolean),
+            note: noMarket
+                ? ''
+                : context?.pricingNote ||
+                  'Costs are priced against the market data now loaded, and move with it. Re-price before committing.',
+            warnings: playerWarnings(result.warnings, noMarket),
         },
-        warnings: result.warnings.filter(Boolean),
+        warnings: playerWarnings(result.warnings, noMarket),
         computedAt: num(context?.now, Date.now()),
     };
 }

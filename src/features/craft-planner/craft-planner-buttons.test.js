@@ -2,7 +2,7 @@
 /** The "Plan" buttons on the game's pages, through the real window */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const game = vi.hoisted(() => ({ stored: new Map(), room: null, level: 1, events: new Map() }));
+const game = vi.hoisted(() => ({ stored: new Map(), room: null, level: 1, events: new Map(), done: false, reads: 0 }));
 
 const GAME = {
     itemDetailMap: { '/items/lumber': { name: 'Lumber' }, '/items/bench': { name: 'Bench' } },
@@ -59,14 +59,26 @@ vi.mock('../../core/storage.js', () => ({
 vi.mock('../../utils/asset-manifest.js', () => ({ default: { getSpriteUrl: async () => null } }));
 vi.mock('../../utils/react-click.js', () => ({
     // The House panel's own state names the room, above the header
-    fiberFor: () => (game.room ? { return: { stateNode: { state: { selectedHouseRoomHrid: game.room } } } } : null),
+    fiberFor: () => {
+        game.reads += 1;
+        return game.room ? { return: { stateNode: { state: { selectedHouseRoomHrid: game.room } } } } : null;
+    },
 }));
 vi.mock('./craft-plan.js', () => ({
-    buildCraftPlan: () => ({ ready: true, targets: [], gather: [], steps: [], other: [], unknown: [], endless: [] }),
+    // `done`: every saved target is met, though not marked yet
+    buildCraftPlan: (list) => ({
+        ready: true,
+        targets: game.done ? list.map((_target, index) => ({ index, done: true })) : [],
+        gather: [],
+        steps: [],
+        other: [],
+        unknown: [],
+        endless: [],
+    }),
 }));
 
 const { default: craftPlanner } = await import('./craft-planner-ui.js');
-const { shownTargets } = await import('./craft-targets-store.js');
+const { addTarget, mergeCraftTargets, shownTargets } = await import('./craft-targets-store.js');
 
 const settle = () => vi.advanceTimersByTimeAsync(100);
 const targets = () => shownTargets(game.stored.get('craftPlannerTargets_c1'));
@@ -91,6 +103,7 @@ beforeEach(() => {
     game.stored.clear();
     game.room = null;
     game.level = 1;
+    game.done = false;
 });
 afterEach(() => {
     craftPlanner.disable();
@@ -135,6 +148,39 @@ describe('the production page button', () => {
     });
 });
 
+describe('a press on what is saved already', () => {
+    const saved = () => {
+        const next = mergeCraftTargets(null, null);
+        addTarget({ id: 'a', type: 'item', itemHrid: '/items/lumber', count: 3, mode: 'more', start: 7, addedAt: 1 })(
+            next
+        );
+        game.stored.set('craftPlannerTargets_c1', next);
+        actionPage('Lumber', '10');
+        craftPlanner.initialize();
+    };
+    const note = () => document.querySelector('[data-craft-notice]')?.textContent;
+
+    it('adds again when the saved "more" is met and not yet marked', async () => {
+        game.done = true;
+        saved();
+        plan().click();
+        await settle();
+
+        expect(targets().map((target) => target.count)).toEqual([3, 10]);
+    });
+
+    it('says an open one is planned, until the next press in the window', async () => {
+        saved();
+        plan().click();
+        await settle();
+
+        expect(targets()).toHaveLength(1);
+        expect(note()).toBe('Already planned: 3 more. To change it, remove it and add it again.');
+        craftPlanner.panel.panel.querySelector('[data-craft-target]').click();
+        expect(note()).toBeUndefined();
+    });
+});
+
 describe('the house room button', () => {
     it('adds the next level of the room the panel has open, once, by its state not its header', async () => {
         houseWindow('translated');
@@ -149,6 +195,16 @@ describe('the house room button', () => {
 
         expect(targets()).toHaveLength(1);
         expect(targets()[0]).toMatchObject({ type: 'house', roomHrid: '/house_rooms/shed', targetLevel: 2 });
+    });
+
+    it('reads a window that names no room once, not on every change in it', async () => {
+        houseWindow('translated');
+        craftPlanner.initialize();
+        const before = game.reads;
+        document.querySelector('[class*="HousePanel_costs"]').append('1');
+        await settle();
+
+        expect(game.reads).toBe(before);
     });
 
     it.each([

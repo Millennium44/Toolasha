@@ -335,11 +335,35 @@ describe('the window', () => {
         press('Add');
         await settle();
 
-        expect(body()).toContain('1 Lumber, 1 more (not saved)');
+        expect(body()).toContain('1.Lumber, 1 more (not saved)');
 
         game.failWrites = false;
         document.querySelector('[data-craft-target] button[title="Remove"]').click();
         expect(body()).toContain('No targets yet.');
+    });
+
+    it.each([
+        ['part of one name', 'lum', 'Lumber, 1 more'],
+        ['part of several names', 'l', 'Pick an item from the list.'],
+    ])('takes on Enter %s only when it can mean one item', async (_case, typed, expected) => {
+        await open();
+        const search = document.querySelector('[data-panel-control="craft-search"]');
+        search.value = typed;
+        search.dispatchEvent(new Event('input'));
+        search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+        await settle();
+
+        expect(body()).toContain(expected);
+    });
+
+    it('shows on a craft row what is already queued', async () => {
+        save(target('a'));
+        const step = { itemHrid: '/items/lumber', actionHrid: '/actions/crafting/lumber', crafts: 2, output: 2 };
+        game.plan = () => ({ ...emptyPlan(), steps: [{ ...step, coming: 3, collect: 1, startable: 2 }] });
+
+        await open();
+
+        expect(body()).toContain('+2 queued · +1 to collect · can start');
     });
 
     it('rebuilds the lists on a bag change at most every two seconds, leaving the typed search', async () => {
@@ -372,7 +396,7 @@ describe('the window', () => {
         game.onWrite({ storeName: 'settings', keys: ['craftPlannerTargets_c1'], origin: 'remote' });
         await settle();
 
-        expect(body()).toContain('1 Log, 5 more');
+        expect(body()).toContain('1.Log, 5 more');
     });
 
     it('keeps a failed target through another save and a character switch', async () => {
@@ -406,7 +430,7 @@ describe('the window', () => {
         release();
         await settle();
 
-        expect(body()).toContain('1 Log, 5 more');
+        expect(body()).toContain('1.Log, 5 more');
     });
 
     it.each([
@@ -437,7 +461,7 @@ describe('the window', () => {
 
         end();
         await settle();
-        expect(body()).toContain('2 Lumber, 5 more');
+        expect(body()).toContain('2.Lumber, 5 more');
     });
 
     it('adds "more" from what is held, or "have", and remembers the pick', async () => {
@@ -452,8 +476,8 @@ describe('the window', () => {
         expect(first).toMatchObject({ mode: 'more', start: 7 });
         expect(second).toMatchObject({ mode: 'have' });
         expect(second.start).toBeUndefined();
-        expect(body()).toContain('1 Log, 1 more');
-        expect(body()).toContain('2 Lumber, have 1');
+        expect(body()).toContain('1.Log, 1 more');
+        expect(body()).toContain('2.Lumber, have 1');
         const pressed = document.querySelector('[data-panel-control="craft-mode-have"]').getAttribute('aria-pressed');
         expect(pressed).toBe('true');
     });
@@ -596,7 +620,7 @@ describe('the window', () => {
         press('Add');
         await settle();
 
-        expect(body()).toContain('Tempo (skilling) 0 > 1');
+        expect(body()).toContain('Tempo (skilling), level 0 to 1');
         expect(body()).toContain('Pick what pays for Blue');
         expect(body()).not.toContain('Nothing to gather or craft');
 

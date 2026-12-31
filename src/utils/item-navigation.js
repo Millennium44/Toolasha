@@ -53,9 +53,11 @@ export function getGameObject() {
  * Find which action produces a given item
  * Prioritizes production actions over gathering actions
  * @param {string} itemHrid - Item HRID to search for
+ * @param {Object} [options]
+ * @param {Function} [options.canGather] - (action) => boolean; gathering actions it refuses are not offered
  * @returns {Object|null} { actionHrid, type: 'production'|'gathering' } or null
  */
-export function findActionForItem(itemHrid) {
+export function findActionForItem(itemHrid, { canGather = () => true } = {}) {
     const gameData = dataManager.getInitClientData();
     if (!gameData?.actionDetailMap) {
         return null;
@@ -78,7 +80,7 @@ export function findActionForItem(itemHrid) {
     // Second pass: Look for gathering actions (dropTable)
     const gatheringMatches = [];
     for (const [actionHrid, action] of Object.entries(gameData.actionDetailMap)) {
-        if (action.dropTable?.some((drop) => drop.itemHrid === itemHrid)) {
+        if (action.dropTable?.some((drop) => drop.itemHrid === itemHrid) && canGather(action)) {
             gatheringMatches.push(actionHrid);
         }
     }

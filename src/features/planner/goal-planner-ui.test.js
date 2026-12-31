@@ -59,8 +59,13 @@ vi.mock('../../utils/inventory-reservations.js', () => ({
 vi.mock('../../core/config.js', () => ({
     default: {
         Z_FLOATING_PANEL: 1100,
-        getSetting: (key) => !(key === 'goalPlanner' && ledger.plannerOff),
+        getSetting: (key) =>
+            key === 'ironCow_enabled' ? ledger.ironCow === true : !(key === 'goalPlanner' && ledger.plannerOff),
         getSettingValue: (_key, fallback) => fallback,
+        onSettingChange: (key, callback) => {
+            (ledger.settingListeners ||= {})[key] = callback;
+            return () => {};
+        },
     },
 }));
 vi.mock('../../core/storage.js', () => ({
@@ -693,6 +698,23 @@ describe('a step that says buy can go and buy', () => {
         expect(shopping.calls[0].items).toEqual([
             { itemHrid: '/items/sinister_cape', name: 'Sinister Cape', count: 1 },
         ]);
+    });
+
+    test('switching Iron Cow Mode redraws the open panel, and nothing offers to buy', async () => {
+        await goalPlannerPanel.initialize();
+        goalPlannerPanel.show();
+        await goalPlannerPanel.load();
+        await goalPlannerPanel.refresh();
+        expect(text()).toContain('Buy 1 material');
+
+        ledger.ironCow = true;
+        plannerContext.value.noMarket = () => true;
+        ledger.settingListeners.ironCow_enabled();
+
+        await vi.waitFor(() => expect(text()).toContain('Gather or get 1 material'));
+        expect(press('Buy', 'Observatory')).toBe(false);
+        expect(text()).not.toMatch(/priced|market|price/i);
+        ledger.ironCow = false;
     });
 
     test('a craft hands the action to the missing-materials machinery', async () => {

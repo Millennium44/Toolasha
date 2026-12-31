@@ -54,8 +54,10 @@ import {
     volumeSource,
     liquidityShare,
 } from './market-liquidity.js';
-import { isIronCowCharacter } from '../../utils/ironcow-valuation.js';
+import { cannotBuy, isIronCowCharacter } from '../../utils/ironcow-valuation.js';
 import { computeBestCraftingPlan } from '../crafting-plan/crafting-plan-calculator.js';
+import { leafSource } from '../crafting-plan/leaf-source.js';
+import { getShopCoinCost } from '../../utils/game-lookups.js';
 import { calculateEnhancementPath, getCheapestProtectionPrice } from '../enhancement/tooltip-enhancement.js';
 import { calculateSuccessXP, calculateFailureXP } from '../enhancement/enhancement-xp.js';
 import { enhancementParamsFor, describeEnhancementSource } from '../enhancement/enhancement-params-source.js';
@@ -1368,10 +1370,16 @@ function craftSecondsOf(plan) {
  * @returns {Object|null} `{strategy, totalCost, buyPrice, craftCost, actionHrid, timeHours, requires}`
  */
 function acquisitionFor(itemHrid) {
+    const noMarket = cannotBuy();
     // The player's own Buy side (their profit pricing mode), as the planner's other materials use: a non-raw
     // mode makes the plan price each leg through the profit context, patient ticks included
-    const plan = computeBestCraftingPlan(itemHrid, 1, config.getSettingValue('profitCalc_pricingMode') || 'hybrid');
-    if (!plan || !Number.isFinite(plan.totalCost)) return null;
+    const mode = config.getSettingValue('profitCalc_pricingMode') || 'hybrid';
+    // With nothing to buy, every recipe is crafted and a leaf has a source instead of a price
+    const plan = noMarket
+        ? computeBestCraftingPlan(itemHrid, 1, mode, new Set(), new Map(), 0, undefined, true)
+        : computeBestCraftingPlan(itemHrid, 1, mode);
+    if (!plan || (!noMarket && !Number.isFinite(plan.totalCost))) return null;
+    const source = noMarket && plan.strategy !== 'craft' ? leafSource(itemHrid) : null;
 
     const eligibility = craftPlanEligibility(plan);
     // Every chosen intermediate is a prerequisite too, not just the final recipe.
@@ -1393,7 +1401,9 @@ function acquisitionFor(itemHrid) {
     return {
         eligibility,
         strategy: plan.strategy,
-        totalCost: plan.totalCost,
+        // A shop still sells to an Iron Cow; the plan's other prices are the market's
+        totalCost: noMarket ? (plan.strategy === 'craft' ? 0 : getShopCoinCost(itemHrid)) : plan.totalCost,
+        ...(source ? { getVerb: source.verb, where: source.where, sourceActionHrid: source.actionHrid } : {}),
         unitCost: plan.unitCost,
         buyPrice: plan.buyPrice ?? null,
         craftCost: plan.craftCost ?? null,
@@ -1892,9 +1902,12 @@ async function priceContext(measureRates) {
             return routeCache.get(key);
         },
 
+        noMarket: () => cannotBuy(),
+
         acquire: (itemHrid) => {
-            if (!acquisitions.has(itemHrid)) acquisitions.set(itemHrid, acquisitionFor(itemHrid));
-            return acquisitions.get(itemHrid);
+            const key = `${cannotBuy()}|${itemHrid}`;
+            if (!acquisitions.has(key)) acquisitions.set(key, acquisitionFor(itemHrid));
+            return acquisitions.get(key);
         },
 
         enhance: (request) => {

@@ -99,7 +99,10 @@ vi.mock('./crafting-plan-calculator.js', async () => {
         // `planFor`, when a test sets it, builds a plan from the quantity the
         // display actually asked for — the seam the count-scaling tests need.
         // Every other test leaves it unset and gets the fixed `state.plan`, as before.
-        computeBestCraftingPlan: (itemHrid, quantity) => (state.planFor ? state.planFor(quantity) : state.plan),
+        computeBestCraftingPlan: (itemHrid, quantity, ...rest) => {
+            state.planArgs = rest;
+            return state.planFor ? state.planFor(quantity) : state.plan;
+        },
         collectMissingMaterials: (...args) =>
             state.useActualMissing ? actual.collectMissingMaterials(...args) : state.missing,
     };
@@ -2130,13 +2133,13 @@ describe('rebuilding on a pricing change made elsewhere', () => {
         expect(panel.querySelector('#mwi-crafting-plan')).not.toBe(before);
     });
 
-    test('the Iron Cow valuation option changing from outside rebuilds it too', async () => {
+    test.each(['profitCalc_ironCowValuation', 'ironCow_enabled'])('%s changing rebuilds it too', async (key) => {
         craftingPlanDisplay.initialize();
         const panel = mountPanel();
         panels.subscriber({ panel, actionHrid: '/actions/crafting/wooden_bow' });
         const before = panel.querySelector('#mwi-crafting-plan');
 
-        for (const cb of state.settingListeners.profitCalc_ironCowValuation || []) cb();
+        for (const cb of state.settingListeners[key] || []) cb();
         await microtask();
 
         expect(panel.querySelector('#mwi-crafting-plan')).not.toBe(before);
@@ -2400,5 +2403,24 @@ describe('savings vs buying', () => {
         text = savingsText(buildPlanUI('/actions/crafting/wooden_bow'));
         expect(text).toContain('an input has no price');
         expect(text).not.toContain('You lose');
+    });
+});
+
+describe('Iron Cow Mode: the plan says nothing about buying', () => {
+    test.each([
+        [false, ['Shopping List', 'Total still to buy', 'Buy Missing Materials', 'Market buy:', 'Pricing:']],
+        [true, ['Materials to gather or get', 'Wood x100Get']],
+    ])('mode %s', (ironCow, shown) => {
+        state.inventory = [];
+        state.missing = [];
+        state.settings = { ironCow_enabled: ironCow };
+        state.plan = craftPlanBuying('/items/wood', 'Wood', 100);
+
+        const text = buildPlanUI('/actions/crafting/wooden_bow').textContent;
+
+        for (const words of shown) expect(text).toContain(words);
+        // buyRawOnly: every recipe is crafted, whatever the market price
+        expect(Boolean(state.planArgs[5])).toBe(ironCow);
+        if (ironCow) expect(text).not.toMatch(/buy|Pricing|market|\/ea/i);
     });
 });
