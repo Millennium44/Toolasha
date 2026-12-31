@@ -45,6 +45,7 @@ import { runSimulation, getMaxWorkers } from './combat-sim-runner.js';
 import { TASK_DAMAGE_OFF } from './engine/task-damage-mode.js';
 import { deriveSeed, randomSeed } from './engine/rng.js';
 import { MARKETPLACE_LOCATION } from './self-enhance-ladder.js';
+import { partyForZone } from './zone-party.js';
 import { resolveItemPrice } from '../../utils/profit-helpers.js';
 import { floorPriceAfterTax } from '../../utils/profit-constants.js';
 import { maxEnhancementLevel } from '../../utils/game-maximums.js';
@@ -1508,7 +1509,8 @@ export async function runSwitchSims(params) {
                 return;
             }
             const kit = queue.shift();
-            const party = playerDTOs.map((dto) => (dto?.hrid === playerHrid ? kit.dto : dto));
+            const loaded = playerDTOs.map((dto) => (dto?.hrid === playerHrid ? kit.dto : dto));
+            const party = partyForZone(loaded, gameData, zoneHrid, playerHrid).playerDTOs;
             let result;
             try {
                 result = await runSim(
@@ -1749,7 +1751,8 @@ export async function runZoneSweep(params) {
 
     const runTask = async (task) => {
         const { kit, zone, zoneIndex, tier, below = null } = task;
-        const party = playerDTOs.map((dto) => (dto?.hrid === playerHrid ? kit.dto : dto));
+        const loaded = playerDTOs.map((dto) => (dto?.hrid === playerHrid ? kit.dto : dto));
+        const party = partyForZone(loaded, gameData, zone.zoneHrid, playerHrid).playerDTOs;
         const result = await runSim(
             {
                 gameData,

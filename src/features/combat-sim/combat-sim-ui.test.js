@@ -7,7 +7,7 @@
  * mean anything to a planner written for the labyrinth.
  */
 
-import { describe, test, expect, beforeEach, afterEach, onTestFinished, vi } from 'vitest';
+import { describe, test, expect, beforeEach, afterEach, onTestFinished, vi, it } from 'vitest';
 import { resetSpriteSheetCache } from '../../utils/overlay-format.js';
 vi.mock('../profile/build-score-row.js', () => ({
     readOwnScore: () => null,
@@ -913,6 +913,7 @@ const {
     formatCompactHours,
     triggerPricingStamp,
 } = await import('./combat-sim-ui.js');
+const { partyForZone } = await import('./zone-party.js');
 const { candidateKey } = await import('./upgrade-advisor.js');
 const { planBestiaryRoute } = await import('../../utils/bestiary-plan.js');
 
@@ -13586,9 +13587,17 @@ describe('dungeons in the all-zones run and in the plan', () => {
             mocks.simRuns = 0;
             warnings = [];
             vi.spyOn(ui, '_showWarning').mockImplementation((message) => warnings.push(message));
+            mocks.gameData = {
+                itemDetailMap: {},
+                actionDetailMap: {
+                    [fly.hrid]: { name: 'Fly', maxPartySize: 3 },
+                    [den.hrid]: { name: 'Den', maxPartySize: 5 },
+                },
+            };
         });
 
         afterEach(() => {
+            mocks.gameData = { itemDetailMap: {} };
             mocks.buildPlayerDTOs = null;
             mocks.playerDTOs = [{ hrid: 'player1', equipment: {} }];
             // The mode outlives the panel, and a leftover one would route the
@@ -13603,7 +13612,7 @@ describe('dungeons in the all-zones run and in the plan', () => {
             await ui._onSimulateAllZones();
 
             expect(mocks.allZonesRuns).toBe(0);
-            expect(warnings).toEqual([expect.stringContaining('max 5 players')]);
+            expect(warnings).toEqual([expect.stringContaining('at most 5 players')]);
         });
 
         test('switching to dungeon mode while players load does not lift the cap on the zones already chosen', async () => {
@@ -13620,7 +13629,7 @@ describe('dungeons in the all-zones run and in the plan', () => {
             await run;
 
             expect(mocks.allZonesRuns).toBe(0);
-            expect(warnings).toEqual([expect.stringContaining('max 3 players')]);
+            expect(warnings).toEqual([expect.stringContaining('at most 3 players')]);
         });
 
         test('a sweep mixing ordinary zones with planner-added dungeons stays capped at three', async () => {
@@ -13631,7 +13640,7 @@ describe('dungeons in the all-zones run and in the plan', () => {
             await ui._onSimulateAllZones();
 
             expect(mocks.allZonesRuns).toBe(0);
-            expect(warnings).toEqual([expect.stringContaining('max 3 players')]);
+            expect(warnings).toEqual([expect.stringContaining('at most 3 players')]);
         });
 
         test('a single dungeon run refuses a party larger than five', async () => {
@@ -13643,8 +13652,58 @@ describe('dungeons in the all-zones run and in the plan', () => {
             await ui._onSimulate();
 
             expect(mocks.simRuns).toBe(0);
-            expect(warnings).toEqual([expect.stringContaining('max 5 players')]);
+            expect(warnings).toEqual([expect.stringContaining('at most 5 players')]);
         });
+
+        // [zone, its maxPartySize, players loaded, players simulated (0: refused), the solo note]
+        it.each([
+            ['a solo zone with a party of three', 1, 3, 1, true],
+            ['a solo zone alone', 1, 1, 1, false],
+            ['a group zone within its limit', 3, 2, 2, false],
+            ['a group zone over its limit', 3, 4, 0, false],
+            ['a zone of five', 5, 5, 5, false],
+            ['a zone with no maxPartySize', undefined, 4, 4, false],
+        ])('one run and Sim All Solo: %s', async (_name, maxPartySize, loaded, simulated, noted) => {
+            mocks.gameData.actionDetailMap[fly.hrid] = { name: 'Fly', maxPartySize };
+            mocks.zones = [{ ...fly, maxSpawnCount: 1 }];
+            mocks.playerDTOs = party(loaded);
+            mocks.simRunArgs = null;
+            mocks.allZonesArgsLog = [];
+            const zone = ui.panel.querySelector('#mwi-csim-zone');
+            zone.innerHTML = `<option value="${fly.hrid}">Fly</option>`;
+            zone.value = fly.hrid;
+
+            await ui._onSimulate();
+            expect(mocks.simRunArgs?.playerDTOs.length ?? 0).toBe(simulated);
+            expect((ui._lastPartyWarnings || []).join(' ').includes('Fly is a solo zone')).toBe(noted);
+
+            ui.panel.querySelector('#mwi-csim-allzones-solo').click();
+            await ui._onSimulateAllZones();
+            expect(mocks.allZonesArgsLog[0]?.playerDTOs.length ?? 0).toBe(simulated);
+            const status = ui.panel.querySelector('#mwi-csim-status').textContent;
+            expect(status.split('simulated without your party').length - 1).toBe(noted ? 1 : 0);
+            expect(warnings).toHaveLength(simulated ? 0 : 2);
+        });
+    });
+
+    it.each([
+        ['no limit known', undefined, 4, { soloed: false, over: false, players: 4 }],
+        ['a limit of 0', 0, 4, { soloed: false, over: false, players: 4 }],
+        ['a solo zone', 1, 3, { soloed: true, over: false, players: 1 }],
+        ['a solo zone alone', 1, 1, { soloed: false, over: false, players: 1 }],
+        ['over a limit of three', 3, 4, { soloed: false, over: true, players: 4 }],
+        ['a full dungeon', 5, 5, { soloed: false, over: false, players: 5 }],
+    ])('partyForZone: %s', (_name, maxPartySize, loaded, expected) => {
+        const party = Array.from({ length: loaded }, (_, i) => ({ hrid: `player${i + 1}`, debuffOnLevelGap: -0.2 }));
+        const before = structuredClone(party);
+        const gameData = { actionDetailMap: { '/zones/a': { maxPartySize } } };
+
+        const zoned = partyForZone(party, gameData, '/zones/a', `player${loaded}`);
+
+        expect({ soloed: zoned.soloed, over: zoned.over, players: zoned.playerDTOs.length }).toEqual(expected);
+        // The player named stays, without the gap penalty the party gave them; nothing handed in changes
+        if (zoned.soloed) expect(zoned.playerDTOs[0]).toEqual({ hrid: `player${loaded}`, debuffOnLevelGap: 0 });
+        expect(party).toEqual(before);
     });
 
     test('a dungeon row is marked [D] and planned at the clear time the run history measured', async () => {
@@ -16547,6 +16606,26 @@ describe('the Triggers option', () => {
             await settle();
             expect(ui._triggerOpen).toBe(true);
         });
+    });
+
+    test('a solo zone tunes the chosen player alone, and the result is shown for that setup', async () => {
+        ui.buildPanel();
+        selectZone();
+        openSection();
+        for (const hrid of ['player2', 'player3']) mocks.editedDTOs[hrid] = { ...mocks.editedDTOs.player1, hrid };
+        mocks.actionDetails = { '/zones/a': { name: 'A', maxPartySize: 1 } };
+        mocks.gameData = { itemDetailMap: {}, actionDetailMap: mocks.actionDetails };
+        mocks.triggerResult = { scope: 'me', changes: [], unchanged: [], combined: null, simCount: 1 };
+        try {
+            await ui._onTuneTriggers();
+        } finally {
+            mocks.actionDetails = null;
+            mocks.gameData = { itemDetailMap: {} };
+        }
+        expect(mocks.triggerRuns[0].playerDTOs.map((dto) => dto.hrid)).toEqual(['player1']);
+        expect(ui.panel.querySelector('#mwi-csim-status').textContent).toBe(
+            'Trigger tuning complete: nothing clearly better found. A is a solo zone: simulated without your party.'
+        );
     });
 
     test('Tune is a button of its own: it runs the optimizer without Analyze, whatever Include says', async () => {
