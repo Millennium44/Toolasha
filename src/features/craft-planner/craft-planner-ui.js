@@ -1293,7 +1293,11 @@ const craftPlanner = {
         }
         const nothing = !plan.gather.length && !plan.steps.length && !plan.other.length && !plan.unknown.length;
         if (nothing && !plan.targets.some((entry) => entry.shrine?.colors.some((color) => !color.item))) {
-            box.appendChild(panelNote('Nothing to gather or craft: your bag and queue cover these targets.'));
+            const done = plan.targets.length && plan.targets.every((entry) => entry.done);
+            const note = done
+                ? 'All targets are done.'
+                : 'Nothing to gather or craft: your bag and queue cover these targets.';
+            box.appendChild(panelNote(note));
         }
         if (plan.behind?.length) {
             const names = [...new Set(plan.behind.map((hrid) => gameData.actionDetailMap[hrid]?.name || hrid))];

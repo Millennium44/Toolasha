@@ -788,6 +788,35 @@ describe('shrine targets', () => {
         expect(defaultShrinePays(state, TEMPO, 2, new Set(tokens))).toEqual(pays);
     });
 
+    // 20 blue and 12 purple are owed. Gem gives 1 a piece; relic 15,000, and the charm is worn equipment
+    it.each([
+        ['the item wasting least, however many it takes', { gem: 120, bar: 100 }, item('gem')],
+        ['no equipment and nothing worth far more than is owed', { relic: 1, charm: 5 }, undefined],
+    ])('starts with %s', (_name, bag, pick) => {
+        const state = shrineState({ current: 0, blocked: ['milking', 'woodcutting'], bag });
+        state.gameData = {
+            ...gameData,
+            itemDetailMap: {
+                ...gameData.itemDetailMap,
+                [item('relic')]: {
+                    name: 'Relic',
+                    guildCreditConversions: [{ creditItemHrid: BLUE, itemCount: 1, creditCount: 15000 }],
+                },
+                [item('bar')]: {
+                    name: 'Bar',
+                    guildCreditConversions: [{ creditItemHrid: BLUE, itemCount: 1, creditCount: 50 }],
+                },
+                [item('charm')]: {
+                    name: 'Charm',
+                    equipmentDetail: { type: '/equipment_types/charm' },
+                    guildCreditConversions: [{ creditItemHrid: BLUE, itemCount: 1, creditCount: 20 }],
+                },
+            },
+        };
+
+        expect(defaultShrinePays(state, TEMPO, 2)[BLUE]).toBe(pick);
+    });
+
     it('says the level the guild has built when the target is above it', () => {
         const state = shrineState();
         state.shrine = () => ({ guild: 'ok', level: () => 1, built: () => 2 });
