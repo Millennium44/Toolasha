@@ -21,6 +21,9 @@ vi.mock('../../core/data-manager.js', () => ({
         getEquipment: () => new Map(),
         getActionDrinkSlots: () => [],
         getSkills: () => game.skills,
+        getCurrentCharacterId: () => 'c1',
+        on: () => {},
+        off: () => {},
     },
 }));
 vi.mock('../../utils/efficiency.js', async (importOriginal) => ({
@@ -29,6 +32,9 @@ vi.mock('../../utils/efficiency.js', async (importOriginal) => ({
 }));
 
 const { buildCraftPlan, readCraftPlanState } = await import('./craft-plan.js');
+const { default: config } = await import('../../core/config.js');
+const { default: storage } = await import('../../core/storage.js');
+const { reserve, _resetReservations } = await import('../../utils/inventory-reservations.js');
 
 const item = (name) => `/items/${name}`;
 const craft = (type, output, inputs, extra = {}) => ({
@@ -163,6 +169,14 @@ describe('buildCraftPlan', () => {
         ],
         // levels 1 and 2: 15 lumber, 150 coins
         ['two house levels are summed', [{ ...shed, targetLevel: 2 }], {}, { log: 30, coin: 150 }, ['lumber 15/0/0']],
+        // The second shed target asks only for level 2 on top of the first
+        [
+            'two targets of one room do not ask twice',
+            [shed, { ...shed, targetLevel: 2 }],
+            {},
+            { log: 30, coin: 150 },
+            ['lumber 15/0/0'],
+        ],
         // 3 vises on a held bench and 2 new ones: all 11 lumber and the benches queue ahead, one vise can
         [
             'an upgrade item must be held to queue',
@@ -247,6 +261,15 @@ describe('buildCraftPlan', () => {
     });
 });
 
+it('shows unreadable figures as unknown', () => {
+    const state = { ...stateOf(), artisanBonus: () => null, gatherRate: () => null };
+
+    const plan = buildCraftPlan([more('lumber', 1)], state);
+
+    expect(plan.steps[0]).toMatchObject({ artisanUnknown: true, crafts: 1 });
+    expect(plan.gather[0]).toMatchObject({ rateUnknown: true, unitsPerHour: null, seconds: null });
+});
+
 describe('readCraftPlanState', () => {
     beforeEach(() => {
         game.gameData = GAME;
@@ -287,5 +310,70 @@ describe('readCraftPlanState', () => {
         expect(state.artisanBonus('/action_types/crafting')).toBe(0);
         // 600 actions an hour x 1.5 efficiency x 3 logs
         expect(state.gatherRate(GAME.actionDetailMap['/actions/woodcutting/tree'], item('log')).gathered).toBe(2700);
+    });
+
+    const row = (actionHrid, ordinal, extra = {}) => ({
+        actionHrid,
+        ordinal,
+        isDone: false,
+        hasMaxCount: true,
+        currentCount: 0,
+        maxCount: 3,
+        characterLoadoutID: 0,
+        ...extra,
+    });
+    const hash = `1::/item_locations/inventory::${item('bench')}::0`;
+
+    it.each([
+        // [case, queue, lumber coming, vise coming, logs used]
+        ['a craft with nothing to make it from', [row('/actions/crafting/lumber', 1)], undefined, undefined, 0],
+        [
+            'the same craft behind the row that gathers its logs',
+            [row('/actions/woodcutting/tree', 1), row('/actions/crafting/lumber', 2)],
+            3,
+            undefined,
+            6,
+        ],
+        [
+            'an upgrade craft queued without its item',
+            [row('/actions/crafting/vise', 1, { primaryItemHash: '' })],
+            undefined,
+            undefined,
+            0,
+        ],
+    ])('counts only what the game will really make: %s', (_case, queue, lumber, vise, logs) => {
+        game.inventory = [];
+        game.actions = queue;
+
+        const state = readCraftPlanState();
+
+        expect(state.coming.get(item('lumber'))).toBe(lumber);
+        expect(state.coming.get(item('vise'))).toBe(vise);
+        expect(state.use.get(item('log')) || 0).toBe(logs);
+    });
+
+    it('counts an upgrade craft that carries its item', () => {
+        const held = { itemLocationHrid: '/item_locations/inventory', enhancementLevel: 0 };
+        game.inventory = [
+            { ...held, itemHrid: item('lumber'), count: 3 },
+            { ...held, itemHrid: item('bench'), count: 1 },
+        ];
+        game.actions = [row('/actions/crafting/vise', 1, { maxCount: 1, primaryItemHash: hash })];
+
+        expect(readCraftPlanState().coming.get(item('vise'))).toBe(1);
+    });
+
+    it('leaves out what the reservation ledger claims for another plan', async () => {
+        vi.spyOn(config, 'getSetting').mockImplementation((key) => key === 'inventoryReservations');
+        vi.spyOn(storage, 'tryGet').mockResolvedValue({ found: false, value: null });
+        vi.spyOn(storage, 'update').mockImplementation(async (_key, mutate) => ({ written: true, value: mutate() }));
+        _resetReservations();
+        await reserve('goal:a', [{ itemHrid: item('log'), count: 15 }]);
+        game.actions = [];
+
+        expect(readCraftPlanState().bag.get(item('log'))).toBe(5);
+
+        vi.restoreAllMocks();
+        _resetReservations();
     });
 });
