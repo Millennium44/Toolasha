@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Exact talisman grade odds
+
+The talisman advice, line ranking and core advisor now use the grade odds the developer confirmed: each grade is half as likely as the one below, down to 1.59% for G6. They used 1.2% from our own test rolls, so advice for G6 lines showed too high a cost.
+
 ### Talisman advice no longer trusts lowball buy offers
 
 With buying set to buy offers, one tiny offer could make a Binding Orb look 30 times cheaper than it is and steer the advice wrong. Such offers now give way to the sell offer or the crafting cost, and the panel says which prices its cost uses. Cores can be priced by crafting too, and an ingredient nobody sells counts at its usual price instead of hiding the whole cost.

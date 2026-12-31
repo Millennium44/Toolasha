@@ -55,18 +55,22 @@
  */
 
 /**
- * Odds measured live on the test server. Not in the client: the server rolls them.
- * Every figure is a share of lines, with the sample size it came from.
+ * Odds the client does not carry, since the server rolls them: the grade odds as the game's developer gave them, the
+ * rest measured live on the test server. A measured figure is a share of lines, with the sample size it came from.
  */
 export const MEASURED_ODDS = Object.freeze({
-    /** Reforging Orb (full reroll, cap G6), 322 rolls / 1,288 lines, 2026-11-12 (character 32030, talisman 3080) */
+    /**
+     * A full reroll with cap G6, confirmed by the game's developer (2026-12-30): each grade is half as likely as the
+     * one below, 50.79 / 25.40 / 12.70 / 6.35 / 3.17 / 1.59%. 2,188 lines measured before that agree within chance
+     * (the first 1,288: 51.0 / 23.9 / 14.1 / 6.8 / 3.0 / 1.2).
+     */
     fullRerollGrades: Object.freeze({
-        odds: Object.freeze([0.51, 0.239, 0.141, 0.068, 0.03, 0.012]),
-        lines: 1288,
+        odds: Object.freeze([32 / 63, 16 / 63, 8 / 63, 4 / 63, 2 / 63, 1 / 63]),
+        lines: 2188,
     }),
     /**
      * Reshaping Orb (full reroll, cap G4), 200 rolls / 800 lines: 52.4 / 24.9 / 15.1 / 7.6 — the curve above cut at
-     * G4 and renormalized (53.2 / 24.9 / 14.7 / 7.1), so a cap is modeled as truncate-and-renormalize.
+     * G4 and renormalized (53.3 / 26.7 / 13.3 / 6.7), so a cap is modeled as truncate-and-renormalize.
      */
     cappedCheck: Object.freeze({ odds: Object.freeze([0.524, 0.249, 0.151, 0.076]), lines: 800 }),
     /** Mutation Orb, 150 rolls: exactly two lines change each roll; new grades 53 / 23 / 13 / 7 / 3 / 0.7 */
@@ -88,7 +92,7 @@ export const MEASURED_ODDS = Object.freeze({
     /**
      * Lines a talisman gets from creation and from cores (lines 2, 3 and 4), 2026-11-13 (character 32030): 99 combat
      * talismans, 396 lines. Never above G3 (about 44 would have been G4-G6 on the Reforging curve): G1 57.1 / G2 27.5
-     * / G3 15.4, the Reforging curve cut at G3 and renormalized (57.3 / 26.9 / 15.8). The same for every source:
+     * / G3 15.4, the Reforging curve cut at G3 and renormalized (57.1 / 28.6 / 14.3). The same for every source:
      * create 51.5 / 32.3 / 16.2, 5 Basic cores 63.6 / 22.2 / 14.1, an Advanced core 58.6 / 28.3 / 13.1, an Expert core
      * 54.5 / 27.3 / 18.2. Types never repeat on one talisman; Specials 5 of 396 (1.3%, data weight 1.15%).
      */
@@ -326,7 +330,7 @@ export function isFocusable(detail) {
 }
 
 /**
- * Grade odds of a full or mutation reroll under a cap: the measured curve truncated at the cap and renormalized.
+ * Grade odds of a full or mutation reroll under a cap: the known curve truncated at the cap and renormalized.
  * @param {number} cap - Highest grade the orb can roll
  * @returns {number[]} odds[g-1] for g = 1..cap
  */

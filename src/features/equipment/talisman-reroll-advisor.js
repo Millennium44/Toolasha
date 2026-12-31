@@ -89,7 +89,9 @@ export const ADVISOR_HELP = [
         'tab, or the Skilling Optimizer Talismans section; kept on this device, your own build only): the lines it ' +
         'found best at its recommended grade, as an "any K" pool with the sure ones marked required. The note says ' +
         'what it was measured for and how long ago. Nothing changes until you press it.',
-    'Luck: the advice is played out many times from this talisman with the measured odds, each move chosen as the ' +
+    'Grade odds of a reroll up to G6, confirmed by the developer: 50.79 / 25.40 / 12.70 / 6.35 / 3.17 / 1.59% for ' +
+        'G1 to G6 on each line, half as likely with every grade. A lower cap cuts the list there and scales the rest up.',
+    'Luck: the advice is played out many times from this talisman with the odds above, each move chosen as the ' +
         'panel would choose it. "Half of players" is the middle spend, "9 in 10" the 90th percentile. The line is ' +
         'left out when the target is too large to track every grade, when Mutation was left out, when a core has ' +
         "no price, or when too many runs never finish within the simulation's bounds.",

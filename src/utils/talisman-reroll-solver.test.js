@@ -58,11 +58,19 @@ describe('orbs that do the same thing at the same price', () => {
 });
 
 describe('game data reading', () => {
-    test('a cap cuts the measured curve and renormalizes', () => {
+    test('grades halve, and a cap cuts the curve and renormalizes', () => {
         const capped = gradeOdds(4);
         expect(capped).toHaveLength(4);
         expect(capped.reduce((a, b) => a + b, 0)).toBeCloseTo(1, 12);
-        expect(capped[0]).toBeCloseTo(0.51 / 0.958, 6);
+        expect(capped[0]).toBeCloseTo(8 / 15, 12);
+        expect(gradeOdds(6).map((p) => (100 * p).toFixed(2))).toEqual([
+            '50.79',
+            '25.40',
+            '12.70',
+            '6.35',
+            '3.17',
+            '1.59',
+        ]);
         expect(gradeOdds(6).reduce((a, b) => a + b, 0)).toBeCloseTo(1, 12);
     });
 

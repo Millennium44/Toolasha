@@ -124,9 +124,9 @@ describe('freshTalismanCost against a hand enumeration', () => {
         )
     );
     const types = Object.keys(POOL);
-    // The measured Reforging curve cut at G3 and renormalized, worked out by hand (the measured fresh lines match it)
-    const cut = [0.51, 0.239, 0.141];
-    const grades = cut.map((p) => p / (0.51 + 0.239 + 0.141));
+    // The Reforging curve cut at G3 and renormalized, worked out by hand (the measured fresh lines match it)
+    const cut = [4, 2, 1];
+    const grades = cut.map((p) => p / 7);
 
     /** Every first-line draw of an n-line talisman, by explicit type and grade, with its probability */
     function draws(n) {
