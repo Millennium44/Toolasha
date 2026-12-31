@@ -27,7 +27,8 @@ import { createMutationWatcher } from '../../utils/dom-observer-helpers.js';
 import { createTimerRegistry } from '../../utils/timer-registry.js';
 import performanceMonitor from '../../utils/performance-monitor.js';
 import { makeDraggable, makeResizable } from '../../utils/floating-panel.js';
-import { clearSize, saveGeometry, restoreGeometry } from '../../utils/panel-geometry.js';
+import { allGeometry, clearSize, saveGeometry, restoreGeometry } from '../../utils/panel-geometry.js';
+import { CARD_LAYOUTS, followProfileWindow } from './profile-card-placement.js';
 import loadoutSnapshot from '../combat/loadout-snapshot.js';
 import combatSimUI from '../combat-sim/combat-sim-ui.js';
 import { buildPlayerDTOFromProfile } from '../combat-sim/combat-sim-adapter.js';
@@ -162,6 +163,7 @@ class CombatScore {
                     this.currentAbilitiesPanel._detachResize?.();
                     this.currentAbilitiesPanel.remove();
                     this.currentAbilitiesPanel = null;
+                    this.cardFollower?.update();
                 }
                 if (!config.getSetting('combatScore')) {
                     this.disable();
@@ -268,12 +270,7 @@ class CombatScore {
 
         // Note: Memory cache is handled by websocket.js listener (don't duplicate here)
 
-        // Find the modal container
-        const modalContainer =
-            // Prefix match — the hashed spelling went stale with a game update
-            profilePanel.closest('[class*="Modal_modalContent"]') ||
-            profilePanel.closest('[class*="Modal"]') ||
-            profilePanel.parentElement;
+        const modalContainer = this.findProfileWindow(profilePanel);
 
         if (modalContainer) {
             await this.handleProfileOpen(profileData, modalContainer, generation, requestSeq);
@@ -281,9 +278,28 @@ class CombatScore {
     }
 
     /**
+     * The profile window around its overview tab. The profile has its own modal classes, spelled with a
+     * lowercase "modal": matching only the game's `Modal_` family lands on the tab wrapper, which has no
+     * box while another tab is shown, and the cards then went to the corners of the screen.
+     * @param {Element} overviewTab
+     * @returns {Element|null}
+     */
+    findProfileWindow(overviewTab) {
+        return (
+            overviewTab.closest('[class*="SharableProfile_modal__"]') ||
+            overviewTab.closest('[class*="SharableProfile_modalContent"]') ||
+            overviewTab.closest('[class*="Modal_modalContent"]') ||
+            overviewTab.closest('[class*="Modal"]') ||
+            overviewTab.parentElement
+        );
+    }
+
+    /**
      * Take down the score panel and the abilities panel of the profile last drawn.
      */
     removeProfilePanels() {
+        this.cardFollower?.dispose();
+        this.cardFollower = null;
         if (this.currentPanel) {
             this.currentPanel._simFormatDropdownCleanup?.();
             this.currentPanel._detachResize?.();
@@ -333,12 +349,17 @@ class CombatScore {
             // The modal moved on to another player during the score: this one's figures do not belong there
             if (modalShows(profileDisplayName(profileData)) === false) return;
 
+            // The game may have drawn the window afresh while the score was worked out
+            const overview = document.querySelector('div[class*="SharableProfile_overviewTab"]');
+            const profileWindow =
+                !modalContainer.isConnected && overview ? this.findProfileWindow(overview) : modalContainer;
+
             // Display score panel
-            this.showScorePanel(profileData, scoreData, modalContainer);
+            this.showScorePanel(profileData, scoreData, profileWindow);
 
             // Display abilities & triggers panel below profile (if enabled)
             if (config.getSetting('abilitiesTriggers')) {
-                this.showAbilitiesTriggersPanel(profileData, modalContainer);
+                this.showAbilitiesTriggersPanel(profileData, profileWindow);
             }
         } catch (error) {
             console.error('[CombatScore] Error handling profile:', error);
@@ -826,21 +847,15 @@ class CombatScore {
         performanceMonitor.markDrawn('Combat score panel');
         this.currentPanel = panel;
 
-        // Position panel next to modal, then let a remembered drag position win
-        this.positionPanel(panel, modalContainer);
         this.wireResize(panel, 'profileCombatScore', {
             min: { width: 180, height: 80 },
             scroller,
             defaults: { maxWidth: '280px', maxHeight: '' },
         });
 
-        // Grab the title row to move it; the position is remembered
+        // Grab the title row to move it; the spot is remembered relative to the profile window
         const dragHandle = panel.querySelector('#mwi-score-header');
-        if (dragHandle) {
-            makeDraggable(panel, dragHandle, ({ left, top }) => {
-                saveGeometry('profileCombatScore', { left, top }).catch(() => {});
-            });
-        }
+        if (dragHandle) this.wireDrag(panel, dragHandle, 'profileCombatScore', modalContainer);
 
         const partyListElement = panel.querySelector('#mwi-party-export-list');
         if (partyListElement) this.partyList.mount(partyListElement, this.viewedProfileEntry(profileData));
@@ -850,6 +865,88 @@ class CombatScore {
 
         // Set up cleanup observer
         this.setupCleanupObserver(panel, modalContainer);
+
+        this.placeCards(modalContainer);
+    }
+
+    /**
+     * Place the cards beside the profile window, and keep them there.
+     * @param {Element} windowEl - The profile window
+     */
+    placeCards(windowEl) {
+        if (this.cardFollower?.windowEl !== windowEl || this.cardFollower.isDisposed()) {
+            this.cardFollower?.dispose();
+            this.cardFollower = followProfileWindow({
+                windowEl,
+                getLayout: () => this.cardLayout(),
+                getCards: () => {
+                    const score = this.currentPanel;
+                    const abilities = this.currentAbilitiesPanel;
+                    const details = abilities?.querySelector('#mwi-abilities-details');
+                    return {
+                        score: score && { el: score, scroller: score._resizeDefaults?.scroller },
+                        abilities: abilities && { el: abilities, scroller: details, ownScroll: true },
+                    };
+                },
+            });
+        }
+        this.cardFollower.update();
+    }
+
+    /** @returns {string} The chosen arrangement, one of CARD_LAYOUTS */
+    cardLayout() {
+        return config.getSettingValue?.('profileCardLayout', CARD_LAYOUTS.BELOW) || CARD_LAYOUTS.BELOW;
+    }
+
+    /**
+     * Forget where a card was dragged to. Its size stays.
+     * @param {string} key - panel-geometry key
+     */
+    forgetSpot(key) {
+        saveGeometry(key, { dx: null, dy: null, offsetLayout: null }).catch(() => {});
+    }
+
+    /**
+     * Let a card be dragged by its title row. The spot is kept as a distance from the profile window, so the
+     * card follows it; double-clicking the title goes back to the automatic place. Records from before hold
+     * screen `left`/`top`, which are neither read nor written.
+     * @param {HTMLElement} panel
+     * @param {HTMLElement} handle - The title row
+     * @param {string} key - panel-geometry key
+     * @param {Element} windowEl - The profile window
+     */
+    wireDrag(panel, handle, key, windowEl) {
+        handle.dataset.cardHandle = '';
+        panel.style.visibility = 'hidden';
+        let moved = false;
+        makeDraggable(panel, handle, ({ left, top }) => {
+            const rect = windowEl.getBoundingClientRect();
+            const dx = Math.round(parseFloat(left) - rect.left);
+            const dy = Math.round(parseFloat(top) - rect.top);
+            if (!(rect.width > 0) || !Number.isFinite(dx) || !Number.isFinite(dy)) return;
+            moved = true;
+            panel._offset = { dx, dy };
+            saveGeometry(key, { dx, dy, offsetLayout: this.cardLayout() }).catch(() => {});
+        });
+        handle.addEventListener('dblclick', (event) => {
+            // The close, expand and breakdown controls sit in the title row
+            if (event.target.closest('[id$="-btn"], [id$="-link"]')) return;
+            moved = true;
+            panel._offset = null;
+            this.forgetSpot(key);
+            this.cardFollower?.update();
+        });
+        (async () => {
+            try {
+                const record = (await allGeometry())?.[key];
+                if (moved || record?.offsetLayout !== this.cardLayout()) return;
+                if (!Number.isFinite(record.dx) || !Number.isFinite(record.dy)) return;
+                panel._offset = { dx: record.dx, dy: record.dy };
+                this.cardFollower?.update();
+            } catch {
+                // unreadable: the automatic place stands
+            }
+        })();
     }
 
     /**
@@ -903,8 +1000,9 @@ class CombatScore {
         // restoreGeometry may hand back nothing at all (a mock), so await rather than chain
         (async () => {
             try {
-                await restoreGeometry(panel, key, min);
+                await restoreGeometry(panel, key, min, { position: false });
                 if (panel.style.height || panel.style.width) pin();
+                this.cardFollower?.update();
             } catch {
                 // a failed restore leaves the opening size, which is fine
             }
@@ -918,6 +1016,7 @@ class CombatScore {
      */
     async resetPanelSize(panel, key) {
         const { scroller, defaults } = panel._resizeDefaults || {};
+        panel._placed = null;
         panel.style.width = '';
         panel.style.height = '';
         panel.style.maxWidth = defaults?.maxWidth ?? '';
@@ -928,27 +1027,6 @@ class CombatScore {
         } catch (error) {
             console.error('[Combat Score] Resetting the panel size failed:', error);
         }
-    }
-
-    /**
-     * Position panel next to the modal
-     * @param {Element} panel - Score panel element
-     * @param {Element} modal - Modal container element
-     */
-    positionPanel(panel, modal) {
-        const modalRect = modal.getBoundingClientRect();
-        // Measured, not assumed: the panel's real width varies with content
-        // (min 180, max 280) and a guessed 220 left it lapping the modal edge
-        const panelWidth = panel.offsetWidth || 220;
-        const gap = 8;
-
-        // Beside the modal on its left, never over it. When the screen is too
-        // narrow for that the panel pins to the viewport edge — some overlap is
-        // then unavoidable, but the panel sits above the modal and can be
-        // dragged off; the old fall-back to the right side put it over the
-        // modal's content more often than beside it.
-        panel.style.left = Math.max(10, modalRect.left - panelWidth - gap) + 'px';
-        panel.style.top = modalRect.top + 'px';
     }
 
     /**
@@ -968,6 +1046,7 @@ class CombatScore {
                 panel._detachResize?.();
                 panel.remove();
                 this.currentPanel = null;
+                this.cardFollower?.update();
             });
             closeBtn.addEventListener('mouseover', () => {
                 closeBtn.style.color = '#fff';
@@ -1471,46 +1550,26 @@ class CombatScore {
         performanceMonitor.markDrawn('Abilities panel');
         this.currentAbilitiesPanel = panel;
 
-        // Position panel below modal
-        this.positionAbilitiesPanel(panel, modalContainer);
         this.wireResize(panel, 'profileAbilities', {
             min: { width: 300, height: 100 },
             defaults: { maxWidth: '400px', maxHeight: `${ABILITIES_DEFAULT_MAX_HEIGHT}px` },
         });
 
         // Set up event listeners
-        this.setupAbilitiesPanelEvents(panel);
+        this.setupAbilitiesPanelEvents(panel, modalContainer);
 
         // Set up cleanup observer
         this.setupAbilitiesCleanupObserver(panel, modalContainer);
-    }
 
-    /**
-     * Position abilities panel below the modal
-     * @param {Element} panel - Abilities panel element
-     * @param {Element} modal - Modal container element
-     */
-    positionAbilitiesPanel(panel, modal) {
-        const modalRect = modal.getBoundingClientRect();
-        const viewportHeight = window.innerHeight;
-        const panelWidth = panel.offsetWidth || 300;
-        const panelHeight = panel.offsetHeight || 200;
-
-        // Center panel horizontally under modal
-        const modalCenter = modalRect.left + modalRect.width / 2;
-        const panelLeft = modalCenter - panelWidth / 2;
-        panel.style.left = Math.max(10, panelLeft) + 'px';
-
-        // Anchor to bottom of screen
-        const bottomGap = 10;
-        panel.style.top = Math.max(10, viewportHeight - panelHeight - bottomGap) + 'px';
+        this.placeCards(modalContainer);
     }
 
     /**
      * Set up abilities panel event listeners
      * @param {Element} panel - Abilities panel element
+     * @param {Element} modal - The profile window
      */
-    setupAbilitiesPanelEvents(panel) {
+    setupAbilitiesPanelEvents(panel, modal) {
         // Close button
         const closeBtn = panel.querySelector('#mwi-abilities-close-btn');
         if (closeBtn) {
@@ -1518,6 +1577,7 @@ class CombatScore {
                 panel._detachResize?.();
                 panel.remove();
                 this.currentAbilitiesPanel = null;
+                this.cardFollower?.update();
             });
             closeBtn.addEventListener('mouseover', () => {
                 closeBtn.style.color = '#fff';
@@ -1538,6 +1598,7 @@ class CombatScore {
                 // expanding hands the sizing back to the content first
                 // The saved size stays: this only lifts the inline height for the session
                 if (panel.style.height) panel.style.height = '';
+                panel._placed = null;
                 expanded = !expanded;
                 panel.style.maxHeight = expanded ? 'none' : `${ABILITIES_DEFAULT_MAX_HEIGHT}px`;
                 expandBtn.textContent = expanded ? '⤡' : '⤢';
@@ -1548,10 +1609,7 @@ class CombatScore {
                     if (toggleBtn) toggleBtn.textContent = '- Hide Details';
                 }
 
-                // Anchor bottom of panel to bottom of screen
-                requestAnimationFrame(() => {
-                    panel.style.top = Math.max(10, window.innerHeight - panel.offsetHeight - 10) + 'px';
-                });
+                this.cardFollower?.update();
             });
             expandBtn.addEventListener('mouseover', () => {
                 expandBtn.style.color = '#fff';
@@ -1567,22 +1625,14 @@ class CombatScore {
                 const isCollapsed = details.style.display === 'none';
                 details.style.display = isCollapsed ? 'block' : 'none';
                 toggleBtn.textContent = (isCollapsed ? '- ' : '+ ') + (isCollapsed ? 'Hide Details' : 'Show Details');
-                // Re-anchor to bottom after size change
-                requestAnimationFrame(() => {
-                    const bottomGap = 10;
-                    panel.style.top = Math.max(10, window.innerHeight - panel.offsetHeight - bottomGap) + 'px';
-                });
+                this.cardFollower?.update();
             });
         }
 
         // Drag to move through the shared handle, position remembered across
         // profiles and reloads like the other floating panels
         const header = panel.querySelector('#mwi-abilities-header');
-        if (header) {
-            makeDraggable(panel, header, ({ left, top }) => {
-                saveGeometry('profileAbilities', { left, top }).catch(() => {});
-            });
-        }
+        if (header) this.wireDrag(panel, header, 'profileAbilities', modal);
     }
 
     /**
@@ -1607,6 +1657,7 @@ class CombatScore {
                     panel._detachResize?.();
                     panel.remove();
                     this.currentAbilitiesPanel = null;
+                    this.cardFollower?.update();
                     cleanupObserver();
                 }
             },
@@ -1640,6 +1691,7 @@ class CombatScore {
                     panel._detachResize?.();
                     panel.remove();
                     this.currentPanel = null;
+                    this.cardFollower?.update();
                     cleanupObserver();
                 }
             },
@@ -2422,6 +2474,8 @@ class CombatScore {
 
             this.timerRegistry.clearAll();
             this.partyList.stop();
+            this.cardFollower?.dispose();
+            this.cardFollower = null;
 
             if (this.currentPanel) {
                 this.currentPanel._simFormatDropdownCleanup?.();

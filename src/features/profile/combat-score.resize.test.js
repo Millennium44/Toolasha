@@ -70,8 +70,9 @@ vi.mock('../../utils/panel-geometry.js', () => ({
     saveGeometry: vi.fn(async (key, value) => {
         geo.record[key] = { ...geo.record[key], ...value };
     }),
-    restoreGeometry: vi.fn(async (panel, key) => {
+    restoreGeometry: vi.fn(async (panel, key, _min, { position = true } = {}) => {
         const saved = geo.record[key];
+        if (position && saved?.left) Object.assign(panel.style, { left: saved.left, top: saved.top });
         if (saved?.width) panel.style.width = `${saved.width}px`;
         if (saved?.height) panel.style.height = `${saved.height}px`;
     }),
@@ -265,5 +266,31 @@ describe('abilities panel resize', () => {
         const old = abilitiesPanel();
         old.querySelector('#mwi-abilities-close-btn').click();
         expect(gripsIn(old)).toHaveLength(0);
+    });
+});
+
+describe('cards and the profile window', () => {
+    const windowAt = (rect) => {
+        const modal = document.createElement('div');
+        modal.getBoundingClientRect = () => rect;
+        document.body.appendChild(modal);
+        return modal;
+    };
+
+    test('a window with no box yet does not send the cards to the corners', () => {
+        const modal = windowAt({ left: 0, top: 0, width: 0, height: 0 });
+        combatScore.showScorePanel(profileData, scoreData, modal);
+        expect(scorePanel().style.left).toBe('');
+        expect(scorePanel().style.visibility).toBe('hidden');
+    });
+
+    test('an old screen position is neither restored nor written over', async () => {
+        geo.record.profileCombatScore = { left: '10px', top: '20px' };
+        combatScore.showScorePanel(profileData, scoreData, windowAt({ left: 500, top: 100, width: 400, height: 500 }));
+        await settle();
+        // happy-dom lays nothing out, so the card measures its least width
+        expect(parseFloat(scorePanel().style.left)).toBeGreaterThan(200);
+        expect(scorePanel().style.top).toBe('100px');
+        expect(geo.record.profileCombatScore).toEqual({ left: '10px', top: '20px' });
     });
 });

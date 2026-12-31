@@ -3530,7 +3530,7 @@ export const settingsGroups = {
                 label: 'Profile panel: Show abilities & triggers',
                 type: 'checkbox',
                 default: true,
-                help: 'Displays equipped abilities, consumables, and their combat triggers below the profile',
+                help: 'Displays equipped abilities, consumables, and their combat triggers beside the profile',
             },
             abilities_dictionaryButton: {
                 id: 'abilities_dictionaryButton',
