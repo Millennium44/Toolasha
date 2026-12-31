@@ -577,6 +577,15 @@ describe('readCraftPlanState', () => {
             undefined,
         ],
         ['sold in part', [{ ...bench, count: 20 }], [listing({ filledQuantity: 4 })], 26],
+        [
+            'listed, with a stack row for the listing too',
+            [
+                { ...bench, count: 15 },
+                { ...bench, count: 10, itemLocationHrid: '/item_locations/market_listing' },
+            ],
+            [listing({})],
+            25,
+        ],
     ])('lowers a start only for copies no longer owned: %s', (_case, inventory, listings, lower) => {
         game.inventory = inventory;
         game.actions = [];
@@ -588,6 +597,29 @@ describe('readCraftPlanState', () => {
         expect(entry.lower).toBe(lower);
         expect(entry.done).toBe(false);
         game.listings = [];
+    });
+
+    it('does not count a listed copy as held', () => {
+        game.inventory = [{ itemHrid: item('bench'), count: 1, itemLocationHrid: '/item_locations/market_listing' }];
+        game.actions = [];
+
+        const state = readCraftPlanState();
+
+        const target = { type: 'item', itemHrid: item('bench'), count: 1, mode: 'have' };
+        expect(buildCraftPlan([target], state).targets[0].done).toBe(false);
+    });
+
+    it('bills nothing for a craft behind a gathering row that never ends', () => {
+        const held = { itemLocationHrid: '/item_locations/inventory', enhancementLevel: 0 };
+        game.inventory = [{ ...held, itemHrid: item('log'), count: 6 }];
+        game.actions = [
+            row('/actions/woodcutting/tree', 1, { hasMaxCount: false }),
+            row('/actions/crafting/lumber', 2),
+        ];
+
+        const state = readCraftPlanState();
+
+        expect(state.use.get(item('log')) || 0).toBe(0);
     });
 
     it('leaves out what the reservation ledger claims for another plan', async () => {

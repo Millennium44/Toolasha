@@ -30,17 +30,20 @@ const isReadable = (value) =>
     value === null ||
     (isRecord(value) && (value.targets === undefined || isRecord(value.targets)));
 
+/** Where the game keeps the stacks of a sell listing: neither the bag nor equipped */
+const LISTED_LOCATIONS = new Set(['/item_locations/market_listing', '/item_locations/marketplace']);
+
 /**
  * The unenhanced items in the bag, by hrid.
  * @param {Array<Object>} inventory - Character item rows
- * @param {{worn?: boolean}} [options] - `worn` adds the copies equipped on the character
+ * @param {{worn?: boolean}} [options] - `worn` adds the copies equipped on the character, never listed ones
  * @returns {Map<string, number>}
  */
 export function unenhancedHeld(inventory, { worn = false } = {}) {
     const held = new Map();
     for (const row of inventory) {
         const elsewhere = row.itemLocationHrid && row.itemLocationHrid !== INVENTORY_LOCATION;
-        if (row.enhancementLevel > 0 || (elsewhere && !worn)) continue;
+        if (row.enhancementLevel > 0 || (elsewhere && (!worn || LISTED_LOCATIONS.has(row.itemLocationHrid)))) continue;
         held.set(row.itemHrid, (held.get(row.itemHrid) || 0) + (row.count || 0));
     }
     return held;
@@ -155,7 +158,8 @@ export const markDone = (id, reached) => (record) => {
 export function ownedCopies(inventory, listings) {
     const owned = new Map();
     const add = (itemHrid, units) => owned.set(itemHrid, (owned.get(itemHrid) || 0) + (Number(units) || 0));
-    for (const row of inventory) add(row.itemHrid, row.count);
+    // A listed stack is counted once, from its listing
+    for (const row of inventory) if (!LISTED_LOCATIONS.has(row.itemLocationHrid)) add(row.itemHrid, row.count);
     for (const listing of listings) {
         if (!listing?.isSell) continue;
         const open = ['active', 'paused'].some((status) => listing.status === `/market_listing_status/${status}`);
