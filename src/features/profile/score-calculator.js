@@ -14,7 +14,7 @@ import { getEnhancingParams } from '../../utils/enhancement-config.js';
 import { getItemPrice, getItemPriceInfo } from '../../utils/market-data.js';
 import { createPacer, talismanWorth } from '../../utils/talisman-worth.js';
 import { orbCoinPrices } from '../../utils/talisman-orb-weights.js';
-import { marketInputPrice, orbRecipeCost } from '../../utils/talisman-orb-recipe-cost.js';
+import { estimatedInputPrice, orbRecipeCost } from '../../utils/talisman-orb-recipe-cost.js';
 import { freshCores } from '../../utils/talisman-orb-costs.js';
 import { REROLL_MODES } from '../../utils/talisman-reroll-solver.js';
 import config from '../../core/config.js';
@@ -626,7 +626,9 @@ function talismanPriceInputs() {
     const orbPrices = orbCoinPrices(orbs, atAsk, (hrid, options) =>
         orbRecipeCost(hrid, {
             ...options,
-            priceInput: (input) => marketInputPrice(input, atAsk),
+            // An ingredient nobody sells counts at its usual price: without it an unlisted orb would drop out, and the
+            // worth would jump to a route without that orb
+            priceInput: (input) => estimatedInputPrice(input, atAsk),
             // The flat Artisan Tea cut the score's crafting fallback uses, not the viewer's own tea
             artisanBonus: () => 0.1,
         })

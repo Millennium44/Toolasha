@@ -9,7 +9,7 @@
  * - Market (market, inventory, economy)
  * - Actions (production, gathering, alchemy)
  * - Combat (combat, stats, abilities)
- * - Guild (guild XP, credits, roster, trials, the Trial Sim, chat)
+ * - Guild (guild XP, credits, roster, trials, the Trial Sim, chat, the talisman window)
  * - UI (tasks, skills, settings, misc)
  */
 
@@ -2336,7 +2336,7 @@ function registerFeatures() {
             key: 'talismanWindowValues',
             name: 'Talisman Window Values',
             category: 'UI',
-            module: UI.talismanWindowValues,
+            module: Guild.talismanWindowValues,
             async: false,
             liveStop: true,
         },
@@ -2344,7 +2344,7 @@ function registerFeatures() {
             key: 'talismanTooltip',
             name: 'Talisman Tooltip',
             category: 'UI',
-            module: UI.talismanTooltip,
+            module: Guild.talismanTooltip,
             async: false,
             liveStop: true,
         },
@@ -2352,7 +2352,7 @@ function registerFeatures() {
             key: 'talismanRollButtonNames',
             name: 'Talisman Roll Button Names',
             category: 'UI',
-            module: UI.talismanRollButtons,
+            module: Guild.talismanRollButtons,
             async: false,
             liveStop: true,
         },
@@ -2360,7 +2360,7 @@ function registerFeatures() {
             key: 'talismanRerollAdvisor',
             name: 'Talisman Reroll Advisor',
             category: 'UI',
-            module: UI.talismanRerollAdvisor,
+            module: Guild.talismanRerollAdvisor,
             async: false,
             liveStop: true,
         },

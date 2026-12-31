@@ -125,6 +125,7 @@ afterEach(() => {
     // disable() keeps the targets for the session, so a test starts from none
     feature.targets = new Map();
     feature.needs = new Map();
+    feature.highs = new Map();
     document.body.innerHTML = '';
     vi.useRealTimers();
 });
@@ -136,7 +137,7 @@ describe('the need any K selector', () => {
         pick(0, M('armor'), 3);
         expect(needRow().style.display).toBe('none');
         pick(1, M('melee_evasion'), 3);
-        expect(needRow().style.display).toBe('');
+        expect(needRow().style.display).toBe('flex');
         expect([...needSelect().options].map((o) => o.value)).toEqual(['1', '2']);
         expect(needSelect().value).toBe('2');
         pick(2, M('melee_accuracy'), 3);
@@ -360,5 +361,72 @@ describe('a target too big to solve that the lines already meet', () => {
         setRerollTarget(7, SEVEN, 2);
         vi.runAllTimers();
         expect(moveText()).toMatch(/^Not reachable\. Too many different kinds of line to plan \(7 lines\)/);
+    });
+});
+
+describe('the "at least J of them at grade H" row', () => {
+    const POOL = [
+        { hrid: M('armor'), minGrade: 2 },
+        { hrid: M('ability_damage'), minGrade: 2 },
+        { hrid: M('critical_rate'), minGrade: 2 },
+    ];
+    const HIGH = { count: 1, grade: 6 };
+    const part = (name) => panel().querySelector(`.toolasha-reroll-advisor-high-${name}`);
+    const setHigh = (name, value) => {
+        part(name).value = String(value);
+        part(name).dispatchEvent(new Event('change'));
+        vi.runAllTimers();
+    };
+    const GOOD = [line('smite', 1), line('armor', 2), line('ability_damage', 4)];
+
+    test('off at first; asking for one turns a met target into a move, and G4 is met again', () => {
+        openWindow(talismanRow(5, GOOD));
+        setRerollTarget(5, POOL, 2);
+        vi.runAllTimers();
+        expect(part('count').value).toBe('0');
+        expect([...part('grade').options].map((o) => o.value)).toEqual(['3', '4', '5', '6']);
+        expect(moveText()).toBe('Target met. Nothing to do.');
+        setHigh('count', 1);
+        expect(feature.getHigh({ id: 5 })).toEqual(HIGH);
+        expect(moveText()).toContain('Next:');
+        setHigh('grade', 4);
+        expect(moveText()).toBe('Target met. Nothing to do.');
+    });
+
+    test('another rule is another answer (the cache key carries it)', () => {
+        openWindow(talismanRow(5, BLANK));
+        const costs = [null, { count: 1, grade: 4 }, HIGH, { count: 2, grade: 6 }].map((high) => {
+            setRerollTarget(5, POOL, 2, high);
+            vi.runAllTimers();
+            return detailText();
+        });
+        expect(new Set(costs).size).toBe(4);
+    });
+
+    test('kept when a row is edited; a new target, Clear and Use current lines take it off', () => {
+        const modal = openWindow(talismanRow(5, GOOD));
+        const on = () => {
+            setRerollTarget(5, POOL, 2, HIGH);
+            vi.runAllTimers();
+        };
+        on();
+        pick(3, M('melee_evasion'), 2);
+        expect(feature.getHigh({ id: 5 })).toEqual(HIGH);
+        setRerollTarget(5, POOL, 2);
+        expect(feature.getHigh({ id: 5 })).toBeNull();
+        for (const name of ['clear', 'use-current']) {
+            on();
+            modal.querySelector(`.toolasha-reroll-advisor-${name}`).click();
+            expect(feature.getHigh({ id: 5 }), name).toBeNull();
+        }
+    });
+
+    test('hidden for one line and when every line is wanted at the top grade', () => {
+        openWindow(talismanRow(5, BLANK));
+        for (const targets of [POOL.slice(0, 1), POOL.map((t) => ({ ...t, minGrade: 6 }))]) {
+            setRerollTarget(5, targets, 1, HIGH);
+            vi.runAllTimers();
+            expect(part('row').style.display).toBe('none');
+        }
     });
 });

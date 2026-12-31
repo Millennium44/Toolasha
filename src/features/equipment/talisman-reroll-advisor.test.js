@@ -540,10 +540,10 @@ describe('Aim for this, through the path the line ranking button uses', () => {
         delete globalThis.window.Toolasha;
     });
 
-    test('a target handed in through Toolasha.UI before the window opens shows in its rows when it opens', async () => {
+    test('a target handed in through Toolasha.Guild before the window opens shows in its rows when it opens', async () => {
         const { aimRerollAdvisor } = await import('../talismans/talisman-ranking-view.js');
         feature.initialize();
-        globalThis.window.Toolasha = { UI: { talismanRerollAdvisor: feature } };
+        globalThis.window.Toolasha = { Guild: { talismanRerollAdvisor: feature } };
         const talisman = talismanRow(3208, [
             line('fortify', 1),
             line('intelligence_experience', 6),

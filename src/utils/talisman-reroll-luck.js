@@ -160,7 +160,7 @@ function makeRoller(problem, rng, junk) {
                 // Grades are kept and handed out in grade order as the types are drawn
                 const grades = unlocked.map((l) => l.grade).sort((a, b) => a - b);
                 const lockLabel = locked ? labelOf(locked.hrid) : -1;
-                const focus = focusLabels(problem, lockLabel, locked ? locked.grade : 0);
+                const focus = focusLabels(problem, lockLabel, locked ? locked.grade : 0, orb.requiredOnly);
                 return withLock(draw(locked ? [locked] : [], unlocked.length, (i) => grades[i], focus));
             }
             if (orb.mode === REROLL_MODES.randomLines) {
@@ -311,7 +311,9 @@ export function* simulateLuck({
             } else if (advice.status === 'move') {
                 const move = advice.move;
                 if (move.kind === 'orb') {
-                    const orb = sol.problem.orbs.find((o) => o.hrid === move.itemHrid);
+                    const orb = sol.problem.orbs.find(
+                        (o) => o.hrid === move.itemHrid && !o.requiredOnly === !move.requiredOnly
+                    );
                     if (!orb) return { status: 'omitted', reason: 'unknownState' };
                     const roller = rollerFor(sol.problem);
                     const rolled = roller.roll(orb, lines, locked);

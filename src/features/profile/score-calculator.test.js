@@ -46,7 +46,9 @@ vi.mock('../../utils/market-data.js', () => ({
         options?.enhancementLevel > 0 && mocks.baseOnly.has(hrid) ? 0 : (mocks.askPrices[hrid] ?? 0),
     getItemPrices: (hrid) => mocks.books[hrid] ?? null,
     getItemPriceInfo: (hrid) =>
-        mocks.askPrices[hrid] > 0 ? { price: mocks.askPrices[hrid], source: 'book' } : { price: null, source: null },
+        mocks.askPrices[hrid] > 0
+            ? { price: mocks.askPrices[hrid], source: mocks.unsold === hrid ? 'value' : 'book' }
+            : { price: null, source: null },
 }));
 vi.mock('../../core/config.js', () => ({ default: { getSetting: (key) => mocks.settings[key] ?? null } }));
 vi.mock('../../utils/enhancement-worker-manager.js', () => ({
@@ -838,9 +840,9 @@ describe('slotted talismans', () => {
 
     test.each([
         ['four G1 lines cost the cores alone', [talisman(1, [1, 1, 1, 1])], PRICES, 1022.6, false],
-        ['grades in any order', [talisman(1, [1, 4, 5, 3])], PRICES, 3780.4, false],
-        // 1022.6 of cores plus 94 / (1 - 0.988^4) of Reforging: cheaper than rolling one line 83 times
-        ['one G6 line is worth no more than beside three G1s', [talisman(1, [6])], PRICES, 3016.1, false],
+        ['grades in any order', [talisman(1, [1, 4, 5, 3])], PRICES, 3785.9, false],
+        // 397.6 of cores plus 94 / (1 - (62/63)^3) of Reforging: a third line is a cheaper chance than more rolls
+        ['one G6 line is worth no more than beside three G1s', [talisman(1, [6])], PRICES, 2403.1, false],
         ['two of one type both count', [talisman(1, [1, 1, 1, 1]), talisman(2, [1, 1, 1, 1])], PRICES, 2045.2, false],
         [
             'a pending roll is not one of the lines',
@@ -855,11 +857,20 @@ describe('slotted talismans', () => {
             [talisman(1, [6, 1, 1, 1])],
             // 0.9 of one part is 94M, the listed Reforging price
             { ...CORES_ONLY, '/items/part': (94 * M) / 0.9 },
-            3016.5,
+            2538.8,
             false,
         ],
-    ])('%s', async (_name, slotted, prices, expected, incomplete) => {
+        [
+            'an ingredient nobody sells counts at its usual price',
+            [talisman(1, [6, 1, 1, 1])],
+            { ...CORES_ONLY, '/items/part': (94 * M) / 0.9 },
+            2538.8,
+            false,
+            '/items/part',
+        ],
+    ])('%s', async (_name, slotted, prices, expected, incomplete, unsold = '') => {
         mocks.askPrices = prices;
+        mocks.unsold = unsold;
         mocks.clientData.actionDetailMap = {
             '/actions/reforging': {
                 inputItems: [{ itemHrid: '/items/part', count: 1 }],

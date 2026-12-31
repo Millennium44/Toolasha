@@ -8,7 +8,7 @@ import {
     solutionLimitFields,
     solveShape,
 } from './talisman-orb-costs.js';
-import { encodeLines } from './talisman-reroll-solver.js';
+import { buildProblem, encodeLines, solve } from './talisman-reroll-solver.js';
 
 const COMBAT = '/talisman_types/combat';
 const H = (key) => `/talisman_modifiers/${key}`;
@@ -72,6 +72,29 @@ describe('orb costs', () => {
         expect(fresh.value / 300000).toBeLessThan(junk.orbs);
     });
 
+    test('one orb listed twice (Focus, with one line at a higher grade): its uses are summed, so counts add up to the cost', () => {
+        const problem = buildProblem({
+            talismanTypeHrid: COMBAT,
+            lineCount: 3,
+            targets: [
+                { hrid: H('armor'), minGrade: 2, required: true },
+                { hrid: H('ability_damage'), minGrade: 2 },
+                { hrid: H('critical_rate'), minGrade: 2 },
+            ],
+            need: 2,
+            high: { count: 1, grade: 5 },
+            info: TALISMAN_INFO,
+            modifierDetailMap: REROLL_MODIFIERS,
+            // Focus cheap enough that both choices of types are used
+            weights: { ...weights, '/items/focus_orb': weights['/items/reforging_orb'] / 10 },
+        }).problem;
+        expect(problem.orbs.filter((o) => o.hrid === '/items/focus_orb')).toHaveLength(2);
+        const fresh = freshTalismanCost(solve(problem));
+        const price = { ...weights, '/items/focus_orb': weights['/items/reforging_orb'] / 10 };
+        const total = Object.entries(fresh.counts).reduce((sum, [hrid, n]) => sum + n * price[hrid], 0);
+        expect(total / fresh.value).toBeCloseTo(1, 3);
+    });
+
     test('an owned talisman that meets the target costs nothing more', async () => {
         const s = solver();
         const cost = await s.ownedCost(talismanRow(1, [{ hrid: H('armor'), grade: 4 }]), [
@@ -124,9 +147,9 @@ describe('freshTalismanCost against a hand enumeration', () => {
         )
     );
     const types = Object.keys(POOL);
-    // The measured Reforging curve cut at G3 and renormalized, worked out by hand (the measured fresh lines match it)
-    const cut = [0.51, 0.239, 0.141];
-    const grades = cut.map((p) => p / (0.51 + 0.239 + 0.141));
+    // The Reforging curve cut at G3 and renormalized, worked out by hand (the measured fresh lines match it)
+    const cut = [4, 2, 1];
+    const grades = cut.map((p) => p / 7);
 
     /** Every first-line draw of an n-line talisman, by explicit type and grade, with its probability */
     function draws(n) {

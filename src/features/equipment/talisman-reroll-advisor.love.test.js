@@ -200,6 +200,7 @@ afterEach(() => {
     feature.disable();
     feature.targets = new Map();
     feature.needs = new Map();
+    feature.highs = new Map();
     document.body.innerHTML = '';
     vi.useRealTimers();
 });
@@ -741,5 +742,163 @@ describe('Suggest', () => {
         const params = { typeHrid: COMBAT, optionHrids: [], lineCount: 3, maxGrade: 6 };
         expect(suggestTargets({ status: 'none' }, params).status).toBe('none');
         expect(suggestTargets({ status: 'unreadable' }, params).status).toBe('unreadable');
+    });
+});
+
+describe('the list of targets under Suggest', () => {
+    const BY_GRADE = [0.2, 0.6, 1, 1.5, 2, 2.6];
+    const graded = () => GOOD_ROWS().map((r) => ({ ...r, byGrade: BY_GRADE.map((x) => x * r.value) }));
+    const priceEverything = () => {
+        priceAll();
+        for (const [hrid, price] of [
+            ['basic', 4e4],
+            ['advanced', 2e5],
+            ['expert', 1e6],
+        ])
+            game.prices[`/items/${hrid}_talisman_core`] = book(price);
+    };
+    const finish = () => vi.runAllTimersAsync();
+    const rows = () => [...q('targets').querySelectorAll('tr')].slice(1).map((tr) => [...tr.children]);
+
+    // Two lines: the same rules as three, a fraction of the solver's work
+    const TWO_LINES = () => talismanRow(1, [line('armor', 1), line('melee_evasion', 1)]);
+
+    async function list(talisman = TWO_LINES(), ranking = graded()) {
+        savedRanking(ranking);
+        openWindow(talisman);
+        await pressSuggest();
+        await finish();
+    }
+
+    test('dearer rows gain more, and Aim shows the cost its row had', async () => {
+        priceEverything();
+        await list();
+        const listed = rows().map((cells) => cells.map((c) => c.textContent));
+        expect(listed.length).toBeGreaterThan(2);
+        const gains = listed.map(([, gain]) => parseFloat(gain));
+        expect(gains).toEqual([...gains].sort((a, b) => a - b));
+        expect(listed.some(([label]) => label.endsWith('one at G6'))).toBe(true);
+        for (let i = 0; i < listed.length; i++) {
+            rows()[i][4].firstChild.click();
+            await finish();
+            expect(detailText(), listed[i][0]).toContain(listed[i][2]);
+        }
+        expect(q('high-count').value).toBe(listed.at(-1)[0].endsWith('one at G6') ? '1' : '0');
+        expect(q('suggest-note').textContent).toBe(`Aiming at: ${listed.at(-1)[0]}.`);
+    });
+
+    test.each([
+        ['need', '1'],
+        ['high-count', '0'],
+    ])('changing the %s row by hand after Aim takes the note about it away', async (name, value) => {
+        await list();
+        rows()
+            .find((cells) => cells[0].textContent.endsWith('one at G6'))[4]
+            .firstChild.click();
+        await finish();
+        expect(q('suggest-note').textContent).toContain('Aiming at');
+        const select = q(name).matches('select') ? q(name) : q(name).querySelector('select');
+        select.value = value;
+        select.dispatchEvent(new Event('change'));
+        expect(q('suggest-note').textContent).toBe('');
+    });
+
+    test.each([
+        ['cheap cores', 1, 'expected to cost less than rerolling this one'],
+        ['dear cores', 1e13, 'Reroll this one: cheaper than a new talisman'],
+        ['a core nobody prices', null, null],
+    ])('reroll or a new talisman, %s', async (_name, price, sentence) => {
+        priceEverything();
+        for (const tier of ['basic', 'advanced', 'expert']) {
+            if (price === null) delete game.prices[`/items/${tier}_talisman_core`];
+            else game.prices[`/items/${tier}_talisman_core`] = book(price);
+        }
+        await list();
+        expect(rows().length).toBeGreaterThan(0);
+        if (sentence) expect(q('targets').textContent).toContain(sentence);
+        else expect(q('targets').textContent).not.toContain('new talisman');
+    });
+
+    test('a price change too small for a new plan still moves the costs, as it does in the panel', async () => {
+        priceEverything();
+        await list();
+        rows()[0][4].firstChild.click();
+        await finish();
+        const before = rows().map((cells) => cells[2].textContent);
+        // Within two significant figures, so the weights of the plan stay the same
+        for (const hrid of Object.keys(game.prices)) game.prices[hrid] = book(game.prices[hrid].price * 1.004);
+        game.handlers.get('items_updated')();
+        await finish();
+        const after = rows().map((cells) => cells[2].textContent);
+        expect(after).toHaveLength(before.length);
+        expect(after).not.toEqual(before);
+        expect(detailText()).toContain(after[0]);
+    });
+
+    test('a held line whose gain rests on an unpriced item is said to count as nothing', async () => {
+        await list(
+            TWO_LINES(),
+            graded().map((r) => ({ ...r, ...(r.hrid === TWO_LINES().modifiers[0].hrid ? { gainUnreal: true } : {}) }))
+        );
+        expect(q('targets').textContent).toContain("1 of this talisman's lines uses an item with no price");
+    });
+
+    test.each([
+        ['an orb of a target', { row: { orb: 2 }, fresh: {} }, 'nobody sells one of the ingredients: Orb'],
+        ['only a core of the new talisman', { row: {}, fresh: { core: 1 } }, 'ingredients: Core'],
+        ['neither uses it', { row: { other: 1 }, fresh: { other: 1 } }, null],
+    ])('says which prices are estimates: %s', (_name, { row: counts, fresh: freshCounts }, expected) => {
+        const el = document.createElement('div');
+        const rowShown = { counts, label: 'Any 1', targets: [], need: 1, gainPct: 1, leastPct: 1, value: 5 };
+        const names = { orb: 'Orb', core: 'Core', other: 'Other' };
+        const shown = { rows: [rowShown], freshCounts, itemName: (hrid) => names[hrid], lineName: String };
+        feature.drawTargetList(el, { id: 1 }, shown, {
+            prices: { orb: 10, core: 10, other: 10 },
+            estimated: ['orb', 'core'],
+            belowAsk: [],
+        });
+        if (expected) expect(el.textContent).toContain(expected);
+        else expect(el.textContent).not.toContain('Estimated');
+    });
+
+    test('without prices: costs in orbs, no gain per 1B, and it says so', async () => {
+        await list();
+        expect(rows().every((cells) => cells[2].textContent.includes('Reforging Orb'))).toBe(true);
+        expect(rows().every((cells) => cells[3].textContent === '–')).toBe(true);
+        expect(q('targets').textContent).toContain('Not every orb has a price');
+    });
+
+    test('a ranking without a figure per grade is not guessed at; a talisman past it says so', async () => {
+        await list(THREE_LINES(), GOOD_ROWS());
+        expect(q('targets').textContent).toContain('does not say what each grade is worth');
+        feature.disable();
+        await list(talismanRow(1, [line('armor', 6), line('ability_damage', 6), line('critical_rate', 6)]));
+        expect(q('targets').textContent).toContain('beats what this talisman holds now');
+    });
+
+    test('new lines, new prices or a character switch take the list away, also while it is worked out', async () => {
+        await list();
+        expect(rows().length).toBeGreaterThan(0);
+        game.shown = talismanRow(1, [line('armor', 4), line('melee_evasion', 1)]);
+        game.handlers.get('talismans_updated')();
+        await finish();
+        expect(rows()).toHaveLength(0);
+        expect(q('targets').textContent).toContain('Press Suggest for a new list');
+
+        await pressSuggest();
+        await finish();
+        expect(rows().length).toBeGreaterThan(0);
+        priceEverything();
+        game.handlers.get('items_updated')();
+        await finish();
+        expect(rows()).toHaveLength(0);
+
+        q('suggest').click();
+        await vi.advanceTimersByTimeAsync(0);
+        const running = feature.targetList;
+        game.handlers.get('character_switching')();
+        await finish();
+        expect(running?.stopped).toBe(true);
+        expect(feature.targetList).toBeNull();
     });
 });

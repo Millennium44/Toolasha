@@ -163,7 +163,8 @@ export function freshTalismanCost(solution) {
     const { value, mass, met, totals } = acc;
     const counts = {};
     solution.orbHrids.forEach((hrid, k) => {
-        if (hrid && totals[k] > 1e-9) counts[hrid] = totals[k] / (mass || 1);
+        // One orb can stand in the list twice (Focus with two choices of types)
+        if (hrid && totals[k] > 1e-9) counts[hrid] = (counts[hrid] || 0) + totals[k] / (mass || 1);
     });
     // `metAtStart`: the chance the talisman's first lines already meet the target
     return { value: mass > 0 ? value / mass : Infinity, counts, mass, metAtStart: mass > 0 ? met / mass : 0 };
