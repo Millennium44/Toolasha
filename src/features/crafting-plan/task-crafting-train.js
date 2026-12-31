@@ -22,6 +22,7 @@
  */
 
 import config from '../../core/config.js';
+import { cannotBuy } from '../../utils/ironcow-valuation.js';
 import dataManager from '../../core/data-manager.js';
 import domObserver from '../../core/dom-observer.js';
 import { computeBestCraftingPlan, collectMissingMaterials } from './crafting-plan-calculator.js';
@@ -213,7 +214,8 @@ function planForTaskAction(actionHrid, actions) {
     const output = detail.outputItems?.[0];
     if (!output?.itemHrid) return null;
 
-    const timeCostEnabled = config.getSetting('actionPanel_craftingPlanTimeCost');
+    const noMarket = cannotBuy();
+    const timeCostEnabled = !noMarket && config.getSetting('actionPanel_craftingPlanTimeCost');
     let plan;
     try {
         plan = computeBestCraftingPlan(
@@ -224,11 +226,11 @@ function planForTaskAction(actionHrid, actions) {
             new Map(),
             0,
             undefined,
-            config.getSetting('actionPanel_craftingPlanBuyIntermediates'),
+            noMarket || config.getSetting('actionPanel_craftingPlanBuyIntermediates'),
             true,
             timeCostEnabled ? config.getSetting('actionPanel_craftingPlanGoldPerHour') || 0 : 0,
-            config.getSetting('actionPanel_craftingPlanNoProcessing'),
-            config.getSetting('actionPanel_craftingPlanThinMarket')
+            !noMarket && config.getSetting('actionPanel_craftingPlanNoProcessing'),
+            !noMarket && config.getSetting('actionPanel_craftingPlanThinMarket')
         );
     } catch (error) {
         console.error('[TaskTrain] computeBestCraftingPlan error:', error);

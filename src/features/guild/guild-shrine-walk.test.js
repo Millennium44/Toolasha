@@ -21,6 +21,7 @@ vi.mock('../../core/data-manager.js', () => ({
     default: {
         getInventory: () => game.inventory,
         getCurrentCharacterId: () => game.charId,
+        getCurrentCharacterGameMode: () => game.gameMode,
         getInitClientData: () => game.clientData,
         get characterData() {
             return game.characterData;
@@ -120,6 +121,16 @@ const heldEnterStopped = (el) =>
     !el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', repeat: true, bubbles: true, cancelable: true }));
 
 describe('buildWalkSteps', () => {
+    test.each([
+        ['standard', [`buy:${CHEESE}`, `exchange:${BLUE}:${CHEESE}`, `exchange:${PURPLE}:${CHEESE}`]],
+        ['ironcow', [`get:${BLUE}`, `get:${PURPLE}`, `exchange:${BLUE}:${CHEESE}`]],
+    ])('%s character: materials are bought or only named as credits to get', (mode, ids) => {
+        game.gameMode = mode;
+        const steps = buildWalkSteps(plan(), [stack(CHEESE, 150)]);
+        game.gameMode = undefined;
+        expect(steps.map((s) => s.id)).toEqual(ids);
+    });
+
     test('buys come first, then exchanges, and a stack shared by two exchanges is not counted twice', () => {
         // 250 Cheese held (+0), plus a +3 stack that must not count
         const steps = buildWalkSteps(plan(), [stack(CHEESE, 250), stack(CHEESE, 1000, 3)]);
@@ -464,6 +475,19 @@ describe('ShrineWalker', () => {
         walker.confirmTimeoutMs = 60;
     });
     afterEach(() => walker.reset());
+
+    test('an Iron Cow character: the press goes to the held exchange and opens no marketplace', async () => {
+        game.gameMode = 'ironcow';
+        const win = openWindow(BLUE, itemMap([['h-cheese-0', { itemHrid: CHEESE, count: 150, enhancementLevel: 0 }]]));
+        game.inventory = [stack(CHEESE, 150)];
+        const el = host();
+        walker.mount('modal', el, plan({ missingMats: [], steps: [] }));
+        nextButton(el).click();
+        await vi.waitFor(() => expect(win.confirms.length).toBe(1));
+        expect(shopping.calls).toEqual([]);
+        expect(el.textContent).not.toMatch(/buy|marketplace/i);
+        game.gameMode = undefined;
+    });
 
     test('a buy step opens the marketplace on that one item, and is ticked once the inventory covers it', async () => {
         const el = host();

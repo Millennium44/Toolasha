@@ -11,7 +11,7 @@ import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
 import domObserver from '../../core/dom-observer.js';
 import { getItemPrice, getItemPriceInfo, getItemPrices } from '../../utils/market-data.js';
-import { isIronCowCharacter } from '../../utils/ironcow-valuation.js';
+import { cannotBuy, isIronCowCharacter } from '../../utils/ironcow-valuation.js';
 import { formatKMB, formatWithSeparator } from '../../utils/formatters.js';
 import { MARKET_TAX, floorPriceAfterTax } from '../../utils/profit-constants.js';
 import { itemHridFromIcon } from '../../utils/item-icon.js';
@@ -57,7 +57,7 @@ import {
     explainGuildTokenValue,
 } from './guild-token-value.js';
 import { BUTTON_LOOK, GAME_COLORS, GAME_TILE_CSS, gameButtonCss } from '../../utils/game-look.js';
-import { ShrineWalker, findCreditTiles, SHOP_TAB_SELECTOR } from './guild-shrine-walk.js';
+import { ShrineWalker, buildWalkSteps, findCreditTiles, SHOP_TAB_SELECTOR } from './guild-shrine-walk.js';
 import { openShrinePlannerPopout } from './guild-shrine-popout.js';
 import { bringPanelToFront } from '../../utils/panel-z-index.js';
 import { registerCommand, unregisterCommand } from '../../utils/command-registry.js';
@@ -1052,6 +1052,30 @@ function buildTopConversions(itemDetailMap, n, rankBy = 'askGPC') {
 }
 
 /**
+ * The upgrade cost table of a character that cannot buy.
+ * @param {Array<{itemName: string, required: number, owned: number}>} rows
+ * @returns {HTMLTableElement}
+ */
+function neededTable(rows) {
+    const table = document.createElement('table');
+    table.style.cssText = 'width:100%; border-collapse:collapse;';
+    const addRow = (cells, tag, color) => {
+        const tr = table.insertRow();
+        cells.forEach((text, index) => {
+            const cell = document.createElement(tag);
+            cell.style.cssText = `padding:3px 6px; text-align:${index ? 'right' : 'left'}; color:${color};`;
+            cell.textContent = text;
+            tr.appendChild(cell);
+        });
+    };
+    addRow(['Item', 'Needed', 'Held'], 'th', '#6b7280');
+    for (const row of rows) {
+        addRow([row.itemName, row.required.toLocaleString(), row.owned.toLocaleString()], 'td', '#e0e0e0');
+    }
+    return table;
+}
+
+/**
  * The raw materials to buy for a bill of still-owed credits.
  *
  * The same walk the shrine cost table does for one upgrade, applied to the
@@ -1622,6 +1646,14 @@ class GuildCreditValue {
             });
             if (unregister) this.unregisterObservers.push(unregister);
         }
+
+        // The planner's words follow Iron Cow Mode, so switching it redraws every open copy
+        const unregisterMode = config.onSettingChange?.('ironCow_enabled', () => {
+            for (const hook of Object.values(this._plannerHooks)) if (hook.wrapper.isConnected) hook.rebuild?.();
+            // And an open upgrade window's cost table
+            if (this._shrineModal?.isConnected) this._renderShrine(this._shrineModal);
+        });
+        if (unregisterMode) this.unregisterObservers.push(unregisterMode);
 
         // The pop-out does not need the exchange window to show the plan or open the marketplace, only to exchange
         registerCommand({
@@ -2380,6 +2412,9 @@ class GuildCreditValue {
         suggestEl.style.cssText = `margin-bottom:8px; padding:6px; ${GAME_TILE_CSS}`;
         body.appendChild(suggestEl);
 
+        const noMarket = cannotBuy();
+        const effectiveMode = () => (noMarket && spendMode() === 'auto' ? 'gold' : spendMode());
+
         // Track target inputs for cost recalculation
         const planInputs = []; // [{buffHrid, currentLevel, capLevel, builtLevel, label, inputEl}]
 
@@ -2456,7 +2491,7 @@ class GuildCreditValue {
             const tokenHrid = Object.keys(itemDetailMap).find((hrid) => hrid.includes('guild_token'));
             const tokenRow = owedRow(tokenHrid, tokens.total);
             if (tokenRow.owed > 0) {
-                const tokenGold = describeGuildTokenGold(tokenRow.owed, 'ask');
+                const tokenGold = noMarket ? null : describeGuildTokenGold(tokenRow.owed, 'ask');
                 const goldStr = tokenGold
                     ? ` <span style="color:${GAME_COLORS.textDim}; font-weight:400;" title="${tokenGold.title.replace(/"/g, '&quot;')}">(${tokenGold.text})</span>`
                     : '';
@@ -2483,7 +2518,7 @@ class GuildCreditValue {
             // settle it two different ways.
             const topConversions = buildTopConversions(itemDetailMap, 1);
             const goldPerToken = goldPerTokenFor(itemDetailMap);
-            const mode = spendMode();
+            const mode = effectiveMode();
             renderPlanTotal(plans, tokens.total, credits, topConversions, goldPerToken);
             // A ticked color is settled with tokens whatever the mode says —
             // per color, through the same applySpendMode the mode goes
@@ -2518,7 +2553,7 @@ class GuildCreditValue {
                 if (owed <= 0) continue;
                 const name = itemDetailMap[itemHrid]?.name || itemHrid.split('/').pop();
                 const price = quotedPrice(itemHrid, { mode: 'ask', side: 'buy' });
-                const goldStr = price > 0 ? ` (${formatKMB(price * owed)})` : '';
+                const goldStr = price > 0 && !noMarket ? ` (${formatKMB(price * owed)})` : '';
                 const rate = tokenRateFor(itemHrid);
                 const described = describeRate(rate);
                 const row = document.createElement('div');
@@ -2557,7 +2592,8 @@ class GuildCreditValue {
                     cover.title = NO_RATE_TITLE;
                 } else {
                     cover.title =
-                        `Cover ${name} with guild tokens: its materials come off the shopping list and the ` +
+                        `Cover ${name} with guild tokens: its materials come off the ` +
+                        `${noMarket ? 'list' : 'shopping list'} and the ` +
                         `${owed.toLocaleString()} still owed is exchanged for ${described.approx ? '≈' : ''}` +
                         `${(coverCost || 0).toLocaleString()} tokens instead, whatever the spend mode says. ` +
                         `Saved with this character's plan. ${described.title}`;
@@ -2581,7 +2617,7 @@ class GuildCreditValue {
                 // tick is a good idea; this is the comparison, in gold, next to
                 // the switch it applies to. A sibling of the label rather than a
                 // child of it, so reading the number does not toggle the box.
-                if (described) {
+                if (described && !noMarket) {
                     const value = valueByHrid.get(itemHrid);
                     const worth = document.createElement('span');
                     worth.className = 'mwi-shrine-token-worth';
@@ -2640,7 +2676,7 @@ class GuildCreditValue {
                 if (beyondSpare && mode !== 'tokens' && !covered.has(itemHrid)) continue;
                 const spareNote = beyondSpare ? ' (more than this plan leaves spare)' : '';
                 note.textContent = `or convert ${described.approx ? '≈' : ''}${tokensNeeded.toLocaleString()} tokens${spareNote}`;
-                note.title = [described.title, describeDecision(shortCreditName(name), decision)]
+                note.title = [described.title, noMarket ? '' : describeDecision(shortCreditName(name), decision)]
                     .filter(Boolean)
                     .join(' ');
                 totalsEl.appendChild(note);
@@ -2724,18 +2760,21 @@ class GuildCreditValue {
             // Fresh per recalculation: the ranking is by live ask price, and a
             // cached one would send the user after yesterday's cheapest bar
             const topConversions = buildTopConversions(itemDetailMap, 1);
-            const missingMats = creditShortfallMaterials(marketOwed, topConversions, inventory);
-            const steps = creditConversionPlan(marketOwed, topConversions, itemDetailMap);
+            // With nothing to buy, only held stock is exchanged and the rest of the credits are just named
+            const held = noMarket ? heldExchanges(marketOwed, itemDetailMap, inventory) : null;
+            const missingMats = held ? [] : creditShortfallMaterials(marketOwed, topConversions, inventory);
+            const steps = held ? held.steps : creditConversionPlan(marketOwed, topConversions, itemDetailMap);
             const tokenSteps = tokenConversionPlan(tokenOwed, itemDetailMap);
             const flow = { missingMats, steps, tokenSteps, topConversions };
 
             if (missingMats.length > 0) renderMissingMatsButton(missingMats);
+            if (held) appendGatherLine(matsEl, held.owed, itemDetailMap);
 
             if (steps.length === 0 && tokenSteps.length === 0) return flow;
 
             const title = document.createElement('div');
             title.style.cssText = `margin-top:5px; font-size:10px; color:${GAME_COLORS.textDim};`;
-            title.textContent = 'then convert:';
+            title.textContent = noMarket ? 'convert:' : 'then convert:';
             matsEl.appendChild(title);
 
             for (const step of tokenSteps) {
@@ -2755,7 +2794,9 @@ class GuildCreditValue {
                             : `the ${step.owed.toLocaleString()} still owed, rounded up to whole exchanges`
                     }.`,
                     held &&
-                        `The other ${cap.remainder.toLocaleString()} are on the shopping list as materials instead.`,
+                        (noMarket
+                            ? `The other ${cap.remainder.toLocaleString()} are left to gather or get.`
+                            : `The other ${cap.remainder.toLocaleString()} are on the shopping list as materials instead.`),
                     cap?.chosen &&
                         `${cap.over.toLocaleString()} tokens more than this plan leaves spare — you picked this color's exchange, so it stays.`,
                     described?.title,
@@ -2771,10 +2812,64 @@ class GuildCreditValue {
                 line.dataset.creditHrid = step.creditItemHrid;
                 line.style.cssText = `font-size:10px; color:${GAME_COLORS.heading}; white-space:normal; overflow-wrap:anywhere; padding:1px 0;`;
                 line.textContent = `convert ${step.itemCount.toLocaleString()}× ${step.itemName} → ${step.creditCount.toLocaleString()} ${shortCreditName(step.creditName)}`;
-                line.title = `${step.itemCount.toLocaleString()} ${step.itemName} exchanges here for ${step.creditCount.toLocaleString()} ${step.creditName} — the ${step.owed.toLocaleString()} still owed, rounded up to whole exchanges`;
+                line.title = exchangeTitle(step);
                 matsEl.appendChild(line);
             }
             return flow;
+        }
+
+        /**
+         * The exchanges held stock already covers, and the credits still to gather or get: the walk's own split.
+         */
+        function heldExchanges(owedCredits, itemDetailMap, inventory) {
+            const walk = buildWalkSteps(
+                {
+                    shoppingOwed: owedCredits,
+                    conversions: buildTopConversions(itemDetailMap, Infinity),
+                    itemDetailMap,
+                },
+                inventory
+            );
+            const owed = {};
+            const steps = [];
+            for (const step of walk) {
+                if (step.kind === 'unpriced') owed[step.creditHrid] = step.owed;
+                else if (step.kind === 'exchange') {
+                    steps.push({
+                        creditItemHrid: step.creditHrid,
+                        creditName: step.creditName,
+                        itemHrid: step.itemHrid,
+                        itemName: step.itemName,
+                        itemCount: step.batches * step.perItems,
+                        creditCount: step.batches * step.perCredits,
+                        owed: owedCredits[step.creditHrid],
+                    });
+                }
+            }
+            return { owed, steps };
+        }
+
+        /** What one material exchange line says on hover */
+        function exchangeTitle(step) {
+            const trade = `${step.itemCount.toLocaleString()} ${step.itemName} exchanges here for ${step.creditCount.toLocaleString()} ${step.creditName}`;
+            return noMarket
+                ? `${trade}, from what you hold`
+                : `${trade} — the ${step.owed.toLocaleString()} still owed, rounded up to whole exchanges`;
+        }
+
+        /** Under the totals: the credits whose materials are gathered or got */
+        function appendGatherLine(host, owed, itemDetailMap) {
+            const parts = Object.entries(owed || {})
+                .filter(([, count]) => count > 0)
+                .map(
+                    ([hrid, count]) => `${count.toLocaleString()} ${shortCreditName(itemDetailMap[hrid]?.name || hrid)}`
+                );
+            if (parts.length === 0) return;
+            const line = document.createElement('div');
+            line.className = 'mwi-shrine-plan-gather';
+            line.style.cssText = `font-size:10px; color:${GAME_COLORS.heading}; white-space:normal; overflow-wrap:anywhere; margin-top:5px;`;
+            line.textContent = `Gather or get items that exchange for ${parts.join(', ')}.`;
+            host.appendChild(line);
         }
 
         /**
@@ -2798,6 +2893,11 @@ class GuildCreditValue {
             }
             const tokenGold = goldPerToken > 0 ? tokenTotal * goldPerToken : null;
             if (tokenTotal > 0 && tokenGold === null) unpriced = true;
+            if (noMarket) {
+                renderCountTotal(tokenTotal, credits);
+                renderShrineNeeds(plans);
+                return;
+            }
             const atLeast = unpriced ? '≥' : '≈';
             const parts = [];
             if (tokenTotal > 0) {
@@ -2819,7 +2919,27 @@ class GuildCreditValue {
                 'value through the guild shop exchange.' +
                 (unpriced ? ' Something here has no price, so the gold figure is a lower bound.' : '');
             grossEl.appendChild(line);
+            renderShrineNeeds(plans);
+        }
 
+        /** The whole bill as counts, for a character that cannot buy */
+        function renderCountTotal(tokenTotal, credits) {
+            const itemDetailMap = gameData.itemDetailMap || {};
+            const parts = tokenTotal > 0 ? [`${tokenTotal.toLocaleString()} tokens`] : [];
+            for (const [itemHrid, count] of Object.entries(credits)) {
+                parts.push(`${count.toLocaleString()} ${shortCreditName(itemDetailMap[itemHrid]?.name || itemHrid)}`);
+            }
+            const line = document.createElement('div');
+            line.className = 'mwi-shrine-plan-total-line';
+            line.style.cssText = 'font-size:12px; color:#e0e0e0; white-space:normal; overflow-wrap:anywhere;';
+            line.textContent = `Total cost: ${parts.join(' + ')}`;
+            line.title =
+                'Everything these targets cost from your current levels, before anything you hold is taken off.';
+            grossEl.appendChild(line);
+        }
+
+        /** Each target the guild's shrine is not yet built for */
+        function renderShrineNeeds(plans) {
             for (const plan of plans) {
                 if (!(plan.toLevel > plan.builtLevel)) continue;
                 const note = document.createElement('div');
@@ -3013,7 +3133,7 @@ class GuildCreditValue {
 
             suggestEl.innerHTML = '';
 
-            const mode = spendMode();
+            const mode = effectiveMode();
 
             const heading = document.createElement('div');
             heading.style.cssText = `display:flex; justify-content:space-between; align-items:center; gap:6px; font-size:11px; color:${GAME_COLORS.textDim}; margin-bottom:5px;`;
@@ -3025,7 +3145,16 @@ class GuildCreditValue {
                 'Cheapest first by effective token cost: the level’s own token price plus the tokens its ' +
                 'plan spends converting credits, with the gold half named beside it. Colors ' +
                 'with neither a rate nor a market price are left out of the sum.';
-            heading.title =
+            // Without a market there is nothing to weigh or buy, so the wording names neither
+            const gatherTitles = {
+                tokens:
+                    'Cheapest first by token cost. Tokens: every color with a known rate is exchanged for; a ' +
+                    'color with no rate is gathered or got.',
+                gold:
+                    'Cheapest first by token cost. Materials: every color that items exchange into is gathered ' +
+                    'or got; a color nothing converts into is exchanged for tokens.',
+            };
+            const marketTitle =
                 {
                     auto:
                         `${RANKING_TITLE} Auto: each color goes whichever way is cheaper — credits the ` +
@@ -3040,12 +3169,13 @@ class GuildCreditValue {
                         'figure falls to the levels themselves — a color nothing converts into is still ' +
                         'exchanged for tokens, since there is nothing to buy.',
                 }[mode] || RANKING_TITLE;
+            heading.title = noMarket ? gatherTitles[mode] : marketTitle;
             heading.className = 'mwi-shrine-suggest-heading';
             heading.style.cursor = 'pointer';
             heading.style.userSelect = 'none';
             const collapsed = planState().suggestionsCollapsed === true;
             heading.innerHTML =
-                `<span>${collapsed ? '▶' : '▼'} Suggested Next Buys</span>` +
+                `<span>${collapsed ? '▶' : '▼'} Suggested Next ${noMarket ? 'Upgrades' : 'Buys'}</span>` +
                 `<span style="color:#e0e0e0; white-space:nowrap;">${tokenName}: <b>${balance.toLocaleString()}</b></span>`;
             suggestEl.appendChild(heading);
 
@@ -3058,7 +3188,8 @@ class GuildCreditValue {
             heading.addEventListener('click', () => {
                 const isOpen = suggestBody.style.display !== 'none';
                 suggestBody.style.display = isOpen ? 'none' : 'block';
-                heading.querySelector('span').textContent = `${isOpen ? '▶' : '▼'} Suggested Next Buys`;
+                heading.querySelector('span').textContent =
+                    `${isOpen ? '▶' : '▼'} Suggested Next ${noMarket ? 'Upgrades' : 'Buys'}`;
                 planState().suggestionsCollapsed = isOpen;
                 savePlanSoon();
             });
@@ -3075,24 +3206,27 @@ class GuildCreditValue {
             modeLabel.style.cssText = `font-size:10px; color:${GAME_COLORS.textDim}; margin-right:2px;`;
             modeLabel.textContent = 'Missing credits:';
             modeRow.appendChild(modeLabel);
-            for (const option of SPEND_MODES) {
+            // Without a market there is no price to weigh, so Auto is left out
+            for (const option of noMarket ? ['tokens', 'gold'] : SPEND_MODES) {
                 const active = option === mode;
                 const button = document.createElement('button');
                 button.type = 'button';
                 button.className = 'mwi-shrine-spend-mode-btn';
                 button.dataset.mode = option;
                 button.dataset.active = active ? 'yes' : 'no';
-                button.textContent = SPEND_MODE_LABELS[option];
+                button.textContent = noMarket && option === 'gold' ? 'Materials' : SPEND_MODE_LABELS[option];
                 button.style.cssText =
                     gameButtonCss(active ? 'primary' : 'quiet', active ? undefined : GAME_COLORS.heading) +
                     ' padding:3px 9px; font-size:10px;';
                 button.title = {
                     auto: 'Cheapest way per color — the recommendation.',
                     tokens: 'Exchange guild tokens for every color that has a known rate, cheaper or not.',
-                    gold: 'Buy every color that has a priced conversion on the marketplace, cheaper or not.',
+                    gold: noMarket
+                        ? 'Gather or get the materials that exchange for every color.'
+                        : 'Buy every color that has a priced conversion on the marketplace, cheaper or not.',
                 }[option];
                 button.addEventListener('click', () => {
-                    if (spendMode() === option) return;
+                    if (effectiveMode() === option) return;
                     planState().spendMode = option;
                     savePlanSoon();
                     planEdited();
@@ -3189,8 +3323,13 @@ class GuildCreditValue {
                     parts.push(
                         `plus ${hedged ? 'about ' : ''}${entry.conversionTokens.toLocaleString()} to convert into the credits it is short`
                     );
-                if (entry.marketGold > 0)
-                    parts.push(`plus ≈${formatKMB(entry.marketGold)} gold of materials bought on the market`);
+                if (entry.marketGold > 0) {
+                    parts.push(
+                        noMarket
+                            ? 'plus materials to gather or get'
+                            : `plus ≈${formatKMB(entry.marketGold)} gold of materials bought on the market`
+                    );
+                }
                 tok.title = parts.join(', ');
                 row.appendChild(tok);
 
@@ -3222,7 +3361,7 @@ class GuildCreditValue {
                         for (const { itemHrid, rate, decision } of entry.conversions) {
                             const described = describeRate(rate);
                             if (described) titles.push(described.title);
-                            const why = describeDecision(creditLabel(itemHrid, true), decision);
+                            const why = noMarket ? '' : describeDecision(creditLabel(itemHrid, true), decision);
                             if (why) titles.push(why);
                         }
                     }
@@ -3230,9 +3369,13 @@ class GuildCreditValue {
                         const covered = entry.market
                             .map(({ itemHrid, gap }) => creditText(itemHrid, gap, true))
                             .join(', ');
-                        noteParts.push(`buy ≈${formatKMB(entry.marketGold)} gold of mats → ${covered}`);
-                        for (const { itemHrid, decision } of entry.market) {
-                            const why = describeDecision(creditLabel(itemHrid, true), decision);
+                        noteParts.push(
+                            noMarket
+                                ? `gather or get → ${covered}`
+                                : `buy ≈${formatKMB(entry.marketGold)} gold of mats → ${covered}`
+                        );
+                        for (const { itemHrid, decision } of noMarket ? [] : entry.market) {
+                            const why = noMarket ? '' : describeDecision(creditLabel(itemHrid, true), decision);
                             if (why) titles.push(why);
                         }
                     }
@@ -3261,7 +3404,8 @@ class GuildCreditValue {
             // The gold half of the same walk. Named separately because it is a
             // different pocket: the token figure is what the balance covers, this
             // is what the marketplace charges on top.
-            const bought = plan.marketSpent > 0 ? ` plus ≈${formatKMB(plan.marketSpent)} gold of mats` : '';
+            const bought =
+                plan.marketSpent > 0 && !noMarket ? ` plus ≈${formatKMB(plan.marketSpent)} gold of mats` : '';
             walk.textContent =
                 plan.count === 0
                     ? `Nothing on this list is affordable with ${balance.toLocaleString()} tokens`
@@ -3303,14 +3447,17 @@ class GuildCreditValue {
          */
         function renderNextBuyFlow(owedCredits, owedTokenCredits, itemDetailMap, inventory, host) {
             const topConversions = buildTopConversions(itemDetailMap, 1);
-            const mats = creditShortfallMaterials(owedCredits, topConversions, inventory);
-            const steps = creditConversionPlan(owedCredits, topConversions, itemDetailMap);
+            const held = noMarket ? heldExchanges(owedCredits, itemDetailMap, inventory) : null;
+            const mats = held ? [] : creditShortfallMaterials(owedCredits, topConversions, inventory);
+            const steps = held ? held.steps : creditConversionPlan(owedCredits, topConversions, itemDetailMap);
             const tokenSteps = tokenConversionPlan(owedTokenCredits, itemDetailMap);
-            if (mats.length === 0 && steps.length === 0 && tokenSteps.length === 0) return;
+            const toGather = held && Object.keys(held.owed).length > 0;
+            if (mats.length === 0 && steps.length === 0 && tokenSteps.length === 0 && !toGather) return;
 
             const flow = document.createElement('div');
             flow.className = 'mwi-shrine-next-buy-flow';
             flow.style.cssText = 'margin-top:6px;';
+            if (held) appendGatherLine(flow, held.owed, itemDetailMap);
 
             if (mats.length > 0) {
                 const button = document.createElement('button');
@@ -3334,7 +3481,7 @@ class GuildCreditValue {
             if (steps.length > 0 || tokenSteps.length > 0) {
                 const title = document.createElement('div');
                 title.style.cssText = `margin-top:5px; font-size:10px; color:${GAME_COLORS.textDim};`;
-                title.textContent = 'then convert:';
+                title.textContent = noMarket ? 'convert:' : 'then convert:';
                 flow.appendChild(title);
 
                 for (const step of tokenSteps) {
@@ -3345,7 +3492,7 @@ class GuildCreditValue {
                     line.style.cssText = `font-size:10px; color:${GAME_COLORS.heading}; white-space:normal; overflow-wrap:anywhere; padding:1px 0;`;
                     line.textContent = `convert ${step.tokens.toLocaleString()} tok → ${step.credits.toLocaleString()} ${shortCreditName(step.creditName)}`;
                     line.title = [
-                        `${step.tokens.toLocaleString()} guild tokens exchange here for ${step.credits.toLocaleString()} ${step.creditName} — the ${step.owed.toLocaleString()} still owed, rounded up to whole exchanges. Cheaper than buying its materials.`,
+                        `${step.tokens.toLocaleString()} guild tokens exchange here for ${step.credits.toLocaleString()} ${step.creditName} — the ${step.owed.toLocaleString()} still owed, rounded up to whole exchanges.${noMarket ? '' : ' Cheaper than buying its materials.'}`,
                         described?.title,
                     ]
                         .filter(Boolean)
@@ -3359,7 +3506,7 @@ class GuildCreditValue {
                     line.dataset.creditHrid = step.creditItemHrid;
                     line.style.cssText = `font-size:10px; color:${GAME_COLORS.heading}; white-space:normal; overflow-wrap:anywhere; padding:1px 0;`;
                     line.textContent = `convert ${step.itemCount.toLocaleString()}× ${step.itemName} → ${step.creditCount.toLocaleString()} ${shortCreditName(step.creditName)}`;
-                    line.title = `${step.itemCount.toLocaleString()} ${step.itemName} exchanges here for ${step.creditCount.toLocaleString()} ${step.creditName} — the ${step.owed.toLocaleString()} still owed, rounded up to whole exchanges`;
+                    line.title = exchangeTitle(step);
                     flow.appendChild(line);
                 }
             }
@@ -3855,6 +4002,8 @@ class GuildCreditValue {
     _renderShrine(modalEl) {
         if (!config.getSetting('guildCreditValue', true)) return;
 
+        this._shrineModal = modalEl;
+
         // Any previously armed triggers belong to the render being replaced; the
         // fresh ones go on at the end, once there is something to keep current.
         this._disconnectShrineObservers();
@@ -4090,6 +4239,9 @@ class GuildCreditValue {
             wrapper.appendChild(note);
         }
 
+        // Nothing to buy: what the upgrade needs and what is held, with no gold figure
+        if (cannotBuy()) wrapper.replaceChildren(neededTable(rows));
+
         // Build missing mats list from top-1 conversion per credit row
         // Added up by item first: two credits can share their cheapest item (gold and red both take charms), and
         // each taking the whole held stack off its own share would leave one of them short
@@ -4120,7 +4272,7 @@ class GuildCreditValue {
             }
         }
 
-        if (missingMats.length > 0) {
+        if (missingMats.length > 0 && !cannotBuy()) {
             const missingBtn = document.createElement('button');
             missingBtn.style.cssText = `
                 width:100%; padding:8px 12px; margin-top:8px;
@@ -4345,6 +4497,7 @@ class GuildCreditValue {
         // Invalidate any Missing Mats Marketplace click still polling for the
         // marketplace tablist — see `_switchGeneration`'s docstring.
         this._switchGeneration++;
+        this._shrineModal = null;
         this.autofillManager.cleanup();
         this.unregisterObservers.forEach((fn) => fn());
         this.unregisterObservers = [];

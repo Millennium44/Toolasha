@@ -32,6 +32,7 @@ import { blockHeldKey } from '../../utils/action-press.js';
 import { setReactInputValue } from '../../utils/react-input.js';
 import { openShoppingList } from '../../utils/shopping-list.js';
 import { getGameObject } from '../../utils/item-navigation.js';
+import { cannotBuy } from '../../utils/ironcow-valuation.js';
 import {
     MODAL_SELECTOR,
     isButtonDisabled,
@@ -177,6 +178,7 @@ export function buildWalkSteps(plan, inventory) {
     } = plan;
     const conversions = plan.conversions || topConversions || {};
     const out = [];
+    const canBuy = !cannotBuy();
 
     // What each item has left once earlier steps have taken their share
     const left = new Map();
@@ -236,7 +238,18 @@ export function buildWalkSteps(plan, inventory) {
             const batches = take(option);
             if (batches > 0) heldSteps.push(stepFor(option, batches, batches));
         }
-        const buyBatches = remaining > 0 ? Math.ceil(remaining / top.creditCount) : 0;
+        const buyBatches = canBuy && remaining > 0 ? Math.ceil(remaining / top.creditCount) : 0;
+        // Nothing can be bought: what held stock does not cover is left as credits to get, naming no item
+        if (!canBuy && remaining > 0) {
+            out.push({
+                id: `get:${creditHrid}`,
+                kind: 'unpriced',
+                creditHrid,
+                creditName,
+                owed: remaining,
+                blocked: { code: 'get', text: 'gather or get items that exchange for them' },
+            });
+        }
         if (buyBatches > 0) {
             const entry = wanted.get(top.hrid) || {
                 name: top.name || itemName(itemDetailMap, top.hrid),
@@ -354,16 +367,16 @@ export function buildWalkSteps(plan, inventory) {
         const top = (conversions?.[creditHrid] || [])[0];
         if (top?.hrid && top.itemCount > 0 && top.creditCount > 0) continue;
         const creditName = itemName(itemDetailMap, creditHrid);
+        const text = `unpriced: nothing on the market converts into ${shortName(creditName)} at a known price`;
         out.push({
             id: `unpriced:${creditHrid}`,
             kind: 'unpriced',
             creditHrid,
             creditName,
             owed,
-            blocked: {
-                code: 'unpriced',
-                text: `unpriced: nothing on the market converts into ${shortName(creditName)} at a known price`,
-            },
+            blocked: canBuy
+                ? { code: 'unpriced', text }
+                : { code: 'get', text: 'gather or get items that exchange for them' },
         });
     }
     return out;
@@ -999,8 +1012,8 @@ export class ShrineWalker {
             ? "Press the game's own confirm for you, once. Refuses unless the open form is for exactly this item, " +
               '+0 and this quantity.'
             : next
-              ? 'One press, one step: the marked step below. Buys open the marketplace; exchanges press the ' +
-                "game's Exchange button once."
+              ? `One press, one step: the marked step below. ${cannotBuy() ? 'E' : 'Buys open the marketplace; e'}` +
+                "xchanges press the game's Exchange button once."
               : 'Nothing can be pressed right now; the status line says why.';
         blockHeldKey(button);
         button.addEventListener('click', (event) => {
@@ -1045,11 +1058,11 @@ export class ShrineWalker {
             steps.every((step) => step.kind === 'level' && step.blocked?.code === 'cost')
         ) {
             statusText =
-                `Nothing to buy or convert, but the levels need ${plan.levelTokensShort.toLocaleString()} more ` +
+                `Nothing to ${cannotBuy() ? '' : 'buy or '}convert, but the levels need ${plan.levelTokensShort.toLocaleString()} more ` +
                 'guild tokens, which only trials give.';
             tone = '#fbbf24';
         } else if (steps.length === 0) {
-            statusText = 'Nothing to buy and nothing to convert: the plan is covered.';
+            statusText = `Nothing ${cannotBuy() ? '' : 'to buy and nothing '}to convert: the plan is covered.`;
             tone = '#4ade80';
         } else if (next) {
             statusText = `Next: ${openerText(next)}${describeStep(next)}`;

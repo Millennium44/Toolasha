@@ -61,6 +61,14 @@ export function isIronCowCharacter() {
 }
 
 /**
+ * Whether words that say "buy" have nobody to say it to: Iron Cow Mode is on, or the game mode is Iron Cow.
+ * @returns {boolean}
+ */
+export function cannotBuy() {
+    return isIronCowCharacter() || config.getSetting?.('ironCow_enabled') === true;
+}
+
+/**
  * The valuation in force for the current character.
  * @returns {'market'|'vendor'|'best'} Always 'market' for a character that is not Iron Cow
  */

@@ -49,6 +49,7 @@ import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
 import { openMissingMaterials } from '../actions/missing-materials-button.js';
 import { openShoppingList } from '../../utils/shopping-list.js';
+import { cannotBuy } from '../../utils/ironcow-valuation.js';
 import { navigateToAction } from '../../utils/item-navigation.js';
 import { openCombatZoneAtTier } from '../../utils/combat-zone-open.js';
 import { formatKMB, parseKMB, timeReadable } from '../../utils/formatters.js';
@@ -271,7 +272,8 @@ function claimEntries(plans) {
  * @returns {{label: string, title: string, open: Function}|null} The button to draw, if any
  */
 export function shoppingFor(step) {
-    if (!step || step.done) return null;
+    // Every button here opens the marketplace
+    if (!step || step.done || cannotBuy()) return null;
     const details = step.details || {};
 
     if (step.kind === 'enhance') {
@@ -364,7 +366,12 @@ export function navigationFor(step) {
     // the first leg is the one you would start with
     const rate = details.rate?.actionHrid ? details.rate : details.legs?.find((leg) => leg?.rate?.actionHrid)?.rate;
     const actionHrid =
-        rate?.actionHrid || (step.kind === 'acquire' && details.strategy === 'craft' ? details.actionHrid : null);
+        rate?.actionHrid ||
+        (step.kind === 'acquire'
+            ? details.strategy === 'craft'
+                ? details.actionHrid
+                : details.sourceActionHrid
+            : null);
 
     if (!actionHrid) return null;
     const combat = rate?.kind === 'combat';
@@ -570,6 +577,12 @@ class GoalPlannerPanel {
 
         this._watchForReached();
 
+        // The steps' words follow Iron Cow Mode, so switching it prices and draws them again
+        this._offMode?.();
+        this._offMode = config.onSettingChange?.('ironCow_enabled', () => {
+            if (current() && this.goals.length) this.refresh();
+        });
+
         // With no pricing: a goal reached or removed since the planner last replanned lets its claim go here
         const back = this.switchedOff.has(dataManager.getCurrentCharacterId());
         if (!this.unread) {
@@ -596,6 +609,8 @@ class GoalPlannerPanel {
         // release the goals' claims while it is off, so they would hide stock until they expired
         this._unwatch?.();
         this._unwatch = null;
+        this._offMode?.();
+        this._offMode = null;
         if (config.getSetting('goalPlanner') === false) {
             // Turned back on, these claims are made again from the last plans
             this.switchedOff.add(dataManager.getCurrentCharacterId());
@@ -801,7 +816,7 @@ class GoalPlannerPanel {
         this.notice = null;
         const token = (this.pricingToken = (this.pricingToken || 0) + 1);
         this.pricingProgress = null;
-        this._status(reprice ? 'Pricing…' : 'Planning…');
+        this._status(reprice && !cannotBuy() ? 'Pricing…' : 'Planning…');
         // Who this plan is for, fixed before the pricing. `buildPlannerContext()`
         // is the multi-second market fetch the "Pricing…" status exists for, and
         // everything after it — the context, the plans, the snapshot write — was
@@ -831,7 +846,7 @@ class GoalPlannerPanel {
                 onProgress: (progress) => {
                     if (gone() || !this.busy || this.pricingToken !== token) return;
                     this.pricingProgress = progress;
-                    this._status(this._busyStatus(reprice ? 'Pricing…' : 'Planning…'));
+                    this._status(this._busyStatus(reprice && !cannotBuy() ? 'Pricing…' : 'Planning…'));
                 },
             });
             if (!planned || gone()) return;
@@ -1251,7 +1266,8 @@ class GoalPlannerPanel {
      */
     _busyStatus(plain) {
         const progress = this.pricingProgress;
-        return progress && progress.total > 0 ? `Pricing ${progress.done} of ${progress.total}…` : plain;
+        const verb = cannotBuy() ? 'Planning' : 'Pricing';
+        return progress && progress.total > 0 ? `${verb} ${progress.done} of ${progress.total}…` : plain;
     }
 
     // -------------------------------------------------------------------------
@@ -1278,14 +1294,12 @@ class GoalPlannerPanel {
     _draw() {
         this.bodyEl.replaceChildren();
 
-        this._status(
-            this.notice ||
-                (this.busy
-                    ? this._busyStatus('Pricing…')
-                    : this.pricedAt
-                      ? `priced ${new Date(this.pricedAt).toLocaleTimeString()}${pricedAgo(this.pricedAt)}`
-                      : 'not priced yet')
-        );
+        // With nothing bought there is no price time to show
+        const priced = this.pricedAt
+            ? `priced ${new Date(this.pricedAt).toLocaleTimeString()}${pricedAgo(this.pricedAt)}`
+            : 'not priced yet';
+        const idle = cannotBuy() ? (this.pricedAt ? '' : 'not planned yet') : priced;
+        this._status(this.notice || (this.busy ? this._busyStatus(cannotBuy() ? 'Planning…' : 'Pricing…') : idle));
 
         this.bodyEl.appendChild(this._addSection());
         if (this.removeNotice) {
@@ -1295,7 +1309,8 @@ class GoalPlannerPanel {
         // A rate that is missing or old is worth a line: a plan that ranks
         // gathering first because nobody has ever run an all-zones sim looks
         // exactly like a plan that ranks gathering first because it wins.
-        for (const note of this.rateNotes || []) {
+        const rateNotes = (this.rateNotes || []).filter((note) => !cannotBuy() || !/market|price/i.test(note));
+        for (const note of rateNotes) {
             this.bodyEl.appendChild(
                 span(note, {
                     display: 'block',
@@ -1348,7 +1363,9 @@ class GoalPlannerPanel {
 
         // One fetch priced every card, so the sentence about that fetch belongs
         // to the panel rather than to each of them
-        const note = withoutSavedAge(this.plans.find((plan) => plan?.confidence?.note)?.confidence?.note);
+        const note = cannotBuy()
+            ? ''
+            : withoutSavedAge(this.plans.find((plan) => plan?.confidence?.note)?.confidence?.note);
         if (note) {
             this.bodyEl.appendChild(
                 span(note, {
@@ -1613,7 +1630,7 @@ class GoalPlannerPanel {
 
         if (!plan) {
             const waiting = this.busy || this.adding.has(goal.id);
-            const why = waiting ? 'Planning…' : 'Not priced yet — press Refresh.';
+            const why = waiting ? 'Planning…' : `Not ${cannotBuy() ? 'planned' : 'priced'} yet — press Refresh.`;
             card.appendChild(span(why, { display: 'block', color: COLORS.textDim }));
             return card;
         }
