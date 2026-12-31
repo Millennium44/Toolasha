@@ -1653,7 +1653,7 @@ export const settingsGroups = {
                 label: 'Quote enhancement predictions at pro rates instead of your stats',
                 type: 'checkbox',
                 default: false,
-                help: 'Prices the enhancement path and milestones as a top-end enhancer (level 140, Observatory 8, ultra + blessed tea, +15 Celestial enhancer, +10 to +12 gear) instead of your own gear. Also toggled from the "Yours / Pro" chip on the tooltip header, or with P while the tooltip is open.',
+                help: 'Prices the enhancement path and milestones as a top-end enhancer (level 145, Observatory 8, ultra + blessed tea, +15 Celestial enhancer, +10 gear with Explorer\'s Gloves ★) instead of your own gear. Also toggled from the "Yours / Pro" chip on the tooltip header, or with P while the tooltip is open.',
             },
             itemTooltip_enhancingHourlyRate: {
                 id: 'itemTooltip_enhancingHourlyRate',
@@ -1824,10 +1824,12 @@ export const settingsGroups = {
                 id: 'enhanceSim_enhancingLevel',
                 label: 'Enhancing skill level',
                 type: 'number',
-                default: 140,
+                default: 145,
+                // A stored former default is still untouched (enhancement-config.js FORMER_DEFAULTS)
+                formerDefaults: [140],
                 min: 1,
                 max: 200,
-                help: 'Default: 140 (professional enhancer level)',
+                help: 'Default: 145 (professional enhancer level)',
                 disabledBy: 'enhanceSim_autoDetect',
             },
             enhanceSim_houseLevel: {
@@ -1871,8 +1873,9 @@ export const settingsGroups = {
                 id: 'enhanceSim_gear_gloves',
                 label: 'Gloves',
                 type: 'enhanceGear',
-                // No tier in the default, and '' for Enchanted: a value stored before the choice existed has none
-                default: { enabled: true, level: 12 },
+                // '' is Enchanted: a value stored before the choice existed has no tier
+                default: { enabled: true, tier: 'explorers_refined', level: 10 },
+                formerDefaults: [{ enabled: true, level: 12 }],
                 tiers: [
                     { value: '', label: 'Enchanted' },
                     { value: 'explorers', label: "Explorer's", itemHrid: '/items/explorers_gloves' },

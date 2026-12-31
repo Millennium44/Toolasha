@@ -336,8 +336,8 @@ describe('getProRatesParams', () => {
     test('quotes the shipped professional kit, not this character', () => {
         const pro = getProRatesParams();
 
-        // 140 plus the ultra tea's +8, which is the kit the settings panel ships with
-        expect(pro.enhancingLevel).toBe(148);
+        // 145 plus the ultra tea's +8, which is the kit the settings panel ships with
+        expect(pro.enhancingLevel).toBe(153);
         expect(pro.houseLevel).toBe(8);
         expect(pro.teas.ultraEnhancing).toBe(true);
         expect(pro.teas.blessed).toBe(true);
@@ -429,9 +429,16 @@ describe('the gloves type on the manual bench', () => {
         expect(quoted()).toEqual({ gear: ['Enchanted Gloves'], overrides: ['Gloves'] });
     });
 
-    test('the pro bench keeps Enchanted', () => {
+    test('the pro bench wears the refined Explorer gloves', () => {
         wear('/items/explorers_gloves');
-        expect(getProRatesParams().slotBreakdown.map((slot) => slot.name)).toContain('Enchanted Gloves');
+        expect(getProRatesParams().slotBreakdown.map((slot) => slot.name)).toContain("Explorer's Gloves ★");
+    });
+
+    test('a stored former default is still untouched, not a typed override', () => {
+        wear('/items/explorers_gloves');
+        character.settings.enhanceSim_enhancingLevel = 140;
+        expect(quoted()).toEqual({ gear: ["Explorer's Gloves"], overrides: [] });
+        expect(getEnhancingParams().enhancingLevel).toBe(42);
     });
 });
 
@@ -454,6 +461,13 @@ describe('shipped defaults versus the settings schema', () => {
         // The whole bench, not a lucky subset: level, house, tea ×2, achievement, ten gear
         // slots, community buff, and the auto-detect switch itself
         expect(keys.length).toBeGreaterThanOrEqual(16);
+
+        const { isShippedValue, FORMER_DEFAULTS } = await import('./enhancement-config.js');
+        for (const [key, former] of Object.entries(FORMER_DEFAULTS)) {
+            expect(getSettingDefinition(key).formerDefaults, key).toEqual(former);
+            for (const value of former)
+                expect(isShippedValue(key, value, getSettingDefinition(key).default)).toBe(true);
+        }
 
         for (const key of keys) {
             const definition = getSettingDefinition(key);

@@ -170,7 +170,7 @@ export function describeEnhancementSource(params) {
             label: 'Pro',
             // Must describe the shipped kit in enhancement-config.js / settings-schema.js —
             // the same numbers "Reset to pro defaults" writes into the manual bench
-            detail: 'Pro rates: enhancing 140, Observatory 8, ultra + blessed tea, +15 Celestial enhancer, +10–12 gear',
+            detail: 'Pro rates: enhancing 145, Observatory 8, ultra + blessed tea, +15 Celestial enhancer, +10 gear (Explorer’s Gloves ★)',
         };
     }
 

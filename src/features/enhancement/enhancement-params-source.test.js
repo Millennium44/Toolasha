@@ -180,7 +180,7 @@ describe('the source indicator', () => {
 
         expect(source.kind).toBe('pro');
         expect(source.label).toBe('Pro');
-        expect(source.detail).toContain('140');
+        expect(source.detail).toContain('145');
         expect(source.detail).toContain('Celestial');
     });
 

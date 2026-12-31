@@ -133,8 +133,8 @@ export function getEnhancingParams({ actionContext = null } = {}) {
 }
 
 /**
- * The kit this script ships with: enhancing 140, a max Observatory, ultra and blessed tea, a
- * +15 Celestial enhancer, +12 gloves, a +10 refined chance cape and +10 everything else. It is
+ * The kit this script ships with: enhancing 145, a max Observatory, ultra and blessed tea, a
+ * +15 Celestial enhancer, +10 refined Explorer's Gloves, a +10 refined chance cape and +10 everything else. It is
  * what the manual fields are preloaded with, so the "pro rates" a surface quotes and the
  * defaults the settings panel shows are one definition rather than two that can drift — the
  * shipped values passed to `readSetting` below MUST equal the `default`s in settings-schema.js
@@ -218,6 +218,29 @@ function settingsEqual(a, b) {
         if (a[key] !== b[key]) return false;
     }
     return true;
+}
+
+/**
+ * Values a bench field shipped with before. A saved map holds every default, so a stored former default is as
+ * untouched as the current one: read as a choice it would quote a stranger's bench as the player's own. The
+ * schema's `formerDefaults` carries the same list (enhancement-config.test.js pins the two).
+ */
+export const FORMER_DEFAULTS = {
+    enhanceSim_enhancingLevel: [140],
+    enhanceSim_gear_gloves: [{ enabled: true, level: 12 }],
+};
+
+/**
+ * @param {string} key - Setting id
+ * @param {*} value - Stored value
+ * @param {*} shippedDefault - The value the field ships with now
+ * @returns {boolean} True when the value is a shipped one, so nobody chose it
+ */
+export function isShippedValue(key, value, shippedDefault) {
+    return (
+        settingsEqual(value, shippedDefault) ||
+        (FORMER_DEFAULTS[key] || []).some((former) => settingsEqual(value, former))
+    );
 }
 
 /**
@@ -623,11 +646,12 @@ function getManualParams({ useShippedDefaults = false, actionContext = null } = 
         const stored = config.getSettingValue(key, shippedDefault);
         const detectedValue = detectedSettings[key];
 
+        const untouched = isShippedValue(key, stored, shippedDefault);
         if (detectedValue === undefined) {
-            return stored;
+            return untouched ? shippedDefault : stored;
         }
         // Untouched shipped default: nobody chose this, so answer from the character
-        if (settingsEqual(stored, shippedDefault)) {
+        if (untouched) {
             return detectedValue;
         }
         if (label && !settingsEqual(stored, detectedValue)) {
@@ -640,7 +664,7 @@ function getManualParams({ useShippedDefaults = false, actionContext = null } = 
 
     // --- ENHANCING ---
     const houseLevel = getValue('enhanceSim_houseLevel', 8, 'Observatory level');
-    const baseEnhancingLevel = getValue('enhanceSim_enhancingLevel', 140, 'Enhancing level');
+    const baseEnhancingLevel = getValue('enhanceSim_enhancingLevel', 145, 'Enhancing level');
 
     // --- TEA ---
     const teaSelection = getValue('enhanceSim_tea', 'ultra', 'Tea');
@@ -741,7 +765,7 @@ function getManualParams({ useShippedDefaults = false, actionContext = null } = 
     }
 
     // Gloves
-    const gloves = getGear('enhanceSim_gear_gloves', { enabled: true, level: 12 }, 'Gloves');
+    const gloves = getGear('enhanceSim_gear_gloves', { enabled: true, tier: 'explorers_refined', level: 10 }, 'Gloves');
     if (gloves.enabled) {
         // No tier is Enchanted; so is a type this server does not have yet
         const chosen = GLOVES_TIERS[gloves.tier];
