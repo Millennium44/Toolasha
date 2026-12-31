@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
     /** itemHrid -> the gathering action that drops it */
     gathering: new Map(),
     clientData: null,
+    skills: null,
 }));
 
 vi.mock('../../core/config.js', () => ({
@@ -40,6 +41,7 @@ vi.mock('../../core/data-manager.js', () => ({
         off: (event) => mocks.dmHandlers.delete(event),
         getCurrentActions: () => mocks.currentActions,
         getInitClientData: () => mocks.clientData,
+        getSkills: () => mocks.skills,
     },
 }));
 
@@ -49,8 +51,11 @@ vi.mock('../../utils/house-cost-calculator.js', () => ({
 
 vi.mock('../../utils/item-navigation.js', () => ({
     navigateToEnhanceItem: () => false,
-    findActionForItem: (itemHrid) =>
-        mocks.gathering.has(itemHrid) ? { actionHrid: mocks.gathering.get(itemHrid), type: 'gathering' } : null,
+    findActionForItem: (itemHrid, { canGather = () => true } = {}) => {
+        const actionHrid = mocks.gathering.get(itemHrid);
+        if (!actionHrid || !canGather(mocks.clientData?.actionDetailMap?.[actionHrid] || {})) return null;
+        return { actionHrid, type: 'gathering' };
+    },
     navigateToAlchemyItem: () => ({ opened: false, selected: false }),
     navigateToAction: (actionHrid) => {
         mocks.navigatedActions.push(actionHrid);
@@ -156,6 +161,7 @@ beforeEach(() => {
     mocks.currentActions = [];
     mocks.gathering = new Map();
     mocks.clientData = null;
+    mocks.skills = null;
     document.body.innerHTML = '';
     craftingPlanWalk.isInitialized = false;
     craftingPlanWalk.unregisterHandlers = [];
@@ -1083,5 +1089,59 @@ describe('a craft that upgrades an item not yet in the bag', () => {
 
         expect(mocks.navigatedActions).toEqual(['/actions/cheese_boots', '/actions/azure_boots']);
         expect(stripText()).toContain('Step 2 of 2: craft 1 Azure Boots');
+    });
+});
+
+describe('gathering a material with Iron Cow Mode on', () => {
+    const material = (itemHrid, itemName) => ({ key: `buy:${itemHrid}`, kind: 'buy', itemHrid, itemName, count: 2 });
+    const press = (role) => strip().querySelector(`[data-role="${role}"]`).click();
+
+    beforeEach(() => {
+        mocks.settings.ironCow_enabled = true;
+        mocks.gathering.set('/items/milk', '/actions/milking/cow');
+    });
+
+    test('a skipped source material leaves the craft that upgrades it saying what is missing', () => {
+        mocks.clientData = { actionDetailMap: { '/actions/azure_boots': { upgradeItemHrid: '/items/cheese_boots' } } };
+
+        craftingPlanWalk.start(
+            buildWalkSteps(
+                craft('/items/azure_boots', 'Azure Boots', 1, '/actions/azure_boots', 1, [
+                    buy('/items/cheese_boots', 'Cheese Boots', 1),
+                ])
+            )
+        );
+
+        expect(stripText()).toContain('Skipped Cheese Boots');
+        expect(stripText()).toContain('Missing 1 cheese_boots: nothing queued makes it');
+        expect(mocks.navigatedActions).toEqual([]);
+    });
+
+    test('a spot above the character’s level is not opened', () => {
+        mocks.clientData = {
+            actionDetailMap: {
+                '/actions/milking/cow': {
+                    dropTable: [{ itemHrid: '/items/milk' }],
+                    levelRequirement: { skillHrid: '/skills/milking', level: 25 },
+                },
+            },
+        };
+        mocks.skills = [{ skillHrid: '/skills/milking', level: 1 }];
+
+        craftingPlanWalk.start([material('/items/milk', 'Milk'), material('/items/hide', 'Hide')]);
+
+        expect(mocks.navigatedActions).toEqual([]);
+        expect(stripText()).toContain('needs Milking 25');
+    });
+
+    test('Skip on a gather already queued does not call it skipped, and one with no count says so', () => {
+        craftingPlanWalk.start([material('/items/milk', 'Milk')]);
+        mocks.currentActions = [{ id: 'g1', actionHrid: '/actions/milking/cow', hasMaxCount: false }];
+        mocks.wsHandlers.get('actions_updated')({ endCharacterActions: mocks.currentActions });
+        expect(stripText()).toContain('set a count');
+
+        press('skip');
+
+        expect(stripText()).toBe('Walk complete.');
     });
 });

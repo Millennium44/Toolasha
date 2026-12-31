@@ -355,6 +355,19 @@ function waitingLine(step) {
         : `Missing ${amount}${have}: nothing queued makes it. Skip to go on`;
 }
 
+/**
+ * A gather queued with no count runs forever, and everything queued after it waits.
+ * @param {Object} step
+ * @returns {string}
+ */
+function endlessGatherNote(step) {
+    if (!step.sourceActionHrid || step.done) return '';
+    const endless = (dataManager.getCurrentActions?.() || []).some(
+        (row) => row.actionHrid === step.sourceActionHrid && !row.hasMaxCount
+    );
+    return endless ? ' ⚠ Queued with no count: set a count, or what follows waits behind it' : '';
+}
+
 /** Human wording for one step, e.g. `craft 40 Rough Leather`. */
 function stepLabel(step) {
     const verb = step.kind === 'craft' ? 'craft' : step.getVerb?.toLowerCase() || 'buy';
@@ -591,8 +604,9 @@ class CraftingPlanWalk {
     skip() {
         if (!this.active) return;
         const step = this.currentStep();
-        // Left undone on purpose: said at the end, because it is not queued
-        if (step && !step.done) step.skipped = true;
+        // Left undone on purpose: said at the end, because it is not queued. A gather already queued is
+        const queued = step?.sourceActionHrid && this._queuedIdsFor(step.sourceActionHrid).size > 0;
+        if (step && !step.done && !queued) step.skipped = true;
         this._advance();
     }
 
@@ -967,6 +981,8 @@ class CraftingPlanWalk {
      */
     _onActionsUpdated(data) {
         const step = this.currentStep();
+        // A gather step's line follows its queued row (one with no count says so)
+        if (step?.sourceActionHrid && !step.done) this._render();
         if (!step || step.kind !== 'craft' || step.done) return;
         const rows = data?.endCharacterActions;
         if (!Array.isArray(rows)) return;
@@ -1297,7 +1313,7 @@ class CraftingPlanWalk {
             `${step.lead ? `${step.lead} ` : ''}Step ${this.index + 1} of ${this.steps.length}: ` +
             (step.waiting && !step.done
                 ? `${waitingLine(step)} (then craft ${formatWithSeparator(step.count)} ${step.itemName})`
-                : stepLabel(step));
+                : stepLabel(step) + endlessGatherNote(step));
         strip.querySelector('[data-role="skip"]').hidden = false;
         strip.querySelector('[data-role="next"]').hidden = !step.done;
         strip.querySelector('[data-role="stop"]').textContent = 'Stop';

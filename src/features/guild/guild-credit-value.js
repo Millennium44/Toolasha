@@ -57,7 +57,7 @@ import {
     explainGuildTokenValue,
 } from './guild-token-value.js';
 import { BUTTON_LOOK, GAME_COLORS, GAME_TILE_CSS, gameButtonCss } from '../../utils/game-look.js';
-import { ShrineWalker, findCreditTiles, SHOP_TAB_SELECTOR } from './guild-shrine-walk.js';
+import { ShrineWalker, buildWalkSteps, findCreditTiles, SHOP_TAB_SELECTOR } from './guild-shrine-walk.js';
 import { openShrinePlannerPopout } from './guild-shrine-popout.js';
 import { bringPanelToFront } from '../../utils/panel-z-index.js';
 import { registerCommand, unregisterCommand } from '../../utils/command-registry.js';
@@ -1626,6 +1626,8 @@ class GuildCreditValue {
         // The planner's words follow Iron Cow Mode, so switching it redraws every open copy
         const unregisterMode = config.onSettingChange?.('ironCow_enabled', () => {
             for (const hook of Object.values(this._plannerHooks)) if (hook.wrapper.isConnected) hook.rebuild?.();
+            // And an open upgrade window's cost table
+            if (this._shrineModal?.isConnected) this._renderShrine(this._shrineModal);
         });
         if (unregisterMode) this.unregisterObservers.push(unregisterMode);
 
@@ -2650,7 +2652,7 @@ class GuildCreditValue {
                 if (beyondSpare && mode !== 'tokens' && !covered.has(itemHrid)) continue;
                 const spareNote = beyondSpare ? ' (more than this plan leaves spare)' : '';
                 note.textContent = `or convert ${described.approx ? '≈' : ''}${tokensNeeded.toLocaleString()} tokens${spareNote}`;
-                note.title = [described.title, describeDecision(shortCreditName(name), decision)]
+                note.title = [described.title, noMarket ? '' : describeDecision(shortCreditName(name), decision)]
                     .filter(Boolean)
                     .join(' ');
                 totalsEl.appendChild(note);
@@ -2734,20 +2736,21 @@ class GuildCreditValue {
             // Fresh per recalculation: the ranking is by live ask price, and a
             // cached one would send the user after yesterday's cheapest bar
             const topConversions = buildTopConversions(itemDetailMap, 1);
-            // With nothing to buy, no item is picked by its asking price: the credits are only named
-            const missingMats = noMarket ? [] : creditShortfallMaterials(marketOwed, topConversions, inventory);
-            const steps = noMarket ? [] : creditConversionPlan(marketOwed, topConversions, itemDetailMap);
+            // With nothing to buy, only held stock is exchanged and the rest of the credits are just named
+            const held = noMarket ? heldExchanges(marketOwed, itemDetailMap, inventory) : null;
+            const missingMats = held ? [] : creditShortfallMaterials(marketOwed, topConversions, inventory);
+            const steps = held ? held.steps : creditConversionPlan(marketOwed, topConversions, itemDetailMap);
             const tokenSteps = tokenConversionPlan(tokenOwed, itemDetailMap);
             const flow = { missingMats, steps, tokenSteps, topConversions };
 
             if (missingMats.length > 0) renderMissingMatsButton(missingMats);
-            if (noMarket) appendGatherLine(matsEl, marketOwed, itemDetailMap);
+            if (held) appendGatherLine(matsEl, held.owed, itemDetailMap);
 
             if (steps.length === 0 && tokenSteps.length === 0) return flow;
 
             const title = document.createElement('div');
             title.style.cssText = `margin-top:5px; font-size:10px; color:${GAME_COLORS.textDim};`;
-            title.textContent = 'then convert:';
+            title.textContent = noMarket ? 'convert:' : 'then convert:';
             matsEl.appendChild(title);
 
             for (const step of tokenSteps) {
@@ -2767,7 +2770,9 @@ class GuildCreditValue {
                             : `the ${step.owed.toLocaleString()} still owed, rounded up to whole exchanges`
                     }.`,
                     held &&
-                        `The other ${cap.remainder.toLocaleString()} are on the shopping list as materials instead.`,
+                        (noMarket
+                            ? `The other ${cap.remainder.toLocaleString()} are left to gather or get.`
+                            : `The other ${cap.remainder.toLocaleString()} are on the shopping list as materials instead.`),
                     cap?.chosen &&
                         `${cap.over.toLocaleString()} tokens more than this plan leaves spare — you picked this color's exchange, so it stays.`,
                     described?.title,
@@ -2783,10 +2788,49 @@ class GuildCreditValue {
                 line.dataset.creditHrid = step.creditItemHrid;
                 line.style.cssText = `font-size:10px; color:${GAME_COLORS.heading}; white-space:normal; overflow-wrap:anywhere; padding:1px 0;`;
                 line.textContent = `convert ${step.itemCount.toLocaleString()}× ${step.itemName} → ${step.creditCount.toLocaleString()} ${shortCreditName(step.creditName)}`;
-                line.title = `${step.itemCount.toLocaleString()} ${step.itemName} exchanges here for ${step.creditCount.toLocaleString()} ${step.creditName} — the ${step.owed.toLocaleString()} still owed, rounded up to whole exchanges`;
+                line.title = exchangeTitle(step);
                 matsEl.appendChild(line);
             }
             return flow;
+        }
+
+        /**
+         * The exchanges held stock already covers, and the credits still to gather or get: the walk's own split.
+         */
+        function heldExchanges(owedCredits, itemDetailMap, inventory) {
+            const walk = buildWalkSteps(
+                {
+                    shoppingOwed: owedCredits,
+                    conversions: buildTopConversions(itemDetailMap, Infinity),
+                    itemDetailMap,
+                },
+                inventory
+            );
+            const owed = {};
+            const steps = [];
+            for (const step of walk) {
+                if (step.kind === 'unpriced') owed[step.creditHrid] = step.owed;
+                else if (step.kind === 'exchange') {
+                    steps.push({
+                        creditItemHrid: step.creditHrid,
+                        creditName: step.creditName,
+                        itemHrid: step.itemHrid,
+                        itemName: step.itemName,
+                        itemCount: step.batches * step.perItems,
+                        creditCount: step.batches * step.perCredits,
+                        owed: owedCredits[step.creditHrid],
+                    });
+                }
+            }
+            return { owed, steps };
+        }
+
+        /** What one material exchange line says on hover */
+        function exchangeTitle(step) {
+            const trade = `${step.itemCount.toLocaleString()} ${step.itemName} exchanges here for ${step.creditCount.toLocaleString()} ${step.creditName}`;
+            return noMarket
+                ? `${trade}, from what you hold`
+                : `${trade} — the ${step.owed.toLocaleString()} still owed, rounded up to whole exchanges`;
         }
 
         /** Under the totals: the credits whose materials are gathered or got */
@@ -3077,7 +3121,16 @@ class GuildCreditValue {
                 'Cheapest first by effective token cost: the level’s own token price plus the tokens its ' +
                 'plan spends converting credits, with the gold half named beside it. Colors ' +
                 'with neither a rate nor a market price are left out of the sum.';
-            heading.title =
+            // Without a market there is nothing to weigh or buy, so the wording names neither
+            const gatherTitles = {
+                tokens:
+                    'Cheapest first by token cost. Tokens: every color with a known rate is exchanged for; a ' +
+                    'color with no rate is gathered or got.',
+                gold:
+                    'Cheapest first by token cost. Materials: every color that items exchange into is gathered ' +
+                    'or got; a color nothing converts into is exchanged for tokens.',
+            };
+            const marketTitle =
                 {
                     auto:
                         `${RANKING_TITLE} Auto: each color goes whichever way is cheaper — credits the ` +
@@ -3092,12 +3145,13 @@ class GuildCreditValue {
                         'figure falls to the levels themselves — a color nothing converts into is still ' +
                         'exchanged for tokens, since there is nothing to buy.',
                 }[mode] || RANKING_TITLE;
+            heading.title = noMarket ? gatherTitles[mode] : marketTitle;
             heading.className = 'mwi-shrine-suggest-heading';
             heading.style.cursor = 'pointer';
             heading.style.userSelect = 'none';
             const collapsed = planState().suggestionsCollapsed === true;
             heading.innerHTML =
-                `<span>${collapsed ? '▶' : '▼'} Suggested Next Buys</span>` +
+                `<span>${collapsed ? '▶' : '▼'} Suggested Next ${noMarket ? 'Upgrades' : 'Buys'}</span>` +
                 `<span style="color:#e0e0e0; white-space:nowrap;">${tokenName}: <b>${balance.toLocaleString()}</b></span>`;
             suggestEl.appendChild(heading);
 
@@ -3110,7 +3164,8 @@ class GuildCreditValue {
             heading.addEventListener('click', () => {
                 const isOpen = suggestBody.style.display !== 'none';
                 suggestBody.style.display = isOpen ? 'none' : 'block';
-                heading.querySelector('span').textContent = `${isOpen ? '▶' : '▼'} Suggested Next Buys`;
+                heading.querySelector('span').textContent =
+                    `${isOpen ? '▶' : '▼'} Suggested Next ${noMarket ? 'Upgrades' : 'Buys'}`;
                 planState().suggestionsCollapsed = isOpen;
                 savePlanSoon();
             });
@@ -3282,7 +3337,7 @@ class GuildCreditValue {
                         for (const { itemHrid, rate, decision } of entry.conversions) {
                             const described = describeRate(rate);
                             if (described) titles.push(described.title);
-                            const why = describeDecision(creditLabel(itemHrid, true), decision);
+                            const why = noMarket ? '' : describeDecision(creditLabel(itemHrid, true), decision);
                             if (why) titles.push(why);
                         }
                     }
@@ -3296,7 +3351,7 @@ class GuildCreditValue {
                                 : `buy ≈${formatKMB(entry.marketGold)} gold of mats → ${covered}`
                         );
                         for (const { itemHrid, decision } of noMarket ? [] : entry.market) {
-                            const why = describeDecision(creditLabel(itemHrid, true), decision);
+                            const why = noMarket ? '' : describeDecision(creditLabel(itemHrid, true), decision);
                             if (why) titles.push(why);
                         }
                     }
@@ -3368,16 +3423,17 @@ class GuildCreditValue {
          */
         function renderNextBuyFlow(owedCredits, owedTokenCredits, itemDetailMap, inventory, host) {
             const topConversions = buildTopConversions(itemDetailMap, 1);
-            const mats = noMarket ? [] : creditShortfallMaterials(owedCredits, topConversions, inventory);
-            const steps = noMarket ? [] : creditConversionPlan(owedCredits, topConversions, itemDetailMap);
+            const held = noMarket ? heldExchanges(owedCredits, itemDetailMap, inventory) : null;
+            const mats = held ? [] : creditShortfallMaterials(owedCredits, topConversions, inventory);
+            const steps = held ? held.steps : creditConversionPlan(owedCredits, topConversions, itemDetailMap);
             const tokenSteps = tokenConversionPlan(owedTokenCredits, itemDetailMap);
-            const toGather = noMarket && Object.values(owedCredits).some((owed) => owed > 0);
+            const toGather = held && Object.keys(held.owed).length > 0;
             if (mats.length === 0 && steps.length === 0 && tokenSteps.length === 0 && !toGather) return;
 
             const flow = document.createElement('div');
             flow.className = 'mwi-shrine-next-buy-flow';
             flow.style.cssText = 'margin-top:6px;';
-            if (noMarket) appendGatherLine(flow, owedCredits, itemDetailMap);
+            if (held) appendGatherLine(flow, held.owed, itemDetailMap);
 
             if (mats.length > 0) {
                 const button = document.createElement('button');
@@ -3401,7 +3457,7 @@ class GuildCreditValue {
             if (steps.length > 0 || tokenSteps.length > 0) {
                 const title = document.createElement('div');
                 title.style.cssText = `margin-top:5px; font-size:10px; color:${GAME_COLORS.textDim};`;
-                title.textContent = 'then convert:';
+                title.textContent = noMarket ? 'convert:' : 'then convert:';
                 flow.appendChild(title);
 
                 for (const step of tokenSteps) {
@@ -3412,7 +3468,7 @@ class GuildCreditValue {
                     line.style.cssText = `font-size:10px; color:${GAME_COLORS.heading}; white-space:normal; overflow-wrap:anywhere; padding:1px 0;`;
                     line.textContent = `convert ${step.tokens.toLocaleString()} tok → ${step.credits.toLocaleString()} ${shortCreditName(step.creditName)}`;
                     line.title = [
-                        `${step.tokens.toLocaleString()} guild tokens exchange here for ${step.credits.toLocaleString()} ${step.creditName} — the ${step.owed.toLocaleString()} still owed, rounded up to whole exchanges. Cheaper than buying its materials.`,
+                        `${step.tokens.toLocaleString()} guild tokens exchange here for ${step.credits.toLocaleString()} ${step.creditName} — the ${step.owed.toLocaleString()} still owed, rounded up to whole exchanges.${noMarket ? '' : ' Cheaper than buying its materials.'}`,
                         described?.title,
                     ]
                         .filter(Boolean)
@@ -3426,7 +3482,7 @@ class GuildCreditValue {
                     line.dataset.creditHrid = step.creditItemHrid;
                     line.style.cssText = `font-size:10px; color:${GAME_COLORS.heading}; white-space:normal; overflow-wrap:anywhere; padding:1px 0;`;
                     line.textContent = `convert ${step.itemCount.toLocaleString()}× ${step.itemName} → ${step.creditCount.toLocaleString()} ${shortCreditName(step.creditName)}`;
-                    line.title = `${step.itemCount.toLocaleString()} ${step.itemName} exchanges here for ${step.creditCount.toLocaleString()} ${step.creditName} — the ${step.owed.toLocaleString()} still owed, rounded up to whole exchanges`;
+                    line.title = exchangeTitle(step);
                     flow.appendChild(line);
                 }
             }
@@ -3921,6 +3977,8 @@ class GuildCreditValue {
 
     _renderShrine(modalEl) {
         if (!config.getSetting('guildCreditValue', true)) return;
+
+        this._shrineModal = modalEl;
 
         // Any previously armed triggers belong to the render being replaced; the
         // fresh ones go on at the end, once there is something to keep current.

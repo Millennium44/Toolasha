@@ -1954,6 +1954,29 @@ describe('shrine upgrade planner — saved plan and next-buy suggestions', () =>
             );
         });
 
+        test('Iron Cow Mode: no title or line in the planner speaks of buying or the market', () => {
+            game.settings.ironCow_enabled = true;
+            const modal = openModal();
+            setTarget(modal, FORCE, 3);
+            const planner = modal.querySelector('.mwi-shrine-planner');
+            const titles = [...planner.querySelectorAll('[title]')].map((el) => el.title);
+
+            expect([planner.textContent, ...titles].join(' ')).not.toMatch(/buy|bought|market/i);
+        });
+
+        test('Iron Cow Mode: held materials come off the gather line and keep their exchange line', () => {
+            game.settings.ironCow_enabled = true;
+            game.inventory = [
+                { itemHrid: '/items/iron_bar', itemLocationHrid: '/item_locations/inventory', count: 100 },
+            ];
+            const modal = openModal();
+            setTarget(modal, FORCE, 3);
+            const planner = modal.querySelector('.mwi-shrine-planner').textContent;
+
+            expect(planner).toContain('Gather or get items that exchange for 30 Trade');
+            expect(planner).toContain('convert 100× Iron Bar → 20 Trade');
+        });
+
         test('a part-filled conversion still costs a whole one', () => {
             // The `_renderShrine` precedent's arithmetic, with no round number to
             // hide behind: 10 credits bought 4 at a time is three trades of 3 bars
@@ -3829,6 +3852,19 @@ describe('the shrine cost block keeps up with the modal', () => {
         guildCreditValue.cleanup();
         resetListeners();
         document.body.innerHTML = '';
+    });
+
+    test('switching Iron Cow Mode redraws the open cost table without the marketplace button', () => {
+        hold(0);
+        const modal = buildShrineModal(100);
+        game.observers['GuildPanel_guildModalContent'](modal);
+        expect(missingButton(modal)).toBeTruthy();
+
+        game.settings.ironCow_enabled = true;
+        game.settingListeners.ironCow_enabled();
+
+        expect(modal.querySelector('.mwi-shrine-cost')).toBeTruthy();
+        expect(missingButton(modal)).toBeFalsy();
     });
 
     test('enough credits means a cost table with no Missing Mats button', () => {
