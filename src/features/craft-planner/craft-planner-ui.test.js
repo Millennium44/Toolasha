@@ -13,6 +13,7 @@ const game = vi.hoisted(() => ({
     holdRead: null,
     inventory: [],
     writes: 0,
+    teardown: new Set(),
 }));
 
 vi.mock('../../core/data-manager.js', () => {
@@ -66,7 +67,10 @@ vi.mock('../../core/storage.js', () => ({
             game.onWrite = listener;
             return () => (game.onWrite = null);
         },
-        onBeforeTeardown: () => () => {},
+        onBeforeTeardown: (listener) => {
+            game.teardown.add(listener);
+            return () => game.teardown.delete(listener);
+        },
     },
 }));
 vi.mock('../../utils/asset-manifest.js', () => ({ default: { getSpriteUrl: async () => null } }));
@@ -127,6 +131,8 @@ beforeEach(() => {
 afterEach(() => {
     craftPlanner.disable();
     craftPlanner.unsavedBy.clear();
+    craftPlanner.lows.clear();
+    craftPlanner.lowSavedAt = 0;
     game.holdRead = null;
     delete document.hidden;
     document.body.replaceChildren();
@@ -184,7 +190,7 @@ describe('saved targets', () => {
 
         const before = structuredClone(list);
         vi.advanceTimersByTime(10);
-        lowerStart('b', 6)(list);
+        lowerStart('b', 6, list.targets.b.startAt)(list);
         expect(list.targets.b.start).toBe(6);
         expect(mergeCraftTargets(before, list).targets.b.start).toBe(6);
         expect(mergeCraftTargets(list, before).targets.b.start).toBe(6);
@@ -446,6 +452,62 @@ describe('the window', () => {
         await settle();
         const added = shownTargets(game.stored.get('craftPlannerTargets_c1'))[1];
         expect(added.start).toBe(8);
+    });
+
+    /** A "more" target over a count of which `held` are left, one fewer at each bag change when `every` is set */
+    let held;
+    const falling = ({ every = false } = {}) => {
+        held = 4999;
+        save(target('a', { mode: 'more', start: 5000, madeAt: 1 }));
+        game.plan = (list) => {
+            const lower = list[0].start > held ? held : undefined;
+            if (every) held -= 1;
+            return { ...emptyPlan(), targets: [{ index: 0, done: false, covered: false, lower }] };
+        };
+    };
+    const savedStart = () => game.stored.get('craftPlannerTargets_c1').targets.a.start;
+    const change = async () => {
+        game.handlers.get('items_updated')();
+        await vi.advanceTimersByTimeAsync(2000);
+    };
+
+    it('saves a steadily falling count at most once a minute, and the rest on close', async () => {
+        falling({ every: true });
+        await open();
+        for (let i = 0; i < 1800; i++) await change();
+
+        expect(game.writes).toBeLessThanOrEqual(61);
+        const before = savedStart();
+        craftPlanner.panel.hide();
+        await settle();
+
+        expect(savedStart()).toBeLessThanOrEqual(5000 - 1801);
+        expect(savedStart()).toBeLessThanOrEqual(before);
+    });
+
+    it.each([
+        [
+            'a hidden tab',
+            () => {
+                Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+                document.dispatchEvent(new Event('visibilitychange'));
+            },
+        ],
+        ['the feature going off', () => craftPlanner.disable()],
+        ['a character switch', () => game.handlers.get('character_switching')()],
+        ['the page closing', () => game.teardown.forEach((listener) => listener())],
+    ])('saves a waiting lower start on %s', async (_case, leave) => {
+        falling();
+        await open();
+        expect(savedStart()).toBe(4999);
+        held = 4998;
+        await change();
+        expect(savedStart()).toBe(4999);
+
+        leave();
+        await settle();
+
+        expect(savedStart()).toBe(4998);
     });
 
     it('says what is to collect and what an endless action uses', async () => {
