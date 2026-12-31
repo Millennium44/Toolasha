@@ -8,11 +8,23 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ### Craft Planner
 
-A new window (Ctrl+K, "Craft Planner") for planning crafts and house rooms. Save them as targets, each item as "10 more" or "have 10", and see what to gather, what to craft in order and what else you need, based on your bag and queue. It shows no prices, so Iron Cows can use it too, and Go opens the action for you.
+A new window (Ctrl+K, "Craft Planner") for planning crafts and house rooms. Save them as targets, each item as "10 more" or "have 10", and see what to gather, what to craft in order and what else you need, based on your bag and queue. Go opens the action for you, and Iron Cows can use it too, without any prices.
 
-### Craft Planner can walk your crafts
+### Craft Planner walks your gathering and crafts
 
-"Walk what can start" opens each craft you can queue now, one press at a time, with the count filled in. New "Plan" buttons on craft pages and house rooms add a target and open the planner.
+The walk opens each step with the count filled in, one press at a time: first the gathering you are short of, then the crafts behind it. Gathering counts are rounded up so the crafts seldom run short. New "Plan" buttons on craft pages and house rooms add a target and open the planner.
+
+### Craft Planner: time left, editable amounts and pausing
+
+The planner shows how long your gathering and crafting will take. Change a target's number right in its row, or untick it to pause it without removing it.
+
+### Craft Planner: buy or make
+
+Open a material to see what buying and making it would cost, and switch it to Buy. Bought ones move to a BUY list with a total and a button that opens the market list. "Set all cheapest" picks for you, and can count your time at your own gold rate.
+
+### Go back and forward in a guided walk
+
+Two arrows on the walk bar move between steps, in every guided walk. A skipped step can still be queued, one already queued is marked, and the walk ends only when no step is left open.
 
 ### Guild shrines in the Craft Planner
 
