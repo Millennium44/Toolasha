@@ -22,15 +22,18 @@ import dataManager from '../../core/data-manager.js';
 
 import { findAlchemyTablist, getAlchemyTabElements } from './alchemy-tabs.js';
 import { createHistoryTab, createHistoryWindow, scrollTablist } from './history-window.js';
+import { ALL_TYPE, AllHistoryViewer } from './all-history-viewer.js';
 
 /** Switcher order, and the order panes sit in the window. */
 export const ALCHEMY_HISTORY_TYPES = ['transmute', 'coinify', 'decompose'];
 
 /**
  * Label of each type: its switcher button, the window title, and the text of
- * the game's own alchemy tab that identifies the alchemy tablist.
+ * the game's own alchemy tab that identifies the alchemy tablist. `all` is the
+ * combined pane, offered first while two or more types are registered.
  */
 const TYPE_LABELS = {
+    all: 'All',
     transmute: 'Transmute',
     coinify: 'Coinify',
     decompose: 'Decompose',
@@ -53,6 +56,15 @@ export const PRELOAD_DELAY_MS = 20_000;
 // instead of one per line: a transmute row with many outputs was as tall as the screen
 const PHONE_CSS = `
 @media (pointer: coarse) and (max-width: 768px) {
+    .mwi-alchemy-history-switcher {
+        flex-wrap: wrap;
+    }
+    .mwi-alchemy-history-switcher button {
+        min-height: 32px !important;
+    }
+    .mwi-all-total-row {
+        display: none;
+    }
     .mwi-alchemy-history-results {
         display: grid;
         grid-template-rows: repeat(3, auto);
@@ -68,6 +80,8 @@ class AlchemyHistoryViewer {
         this.viewers = new Map();
         this.activeType = null;
         this.modal = null;
+        /** @type {AllHistoryViewer|null} the combined pane; lives as long as the window */
+        this.allViewer = null;
         this.alchemyTab = null;
         this.tabWatcher = null;
         // Bumped by every showType() and by teardown; a load that finishes under
@@ -89,6 +103,26 @@ class AlchemyHistoryViewer {
      */
     get enabledTypes() {
         return ALCHEMY_HISTORY_TYPES.filter((type) => this.viewers.has(type));
+    }
+
+    /**
+     * The switcher's buttons in order: All first, while there is more than one type to combine.
+     * @returns {string[]}
+     */
+    get switcherTypes() {
+        const enabled = this.enabledTypes;
+        return enabled.length > 1 ? [ALL_TYPE, ...enabled] : enabled;
+    }
+
+    /**
+     * @param {string} type
+     * @returns {Object|null} What draws the type's pane, or null when it is not on offer
+     */
+    viewerFor(type) {
+        if (type !== ALL_TYPE) return this.viewers.get(type) ?? null;
+        if (this.enabledTypes.length < 2) return null;
+        this.allViewer ??= new AllHistoryViewer(this);
+        return this.allViewer;
     }
 
     /**
@@ -140,7 +174,9 @@ class AlchemyHistoryViewer {
         this.viewers.set(type, viewer);
         this.addAlchemyTab();
         this.schedulePreload();
-        if (this.modal) this.renderSwitcher();
+        // A type that joins while All is up belongs in it
+        if (this.isOpen() && (this.pendingType ?? this.activeType) === ALL_TYPE) this.showType(ALL_TYPE);
+        else if (this.modal) this.renderSwitcher();
     }
 
     /**
@@ -158,9 +194,14 @@ class AlchemyHistoryViewer {
             this.teardown();
             return;
         }
-        // The type gone is the one on screen, or the one a load is still going for
-        const wasShowing = (this.pendingType ?? this.activeType) === type;
-        if (this.activeType === type) this.activeType = null;
+        if (!this.viewers.has(type)) this.allViewer?.dropType(type);
+        // The type gone is the one on screen, or the one a load is still going for; All goes with the second to last
+        const shown = this.pendingType ?? this.activeType;
+        const wasShowing = shown === type || (shown === ALL_TYPE && this.enabledTypes.length < 2);
+        if (this.activeType === type || (wasShowing && this.activeType === ALL_TYPE)) {
+            this.activeType = null;
+            this.syncPaneVisibility();
+        }
         if (wasShowing) {
             this.pendingType = null;
             if (this.isOpen()) {
@@ -194,6 +235,8 @@ class AlchemyHistoryViewer {
             el.style.flexWrap = flexWrap;
             this.tablistStyled = null;
         }
+        this.allViewer?.dispose();
+        this.allViewer = null;
         if (this.modal) {
             this.modal.remove();
             this.modal = null;
@@ -303,7 +346,7 @@ class AlchemyHistoryViewer {
 
     /**
      * Open the window on the type showing last this page load, else the type last
-     * picked in the switcher, else the first registered type. The window is on screen
+     * picked in the switcher, else All (the only registered type when there is one). The window is on screen
      * before anything is read; closing it during the load leaves it closed.
      * @returns {Promise<void>}
      */
@@ -313,7 +356,7 @@ class AlchemyHistoryViewer {
         this.modal.style.display = 'flex';
 
         let type = this.pendingType ?? this.activeType;
-        if (!this.viewers.has(type)) {
+        if (!this.switcherTypes.includes(type)) {
             let remembered = this.lastType;
             if (!remembered) {
                 const token = ++this.showToken;
@@ -323,8 +366,8 @@ class AlchemyHistoryViewer {
                 if (token !== this.showToken) return;
                 this.lastType = remembered;
             }
-            const enabled = this.enabledTypes;
-            type = enabled.includes(remembered) ? remembered : enabled[0];
+            const offered = this.switcherTypes;
+            type = offered.includes(remembered) ? remembered : offered[0];
         }
         if (type) await this.showType(type);
     }
@@ -336,12 +379,14 @@ class AlchemyHistoryViewer {
      * @returns {Promise<boolean>} Whether this type now owns the window
      */
     async showType(type) {
-        const viewer = this.viewers.get(type);
+        const viewer = this.viewerFor(type);
         if (!viewer) return false;
         const token = ++this.showToken;
         // The type a switch is loading, so a click back to the shown type is not taken as a no-op
         this.pendingType = type;
         for (const other of this.viewers.values()) other.closeActiveFilterPopup();
+        this.allViewer?.closeActiveFilterPopup();
+        if (type !== ALL_TYPE) this.allViewer?.deactivate();
         this.ensureModal();
         this.showLoading();
 
@@ -354,7 +399,7 @@ class AlchemyHistoryViewer {
         }
 
         // Superseded by a later switch, or torn down while loading
-        if (token !== this.showToken || this.viewers.get(type) !== viewer) return false;
+        if (token !== this.showToken || this.viewerFor(type) !== viewer) return false;
         if (drawn === false) {
             this.showFailed(type);
             return false;
@@ -400,7 +445,8 @@ class AlchemyHistoryViewer {
      */
     showFailed(type) {
         this.clearSlowTimer();
-        this.setStatus(`Your ${type} history could not be read.`, () => this.pick(type));
+        const name = type === ALL_TYPE ? 'alchemy' : type;
+        this.setStatus(`Your ${name} history could not be read.`, () => this.pick(type));
     }
 
     /**
@@ -441,6 +487,8 @@ class AlchemyHistoryViewer {
         for (const viewer of this.viewers.values()) {
             viewer.closeActiveFilterPopup();
         }
+        this.allViewer?.closeActiveFilterPopup();
+        this.allViewer?.deactivate();
     }
 
     /**
@@ -516,7 +564,8 @@ class AlchemyHistoryViewer {
     renderTitle() {
         const title = this.modal?.querySelector('.mwi-alchemy-history-title');
         if (!title) return;
-        title.textContent = `${TYPE_LABELS[this.pendingType ?? this.activeType] || 'Alchemy'} History`;
+        const type = this.pendingType ?? this.activeType;
+        title.textContent = `${(type !== ALL_TYPE && TYPE_LABELS[type]) || 'Alchemy'} History`;
     }
 
     /**
@@ -527,14 +576,14 @@ class AlchemyHistoryViewer {
         if (!switcher) return;
         while (switcher.firstChild) switcher.removeChild(switcher.firstChild);
 
-        const enabled = this.enabledTypes;
-        if (enabled.length <= 1) {
+        const offered = this.switcherTypes;
+        if (offered.length <= 1) {
             switcher.style.display = 'none';
             return;
         }
         switcher.style.display = 'flex';
 
-        for (const type of enabled) {
+        for (const type of offered) {
             const btn = document.createElement('button');
             btn.textContent = TYPE_LABELS[type];
             btn.dataset.mwiAlchemyHistorySwitch = type;

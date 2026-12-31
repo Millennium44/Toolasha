@@ -48,6 +48,7 @@ import { debugEquipmentSpeedBonuses, parseEquipmentSpeedBonuses } from '../../ut
 import { MIN_ACTION_TIME_SECONDS } from '../../utils/profit-constants.js';
 import { readScoped, writeScoped } from '../../utils/character-key.js';
 import { runSimulation } from '../combat-sim/combat-sim-runner.js';
+import { partyForZone } from '../combat-sim/zone-party.js';
 import { TASK_DAMAGE_PER_MONSTER } from '../combat-sim/engine/task-damage-mode.js';
 import {
     buildAllPlayerDTOs,
@@ -2309,6 +2310,10 @@ class TaskProfitDisplay {
                 }
             }
 
+            // A zone too small for the loaded party is estimated for you alone
+            const zoned = partyForZone(players, gameData, zoneHrid, selfDTO?.hrid);
+            const roster = zoned.over ? [{ ...selfDTO, debuffOnLevelGap: 0 }] : zoned.playerDTOs;
+
             const zoneAction = gameData.actionDetailMap[zoneHrid];
             const allSpawns = zoneAction.combatZoneInfo?.fightInfo?.randomSpawnInfo?.spawns || [];
             const bossSpawns = zoneAction.combatZoneInfo?.fightInfo?.bossSpawns || [];
@@ -2365,7 +2370,7 @@ class TaskProfitDisplay {
                 // Key the applied DTOs (including each player's own task damage
                 // targets/counts) and buffs, preserving sharing for identical cards.
                 const inputKey = stableStringify({
-                    players,
+                    players: roster,
                     communityBuffs,
                     soloMonsterHrid: sharedZoneSim ? null : monsterHrid,
                 });
@@ -2378,7 +2383,7 @@ class TaskProfitDisplay {
                 const promise = runSimulation(
                     {
                         gameData: simGameData,
-                        playerDTOs: players,
+                        playerDTOs: roster,
                         zoneHrid,
                         difficultyTier: tier,
                         hours: SIM_HOURS,

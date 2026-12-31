@@ -182,6 +182,7 @@ describe('feature registry gates', () => {
         'externalLinks',
         'tabReorder',
         'draggableModals',
+        'orderFormTopRow',
         'equipmentMismatchWarning',
         'taskClaimCollector',
         'autoAllButton',

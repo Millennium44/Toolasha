@@ -309,6 +309,11 @@ const ALLOWLIST = new Map([
         'An orb-cost solver class whose cache lives on each instance the caller makes; no module state to share.',
     ],
     [
+        'src/utils/talisman-worth.js',
+        // The build score (combat) and the Combat Sim's party template tuner (simui), both through score-calculator
+        'Pure maths; its two caches are keyed by every input, so copies cannot disagree.',
+    ],
+    [
         'src/utils/talisman-orb-weights.js',
         'Stateless orb weighing over prices read on each call; no module state to share.',
     ],

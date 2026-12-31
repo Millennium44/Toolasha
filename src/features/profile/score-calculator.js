@@ -4,13 +4,19 @@
  * - House Score: Cost of battle houses
  * - Ability Score: Cost to reach current ability levels
  * - Equipment Score: Cost to enhance equipped items
+ * - Talisman Score: Cores and orbs to make talismans of the slotted grades
  */
 
 import { explainAbilityCost } from '../../utils/ability-cost-calculator.js';
 import { calculateBattleHousesCost } from '../../utils/house-cost-calculator.js';
 import dataManager from '../../core/data-manager.js';
 import { getEnhancingParams } from '../../utils/enhancement-config.js';
-import { getItemPrice } from '../../utils/market-data.js';
+import { getItemPrice, getItemPriceInfo } from '../../utils/market-data.js';
+import { createPacer, talismanWorth } from '../../utils/talisman-worth.js';
+import { orbCoinPrices } from '../../utils/talisman-orb-weights.js';
+import { marketInputPrice, orbRecipeCost } from '../../utils/talisman-orb-recipe-cost.js';
+import { freshCores } from '../../utils/talisman-orb-costs.js';
+import { REROLL_MODES } from '../../utils/talisman-reroll-solver.js';
 import config from '../../core/config.js';
 import { calculateEnhancementBatch } from '../../utils/enhancement-worker-manager.js';
 import { yieldToBrowser } from '../../utils/yield-to-browser.js';
@@ -135,7 +141,8 @@ function categorizeEquipmentItem(slot, equipmentDetail) {
  * cost is what anything ordering or summing the rows should use.
  *
  * @param {Object} profileData - Profile data from game
- * @returns {Promise<Object>} {total, house, ability, equipment, guildShrine, guildShrineKnown, breakdown}
+ * @returns {Promise<Object>} {total, house, ability, equipment, guildShrine, guildShrineKnown, talismanKnown,
+ *   talismanCombat, skillerTalisman, breakdown}
  */
 export async function calculateCombatScore(profileData) {
     try {
@@ -165,18 +172,28 @@ export async function calculateCombatScore(profileData) {
             enhancementParams: getEnhancingParams(),
         };
 
+        // Talisman prices are read here too, before anything suspends; the maths runs after the equipment passes
+        const talismanPrices = profileData?.profile?.slottedTalismans?.length > 0 ? talismanPriceInputs() : null;
+
         // 3. Calculate Combat Equipment Score (async - runs first)
         const combatEquipmentResult = await calculateEquipmentScore(profileData, 'combat', pricingContext);
 
         // 4. Calculate Skiller Equipment Score (async - runs after combat completes)
         const skillerEquipmentResult = await calculateEquipmentScore(profileData, 'skiller', pricingContext);
 
+        const talismanResult = await calculateTalismanScore(profileData, talismanPrices);
+
         // Shrine levels are shared on every profile, so a shrine's value belongs in
         // the score the same way house/ability/equipment do — combat shrines in the
         // combat total, skilling shrines in the skiller total.
         const combatTotalScore =
-            houseResult.score + abilityResult.score + combatEquipmentResult.score + guildShrineResult.combat.score;
-        const skillerTotalScore = skillerEquipmentResult.score + guildShrineResult.skilling.score;
+            houseResult.score +
+            abilityResult.score +
+            combatEquipmentResult.score +
+            guildShrineResult.combat.score +
+            talismanResult.combat.score;
+        const skillerTotalScore =
+            skillerEquipmentResult.score + guildShrineResult.skilling.score + talismanResult.skilling.score;
 
         return {
             // Combat score (house + ability + combat equipment)
@@ -201,6 +218,10 @@ export async function calculateCombatScore(profileData) {
             guildShrineCombat: guildShrineResult.combat.score,
             guildShrineCombatTokens: guildShrineResult.combat.tokens,
             guildShrineCombatUnpricedCredits: guildShrineResult.combat.unpricedCredits,
+            // False on a payload that sends no talismans at all, which is not the same as none slotted
+            talismanKnown: talismanResult.known,
+            talismanCombat: talismanResult.combat.score,
+            skillerTalisman: talismanResult.skilling.score,
             // The game draws a profile's equipment tab only when the map is there, so a missing map is hidden gear
             equipmentHidden: Boolean(profileData.profile?.hideWearableItems) || !profileData.profile?.wearableItemMap,
             hasEquipmentData: combatEquipmentResult.hasEquipmentData,
@@ -211,18 +232,21 @@ export async function calculateCombatScore(profileData) {
             // Pieces priced from a recipe with an input nothing prices: counted at what is known, so a floor
             equipmentPartial: combatEquipmentResult.partialItems,
             // The combat total is short by something nothing could price: a piece, a recipe input, an ability
-            // book or a guild credit. A display says "at least" rather than present it as the whole figure.
+            // book, a guild credit or a talisman's orbs. A display says "at least" rather than present it as the
+            // whole figure.
             incomplete:
                 combatEquipmentResult.unpricedItems > 0 ||
                 combatEquipmentResult.partialItems > 0 ||
                 abilityResult.unpriced > 0 ||
-                guildShrineResult.combat.unpricedCredits > 0,
+                guildShrineResult.combat.unpricedCredits > 0 ||
+                talismanResult.combat.incomplete > 0,
             breakdown: {
                 houses: houseResult.breakdown,
                 abilities: abilityResult.breakdown,
                 equipment: combatEquipmentResult.breakdown,
                 guildShrines: guildShrineResult.breakdown,
                 guildShrinesCombat: guildShrineResult.combat.breakdown,
+                talismans: talismanResult.combat.breakdown,
             },
             // Skiller score (skilling equipment only)
             skillerTotal: skillerTotalScore,
@@ -232,13 +256,15 @@ export async function calculateCombatScore(profileData) {
             skillerIncomplete:
                 skillerEquipmentResult.unpricedItems > 0 ||
                 skillerEquipmentResult.partialItems > 0 ||
-                guildShrineResult.skilling.unpricedCredits > 0,
+                guildShrineResult.skilling.unpricedCredits > 0 ||
+                talismanResult.skilling.incomplete > 0,
             skillerGuildShrine: guildShrineResult.skilling.score,
             skillerGuildShrineTokens: guildShrineResult.skilling.tokens,
             skillerGuildShrineUnpricedCredits: guildShrineResult.skilling.unpricedCredits,
             skillerBreakdown: {
                 equipment: skillerEquipmentResult.breakdown,
                 guildShrines: guildShrineResult.skilling.breakdown,
+                talismans: talismanResult.skilling.breakdown,
             },
         };
     } catch (error) {
@@ -255,12 +281,22 @@ export async function calculateCombatScore(profileData) {
             guildShrineCombat: 0,
             guildShrineCombatTokens: 0,
             guildShrineCombatUnpricedCredits: 0,
+            talismanKnown: false,
+            talismanCombat: 0,
+            skillerTalisman: 0,
             equipmentHidden: false,
             hasEquipmentData: false,
             equipmentUnpriced: 0,
             equipmentPartial: 0,
             incomplete: false,
-            breakdown: { houses: [], abilities: [], equipment: [], guildShrines: [], guildShrinesCombat: [] },
+            breakdown: {
+                houses: [],
+                abilities: [],
+                equipment: [],
+                guildShrines: [],
+                guildShrinesCombat: [],
+                talismans: [],
+            },
             skillerTotal: 0,
             skillerEquipment: 0,
             skillerEquipmentUnpriced: 0,
@@ -269,7 +305,7 @@ export async function calculateCombatScore(profileData) {
             skillerGuildShrine: 0,
             skillerGuildShrineTokens: 0,
             skillerGuildShrineUnpricedCredits: 0,
-            skillerBreakdown: { equipment: [], guildShrines: [] },
+            skillerBreakdown: { equipment: [], guildShrines: [], talismans: [] },
         };
     }
 }
@@ -476,6 +512,126 @@ function calculateAbilityScore(profileData) {
     breakdown.sort((a, b) => b.cost - a.cost);
 
     return { score, breakdown, unpriced: unpricedAbilities };
+}
+
+/**
+ * Value of the slotted talismans: for each, the cores that make it and the average orb spend to roll grades at least
+ * as good, whatever its lines are (utils/talisman-worth.js). Combat talismans count in the combat score, skilling ones
+ * in the skiller score.
+ *
+ * Cores are priced as any other item in the score. Orbs are priced at the ask, else at what their recipe costs, and
+ * an orb with neither is not used; grades nothing priced can reach count at the cores alone, marked as a floor.
+ *
+ * Only the profile's own `slottedTalismans` is read. A payload without the field (a server without talismans) is
+ * `known: false`, which draws no line; an empty list is a player with none slotted.
+ *
+ * @param {Object} profileData - Profile data
+ * @param {Object|null} prices - From {@link talismanPriceInputs}
+ * @returns {Promise<{known: boolean, combat: {score: number, incomplete: number, breakdown: Array<Object>},
+ *   skilling: {score: number, incomplete: number, breakdown: Array<Object>}}>}
+ */
+async function calculateTalismanScore(profileData, prices) {
+    const bucket = () => ({ score: 0, incomplete: 0, breakdown: [] });
+    const result = { known: false, combat: bucket(), skilling: bucket() };
+    const slotted = profileData?.profile?.slottedTalismans;
+    if (!Array.isArray(slotted)) return result;
+    result.known = true;
+
+    const list = slotted.filter((t) => t?.slotIndex >= 1 && Array.isArray(t.modifiers));
+    const pacer = createPacer();
+    for (const talisman of [...list].sort((a, b) => a.slotIndex - b.slotIndex)) {
+        const type = String(talisman.talismanTypeHrid || '')
+            .split('/')
+            .pop();
+        if (type !== 'combat' && type !== 'skilling') continue;
+        const worth = await worthOfTalisman(talisman, prices, pacer);
+        const { grades } = worth;
+        const unpriced = !(worth.cost > 0);
+        const into = result[type];
+        into.score += worth.cost / 1_000_000;
+        if (worth.incomplete) into.incomplete += 1;
+        const label = type === 'combat' ? 'Combat' : 'Skilling';
+        into.breakdown.push({
+            name: `${label} talisman ${grades.map((grade) => `G${grade}`).join(' ')}`,
+            value: unpriced ? 'no price' : (worth.cost / 1_000_000).toFixed(1),
+            cost: worth.cost,
+            unpriced,
+            partial: !unpriced && worth.incomplete,
+            slot: talisman.slotIndex,
+            // Two talismans can read the same, so the slot tells them apart
+            key: `talisman-${type}-${talisman.slotIndex}`,
+        });
+    }
+    result.combat.breakdown.sort((a, b) => b.cost - a.cost);
+    result.skilling.breakdown.sort((a, b) => b.cost - a.cost);
+    return result;
+}
+
+/**
+ * One talisman's worth: the figure the score counts and the talisman tooltip shows.
+ * @param {{modifiers: Array<{grade: number}>}} talisman - A talisman record
+ * @param {Object} prices - From {@link talismanPriceInputs}
+ * @param {{run: Function}} [pacer] - Shared across one score's talismans
+ * @returns {Promise<{grades: number[], cost: number, incomplete: boolean}>} `grades` best first
+ */
+async function worthOfTalisman(talisman, prices, pacer) {
+    const grades = talisman.modifiers
+        .map((m) => m?.grade)
+        .filter((grade) => Number.isFinite(grade))
+        .sort((a, b) => b - a);
+    return { grades, ...(await talismanWorth({ grades, ...prices, pacer })) };
+}
+
+/**
+ * What one talisman costs to make, for a talisman on screen (the talisman tooltip reaches this over the bundle
+ * bridge). No slot or type is needed: a chat link's record has neither an id nor a slot.
+ * @param {{modifiers: Array<{grade: number}>}} talisman - A talisman record
+ * @returns {Promise<{cost: number, incomplete: boolean}|null>} Null when nothing about it has a price
+ */
+export async function talismanCostToMake(talisman) {
+    if (!Array.isArray(talisman?.modifiers) || talisman.modifiers.length === 0) return null;
+    const { cost, incomplete } = await worthOfTalisman(talisman, talismanPriceInputs());
+    return cost > 0 ? { cost, incomplete } : null;
+}
+
+/**
+ * The coin figures a talisman's worth is built from, read once per score.
+ * @returns {Object} The price half of `talismanWorth`'s input
+ */
+function talismanPriceInputs() {
+    const info = dataManager.getInitClientData()?.talismanInfo;
+    const maxGrade = Number(info?.maxGrade) || 6;
+    const maxLines = Number(info?.maxModifierCount) || 4;
+    const coreCosts = {};
+    for (let lines = 1; lines <= maxLines; lines++) {
+        let cost = 0;
+        let complete = Boolean(info?.createInputItemHrid);
+        for (const [hrid, count] of Object.entries(freshCores(info, lines))) {
+            const price = marketPriceDetail(hrid, 0);
+            if (!(price.price > 0) || price.partial) complete = false;
+            cost += price.price * count;
+        }
+        coreCosts[lines] = { cost, complete };
+    }
+
+    // Focus and Exchange move only types, which the worth ignores, so they are neither priced nor used
+    const rerollInputMap = Object.fromEntries(
+        Object.entries(info?.rerollInputMap || {}).filter(([, input]) =>
+            [REROLL_MODES.full, REROLL_MODES.randomLines, REROLL_MODES.gradeShift].includes(input?.modeHrid)
+        )
+    );
+    const bindingHrid = info?.lockInputItemHrid || '';
+    const orbs = [...Object.keys(rerollInputMap), ...(bindingHrid ? [bindingHrid] : [])];
+    const atAsk = (hrid, options) => getItemPriceInfo(hrid, { ...options, mode: 'ask' });
+    const orbPrices = orbCoinPrices(orbs, atAsk, (hrid, options) =>
+        orbRecipeCost(hrid, {
+            ...options,
+            priceInput: (input) => marketInputPrice(input, atAsk),
+            // The flat Artisan Tea cut the score's crafting fallback uses, not the viewer's own tea
+            artisanBonus: () => 0.1,
+        })
+    );
+    return { coreCosts, orbPrices, rerollInputMap, bindingHrid, maxGrade, maxLines };
 }
 
 /**

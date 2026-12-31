@@ -363,6 +363,7 @@ class TransmuteQueueWalk {
         this.order = 'profit';
         /** Whether this walk was started with an order to keep */
         this.hasGivenOrder = false;
+        this.allows = null;
         this.characterId = null;
         this.steps = [];
         this.index = 0;
@@ -380,6 +381,11 @@ class TransmuteQueueWalk {
         this.ending = null;
         /** The optional first step, 'buy catalysts': {items, phase: 'offer'|'buying'}, null once left */
         this.buy = null;
+    }
+
+    /** Whether the item has left the tab the walk was started on, where the starter can tell. @private */
+    _left(hrid) {
+        return Boolean(this.allows && !this.allows(hrid));
     }
 
     /** The queue's rows from the character data, else the game's header. @private */
@@ -404,7 +410,7 @@ class TransmuteQueueWalk {
      * @returns {{started: boolean, shown?: boolean, message: string}} `shown`: the walk's panel says why it did not
      *   start, so the caller need not
      */
-    start({ tabName = '', entries = [], order } = {}) {
+    start({ tabName = '', entries = [], order, allows = null } = {}) {
         if (this.active) return { started: false, message: 'An alchemy walk is already running.' };
         if (craftingPlanWalk?.active) {
             return { started: false, message: 'Finish or stop the crafting walk first.' };
@@ -418,6 +424,7 @@ class TransmuteQueueWalk {
         this._removePanel();
         this._reset();
         this.tabName = tabName;
+        this.allows = allows;
         this.hasGivenOrder = order === 'given';
         this.order = this.hasGivenOrder ? 'given' : chosenOrder();
         this.characterId = dataManager.getCurrentCharacterId?.() ?? null;
@@ -591,7 +598,7 @@ class TransmuteQueueWalk {
             // The stack as it is now: one that was consumed or sold needs fewer catalysts, an empty one none (the walk
             // skips it when it reaches it, as _beginStep does for a step no longer held)
             const held = heldCounts(step.hrid).plain;
-            if (held <= 0) continue;
+            if (held <= 0 || this._left(step.hrid)) continue;
             step.held = held;
             if (this._belowBulk(step)) continue;
             this._chooseCatalyst(step);
@@ -795,6 +802,10 @@ class TransmuteQueueWalk {
         const step = this.steps[index];
         if (!step) {
             this._end('done');
+            return;
+        }
+        if (this._left(step.hrid)) {
+            this._skip(step, 'no longer in this tab');
             return;
         }
         const held = heldCounts(step.hrid).plain;
@@ -1124,6 +1135,11 @@ class TransmuteQueueWalk {
         // A row appeared that this walk cannot tell from another tab's: nothing more is sent for this step
         if (step.unsure) return this._say(step.unsure);
         if (this.waiting) return false;
+        // Before the panel is opened or anything is put in it for an item the tab no longer holds
+        if (this._left(step.hrid)) {
+            this._skip(step, 'no longer in this tab');
+            return false;
+        }
 
         const setup = readTransmuteSetup();
         const otherTab = setup.tab !== null && setup.tab !== step.action;
@@ -1207,6 +1223,11 @@ class TransmuteQueueWalk {
         // sees it: a protected item's confirmation is the walk's own two presses (`_confirmed`), once.
         this.timers.scheduleTimeout(() => {
             if (this.currentStep() !== step || !this.waiting) return;
+            if (this._left(step.hrid)) {
+                this.waiting = false;
+                this._dropStep(step, 'no longer in this tab');
+                return;
+            }
             const live = findAddQueueButton(document.querySelector(ALCHEMY_PANEL_SELECTOR)).button;
             const how = live && !isDisabledButton(live) ? clickThroughReact(live, { reactFirst: true }) : 'none';
             if (how === 'none') {

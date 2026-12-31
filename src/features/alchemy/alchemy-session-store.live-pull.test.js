@@ -137,6 +137,23 @@ describe.each([
         expect(stored.map((s) => s.startTime)).toEqual([AUG_4, AUG_5, AUG_6]);
     });
 
+    test('a change listener hears a save and a pull of its own records, until it unsubscribes', async () => {
+        await mine.load('char-1');
+        const heard = vi.fn();
+        const stop = mine.onChanged(heard);
+        await mine.save('char-1', [session(AUG_4)]);
+        await settle();
+        announceSyncPullApplied({ alchemyHistory: [`${base}Rec_char-1_2026-08-05`] });
+        announceSyncPullApplied({ alchemyHistory: ['otherRec_char-1_2026-08-05'] });
+        expect(heard).toHaveBeenCalledTimes(2);
+
+        stop();
+        await mine.save('char-1', [session(AUG_4, 2)]);
+        announceSyncPullApplied({ alchemyHistory: [`${base}Rec_char-1_2026-08-05`] });
+        await settle();
+        expect(heard).toHaveBeenCalledTimes(2);
+    });
+
     test('a pull that brings nothing new announces nothing', async () => {
         await mine.load('char-1');
         await mine.save('char-1', [session(AUG_4)]);
