@@ -8,6 +8,8 @@ const stub = vi.hoisted(() => ({ exportData: null, calculator: vi.fn(() => null)
 
 vi.mock('./combat-sim-export.js', () => ({
     constructExportObject: async () => stub.exportData,
+    requestFreshBattle: async () => false,
+    unansweredBattleWarning: () => null,
     checkBridgeStamp: () => true,
     getLastBridgeIssue: () => null,
 }));

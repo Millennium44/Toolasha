@@ -394,8 +394,10 @@ export async function collectGoldSourceInputs({ price = createPricer() } = {}) {
     if (liveSession) combatSessions.push(liveSession);
 
     return {
-        // The recorded series, markers and all: the attribution names a setting-change step in its own line
-        series: networthHistory.getHistory?.() || [],
+        // The recorded series, markers and all: the attribution names a setting-change step in its own line. As recorded,
+        // a house priced wrongly for some hours included: the repriced day records and the detail window hold it too,
+        // and a day that ends inside those hours would not add up against a corrected one
+        series: networthHistory.recordedHistory?.() || [],
         // The item-level window, which prices each holding at the moment its
         // snapshot was taken and so is the only record here that can separate a
         // price change from a quantity change

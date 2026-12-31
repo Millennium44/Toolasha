@@ -13,6 +13,12 @@ export const BATTLE_BRIDGE_KEY = 'toolasha_new_battle';
 /** GM key holding the character ids that currently have a per-character battle, newest first. */
 export const BATTLE_BRIDGE_INDEX_KEY = 'toolasha_new_battle_index';
 
+/**
+ * GM key a simulator page writes when the player imports, asking the game tab playing that character to
+ * write its newest battle: `{characterId, requestedAt, nonce}`.
+ */
+export const BATTLE_BRIDGE_REQUEST_KEY = 'toolasha_new_battle_request';
+
 /** Most characters kept in the per-character battle bridge; older ones are deleted on write. */
 export const MAX_BATTLE_BRIDGE_CHARACTERS = 6;
 

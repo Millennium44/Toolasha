@@ -16,6 +16,7 @@ vi.mock('../../../core/dom-observer.js', () => ({ default: { onClass: () => () =
 vi.mock('../../../core/data-manager.js', () => ({
     default: {
         getInitClientData: () => ({}),
+        getCurrentCharacterId: () => 'c1',
         getInventory: () => state.inventory,
         getItemDetails: (hrid) =>
             ({
@@ -48,6 +49,7 @@ vi.mock('../../../utils/bundle-bridge.js', async (importOriginal) => ({
 }));
 
 const { default: CustomTabsUI, PANEL_CSS } = await import('./custom-tabs-ui.js');
+const { setRules } = await import('./custom-tabs-rules.js');
 const { addTab, setTabTransmuteButton, findTab, shownTabEntries } = await import('./custom-tabs-data.js');
 
 const INV = '/item_locations/inventory';
@@ -156,6 +158,7 @@ describe('Queue alchemy header button', () => {
                 tabName: 'TX',
                 entries: ['/items/book', '/items/crystal_shard'],
                 allows: expect.any(Function),
+                elsewhere: expect.arrayContaining([{ entry: '/items/cheese', tabName: config.tabs[0].name }]),
             });
             expect(shownTabEntries(config, tx)).toEqual(['/items/book', '/items/crystal_shard']);
         });
@@ -163,6 +166,30 @@ describe('Queue alchemy header button', () => {
         test('a tab whose items an earlier tab claims entirely has no button', () => {
             const only = { ...config, tabs: [config.tabs[0], { ...config.tabs[1], items: ['/items/plum'] }] };
             expect(CustomTabsUI.prototype._transmuteButton.call(drawnBy(only), only.tabs[1])).toBeNull();
+        });
+
+        test('a tab filled by a rule names the tab, by hand or by rule, that shows what its rule names', () => {
+            const tab = (id, extra) => ({ id, name: id.toUpperCase(), open: true, items: [], children: [], ...extra });
+            const ruled = {
+                version: 1,
+                tabs: [
+                    tab('hand', { items: ['/items/plum'] }),
+                    tab('first', { rule: 'one' }),
+                    // The stored items of a rule tab are not what it holds
+                    tab('tx', { rule: 'two', transmuteButton: true, items: ['/items/cheese'] }),
+                ],
+            };
+            const rule = (id, ...names) => ({ id, label: id, glyph: '', items: names.map((n) => `/items/${n}`) });
+            setRules('c1', [rule('one', 'book'), rule('two', 'plum', 'book', 'crystal_shard')]);
+            CustomTabsUI.prototype._transmuteButton.call(drawnBy(ruled), ruled.tabs[2]).click();
+            setRules('c1', null);
+            expect(state.walk.start.mock.calls[0][0]).toMatchObject({
+                entries: ['/items/crystal_shard'],
+                elsewhere: [
+                    { entry: '/items/plum', tabName: 'HAND' },
+                    { entry: '/items/book', tabName: 'FIRST' },
+                ],
+            });
         });
 
         test('the first tab keeps everything, line breaks dropped', () => {

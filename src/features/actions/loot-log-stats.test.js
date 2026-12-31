@@ -1752,3 +1752,78 @@ describe('LootLogStats marks a figure built over a missing price', () => {
         expect(profit).toMatchObject({ unpricedAsk: false, unpricedBid: false });
     });
 });
+
+describe('the loot log prices the upgrade item at the level the run consumed', () => {
+    const BOOTS = '/items/collectors_boots';
+    const OUT = '/items/explorers_boots';
+    const CHARM = '/items/basic_charm';
+    const hash = (hrid, level) => `161296::/item_locations/inventory::${hrid}::${level}`;
+    const books = {
+        [`${BOOTS}:0`]: { ask: 100, bid: 90 },
+        [`${BOOTS}:10`]: { ask: 1000, bid: 900 },
+        [`${BOOTS}:5`]: { ask: 500, bid: null },
+        [`${CHARM}:0`]: { ask: 10, bid: 8 },
+        [`${CHARM}:2`]: { ask: 200, bid: 150 },
+    };
+    let stats;
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        stats = new LootLogStats();
+        dataManager.getItemDetails.mockImplementation((hrid) => ({
+            name: hrid === BOOTS ? "Collector's Boots" : hrid,
+            isTradable: true,
+        }));
+        dataManager.getActionDetails.mockImplementation((action) =>
+            action.endsWith('charm')
+                ? { inputItems: [{ itemHrid: CHARM, count: 8 }], upgradeItemHrid: CHARM }
+                : { inputItems: [], upgradeItemHrid: BOOTS }
+        );
+        getItemPrices.mockImplementation((hrid, level = 0) => books[`${hrid}:${level}`] || null);
+    });
+
+    // [case, action, hash, count, input lines as [name, count, ask, bid], unpriced bid]
+    test.each([
+        ['+10 upgrade', 'boots', hash(BOOTS, 10), 1, [["Collector's Boots +10", 1, 1000, 900]], false],
+        ['+0 upgrade', 'boots', hash(BOOTS, 0), 1, [["Collector's Boots", 1, 100, 90]], false],
+        ['no hash', 'boots', '', 1, [["Collector's Boots", 1, 100, 90]], false],
+        ['hash of another item', 'boots', hash(CHARM, 2), 1, [["Collector's Boots", 1, 100, 90]], false],
+        ['+10, three crafts', 'boots', hash(BOOTS, 10), 3, [["Collector's Boots +10", 3, 3000, 2700]], false],
+        ['one side unpriced', 'boots', hash(BOOTS, 5), 1, [["Collector's Boots +5", 1, 500, 0]], true],
+        ['+0 upgrade that is also an input', 'charm', hash(CHARM, 0), 1, [[CHARM, 9, 90, 72]], false],
+        [
+            '+2 upgrade that is also an input',
+            'charm',
+            hash(CHARM, 2),
+            1,
+            [
+                [CHARM, 8, 80, 64],
+                [`${CHARM} +2`, 1, 200, 150],
+            ],
+            false,
+        ],
+    ])('%s', (_case, action, primaryItemHash, actionCount, lines, unpricedBid) => {
+        const profit = stats.calculateProfit({
+            actionHrid: `/actions/tailoring/${action}`,
+            actionCount,
+            primaryItemHash,
+            secondaryItemHash: '',
+            drops: { [`${OUT}::7`]: actionCount },
+        });
+
+        expect(profit.inputs.map((i) => [i.name, i.count, i.askTotal, i.bidTotal])).toEqual(lines);
+        expect(profit.unpricedBid).toBe(unpricedBid);
+    });
+
+    test('Artisan savings leave the +10 upgrade item out', () => {
+        stats.runningUsage = () => ({ fight: null, keys: null, teas: [], artisanBonus: 0.1 });
+        const run = {
+            actionHrid: '/actions/tailoring/boots',
+            actionCount: 1,
+            primaryItemHash: hash(BOOTS, 10),
+            drops: { [`${OUT}::7`]: 1 },
+        };
+
+        expect(stats.takeRunningCosts(run, stats.calculateProfit(run)).askCost).toBe(1000);
+    });
+});

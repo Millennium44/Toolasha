@@ -254,6 +254,7 @@ const corpus = [
     { store: 'settings', key: `craftEnhance_levels_${CHAR}`, label: null },
     { store: 'settings', key: `craftEnhance_filters_${CHAR}`, label: null },
     { store: 'settings', key: `craftEnhance_pinned_${CHAR}`, label: null },
+    { store: 'settings', key: `craftEnhance_marks_${CHAR}`, label: null },
 
     // inventory/custom-tabs/custom-tabs-data.js — a bespoke `match`, not `base`
     { store: 'settings', key: 'inventoryTabs_config', label: 'Custom inventory tabs' },

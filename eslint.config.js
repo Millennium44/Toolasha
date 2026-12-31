@@ -29,6 +29,7 @@ export default [
                 GM_getValue: 'readonly',
                 GM_setValue: 'readonly',
                 GM_deleteValue: 'readonly',
+                GM_addValueChangeListener: 'readonly',
                 GM_info: 'readonly',
                 unsafeWindow: 'readonly',
 

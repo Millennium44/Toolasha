@@ -1148,6 +1148,15 @@ function registerFeatures() {
             liveStop: true,
         },
         {
+            key: 'marketBackButton',
+            name: 'Market Back Button',
+            category: 'Market',
+            module: Market.marketBackButton,
+            async: false,
+            setting: 'market_backButton',
+            liveStop: true,
+        },
+        {
             key: 'marketNavShortLabels',
             name: 'Market Nav Short Labels',
             category: 'Market',

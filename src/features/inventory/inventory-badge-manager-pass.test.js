@@ -36,6 +36,7 @@ vi.mock('../../utils/market-values.js', () => ({
     withAbsurdAsksHeld: (fn) => fn(),
     refreshMarketValues: () => {},
     marketValueFor: () => null,
+    believableValueFor: () => null,
     reconcileBook: (ask, bid) => ({ ask, bid }),
 }));
 vi.mock('../../api/marketplace.js', () => ({

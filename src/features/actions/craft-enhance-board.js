@@ -614,7 +614,14 @@ class CraftEnhanceBoard {
 
     /** Read the saved choices again when an earlier read failed, and draw what they bring */
     async retryPrefs() {
-        if (this.prefs.canHide() && this.prefs.canTick() && this.prefs.canFilter() && this.prefs.canPin()) return;
+        if (
+            this.prefs.canHide() &&
+            this.prefs.canTick() &&
+            this.prefs.canFilter() &&
+            this.prefs.canPin() &&
+            this.prefs.canMark()
+        )
+            return;
         const generation = this.generation;
         await this.prefs.load();
         // A character switch meanwhile starts its own run; a level it brings that is not rated yet starts one here
@@ -1305,7 +1312,8 @@ class CraftEnhanceBoard {
     requestVolumes(visible) {
         const ticked = this.ticked;
         visible.forEach((row, index) => {
-            const open = this.opened.has(row.actionHrid);
+            // A marked row too: its level is only the marked one once its volumes are known
+            const open = this.opened.has(row.actionHrid) || this.hasMarks('craft', row.actionHrid);
             if (!open && index >= VOLUME_ROWS) return;
             // +0 may be the better sale; a closed row whose +0 has no figure has nothing to compare
             // A +0 that looks cheaper to buy is only called so once it is known to trade, so it is looked up too
@@ -1486,6 +1494,7 @@ class CraftEnhanceBoard {
         }
 
         if (hidden.size > 0) wrap.appendChild(this.drawHidden([...hidden], HIDDEN_VIEW, this.rows));
+        this.drawClearMarks(wrap);
         return wrap;
     }
 
@@ -1521,7 +1530,7 @@ class CraftEnhanceBoard {
             arranged.slice(0, MAX_ROWS).forEach((row, index) => {
                 const { itemHrid } = row;
                 const open = this.opened.has(itemHrid);
-                const asked = open || index < VOLUME_ROWS;
+                const asked = open || index < VOLUME_ROWS || this.hasMarks('decompose', itemHrid);
                 // The +0 piece, whatever level it goes to, and what it is made of when it can be made
                 if (asked) {
                     for (const hrid of [itemHrid, ...(row.craftBuys ?? []).map((buy) => buy.itemHrid)]) {
@@ -1538,6 +1547,7 @@ class CraftEnhanceBoard {
                 wrap.appendChild(
                     view.drawRow(row, {
                         volumeOf,
+                        flagFor: (level) => this.flagFor('decompose', itemHrid, level),
                         asked,
                         open,
                         onToggle: () => {
@@ -1559,6 +1569,62 @@ class CraftEnhanceBoard {
             }
         }
         if (hidden.size > 0) wrap.appendChild(this.drawHidden([...hidden], DECOMPOSE_HIDDEN_VIEW, view.rows));
+        this.drawClearMarks(wrap);
+    }
+
+    /**
+     * @param {string} view - The table
+     * @param {string} id - The row
+     * @returns {boolean} Whether any level of the row is marked
+     */
+    hasMarks(view, id) {
+        return this.prefs.marks().some((key) => key.startsWith(`${view}|${id}|`));
+    }
+
+    /**
+     * A row's highlight. It belongs to the level the row shows: at another level the row is not lit.
+     * @param {string} view - The table
+     * @param {string} id - The row
+     * @param {number} level - The level it shows
+     * @returns {{on: boolean, onPress: Function|null}}
+     */
+    flagFor(view, id, level) {
+        const key = `${view}|${id}|${level}`;
+        const on = this.prefs.marks().includes(key);
+        return {
+            on,
+            onPress: this.prefs.canMark()
+                ? () => {
+                      this.prefs.setMark(key, !on);
+                      this.redraw();
+                  }
+                : null,
+        };
+    }
+
+    /**
+     * "Clear marks (N)" at the foot of a table, on a line of its own, while anything is marked. N is every mark kept.
+     * @param {HTMLElement} wrap - The table, already drawn
+     */
+    drawClearMarks(wrap) {
+        const count = this.prefs.marks().length;
+        if (!count) return;
+        const line = element('div', 'mwi-ce-bar');
+        line.style.cssText = 'justify-content: flex-end; margin-top: 14px; padding-bottom: 4px;';
+        const clear = controlButton(`Clear marks (${count})`, () => {
+            this.prefs.clearMarks();
+            this.redraw();
+        });
+        const away = count - wrap.querySelectorAll('.mwi-ce-lit').length;
+        clear.title =
+            away > 0
+                ? `Unmarks every row. ${away} of the ${count} ${away === 1 ? 'is' : 'are'} not lit here: hidden, ` +
+                  'filtered out, at another level or in the other table.'
+                : 'Unmarks every row';
+        clear.setAttribute('data-ce-marks-clear', String(count));
+        clear.setAttribute('data-ce-focus', 'marks-clear');
+        line.appendChild(clear);
+        wrap.appendChild(line);
     }
 
     /**
@@ -1705,6 +1771,7 @@ class CraftEnhanceBoard {
                       this.redraw();
                   }
                 : null,
+            flag: this.flagFor('craft', row.actionHrid, level),
             details: () => this.drawDetails(row, ticked, best?.level ?? null, beyond),
         });
     }

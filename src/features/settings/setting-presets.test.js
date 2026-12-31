@@ -26,9 +26,11 @@ vi.mock('../../core/config.js', () => ({
         get settingsMap() {
             return mocks.settingsMap;
         },
-        setSetting: (id, value) => {
+        setSetting: (id, value, { typed } = {}) => {
             mocks.written.push([id, value]);
             if (mocks.settingsMap[id]) mocks.settingsMap[id].isTrue = value;
+            if (typed === true) mocks.settingsMap[id].typed = true;
+            else if (typed === false) delete mocks.settingsMap[id].typed;
         },
     },
 }));
@@ -586,6 +588,17 @@ describe('a bulk write on top of an untouched one keeps the older undo copy', ()
         mocks.persist = false;
         mocks.loadGate = null;
         mocks.unreadable = false;
+    });
+
+    test('Restore brings back a tick the player had typed, which Defaults cleared', async () => {
+        const TICK = 'enhanceSim_blessedTea';
+        mocks.settingsMap[TICK].typed = true;
+        await applyPreset(DEFAULT_PRESET_ID);
+        expect(mocks.settingsMap[TICK].typed).toBeUndefined();
+
+        writeCheckboxValues(await loadBulkSnapshot());
+
+        expect(mocks.settingsMap[TICK].typed).toBe(true);
     });
 
     /** Hold every storage read until the returned release is called. @returns {Function} */

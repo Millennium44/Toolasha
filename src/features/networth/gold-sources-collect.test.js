@@ -62,7 +62,9 @@ vi.mock('../alchemy/alchemy-session-store.js', () => ({
 vi.mock('../actions/loot-log-history.js', () => ({
     default: { getHistoricalEntries: async () => [] },
 }));
-vi.mock('./networth-history.js', () => ({ default: { getHistory: () => [] } }));
+vi.mock('./networth-history.js', () => ({
+    default: { getHistory: () => [{ t: 1, total: 5 }], recordedHistory: () => [{ t: 1, total: 9 }] },
+}));
 vi.mock('./production-income-recorder.js', () => ({
     default: { load: async () => game.production },
     mergeProductionDays: (a) => a,
@@ -216,6 +218,12 @@ describe('the alchemy row', () => {
         expect(alchemyOutputsOf('/items/log', 'transmute')).toEqual(['/items/alchemy_essence']);
         expect(alchemyOutputsOf('/items/log', 'decompose')).toEqual(['/items/woodcutting_essence']);
         expect(alchemyOutputsOf('/items/unknown', 'decompose')).toBeNull();
+    });
+});
+
+describe('the net worth series', () => {
+    test('is the recorded one, which the price records beside it add up with', async () => {
+        expect((await collectGoldSourceInputs()).series).toEqual([{ t: 1, total: 9 }]);
     });
 });
 

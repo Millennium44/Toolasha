@@ -38,6 +38,7 @@ const {
     getBattleData,
     constructExportObject,
     constructSelfPlayer,
+    requestFreshBattle,
 } = await import('./combat-sim-export.js');
 
 function metaFor(characterId, { characterName = 'Hero', writtenAt = Date.now() } = {}) {
@@ -1311,5 +1312,35 @@ describe('party abilities export in slot order', () => {
             '/abilities/fireball',
             '/abilities/poke',
         ]);
+    });
+});
+
+describe('requestFreshBattle on a simulator page', () => {
+    afterEach(() => {
+        delete globalThis.GM_setValue;
+        vi.useRealTimers();
+    });
+
+    test.each([
+        ['a game tab answers', true],
+        ['no game tab answers', false],
+    ])('%s', async (_name, answers) => {
+        vi.useFakeTimers();
+        const store = { toolasha_init_character_data: JSON.stringify({ character: { id: 'c1' } }) };
+        globalThis.GM_getValue = vi.fn((k, d) => (k in store ? store[k] : d));
+        globalThis.GM_setValue = vi.fn((k, v) => {
+            store[k] = v;
+            if (answers && k === 'toolasha_new_battle_request') {
+                store['toolasha_new_battle:c1'] = JSON.stringify({ battleId: 9 });
+                store['toolasha_new_battle:c1_meta'] = metaFor('c1');
+            }
+        });
+
+        const asked = requestFreshBattle();
+        await vi.advanceTimersByTimeAsync(6000);
+
+        await expect(asked).resolves.toBe(answers);
+        expect(JSON.parse(store.toolasha_new_battle_request)).toMatchObject({ characterId: 'c1' });
+        expect(getBattleData()).toEqual(answers ? { battleId: 9 } : null);
     });
 });

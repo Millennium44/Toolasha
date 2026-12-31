@@ -53,6 +53,7 @@ import bundledLoadoutSnapshot from '../combat/loadout-snapshot.js';
 import { getCheapestProtectionPrice } from '../enhancement/tooltip-enhancement.js';
 import { readAlchemyRun } from './loot-log-alchemy.js';
 import { resolveActionContext, withSharedActionContexts } from '../../utils/action-context.js';
+import { upgradeStackLevel } from '../../utils/item-hash.js';
 import { getDrinkConcentration, parseArtisanBonus } from '../../utils/tea-parser.js';
 import { calculateDrinksPerHour } from '../../utils/profit-helpers.js';
 import { dungeonEntryKey } from '../../utils/dungeon-key-forecast.js';
@@ -899,9 +900,7 @@ class LootLogStats {
         }
 
         if (usage.artisanBonus > 0) {
-            const reduced = this.calculateInputCost(logData.actionHrid, logData.actionCount, {
-                artisanBonus: usage.artisanBonus,
-            });
+            const reduced = this.calculateRunInputCost(logData, { artisanBonus: usage.artisanBonus });
             const askSaved = profit.askCost - (reduced?.askCost ?? profit.askCost);
             const bidSaved = profit.bidCost - (reduced?.bidCost ?? profit.bidCost);
             if (askSaved > 0 || bidSaved > 0) {
@@ -1568,11 +1567,13 @@ class LootLogStats {
      * @param {number} [options.artisanBonus=0] - Artisan reduction the run was played under, as a
      *   decimal; applied to the regular inputs at its average, never to the upgrade item. A loot
      *   log entry does not say what the run consumed, so a caller that does not know leaves it 0
+     * @param {string} [options.primaryItemHash] - The run's upgrade stack, which names the level the upgrade
+     *   item was consumed at; without it the upgrade item is +0
      * @returns {Object|null} { askCost, bidCost, inputs: [{hrid, name, count, askTotal, bidTotal}] },
      *   or null when the action's inputs cannot be resolved (unknown action; alchemy goes through
      *   {@link calculateAlchemyCost})
      */
-    calculateInputCost(actionHrid, actionCount, { artisanBonus = 0 } = {}) {
+    calculateInputCost(actionHrid, actionCount, { artisanBonus = 0, primaryItemHash } = {}) {
         if (!actionHrid || !actionCount) return null;
 
         // Alchemy consumes item-specific inputs not present in actionDetailMap: see calculateAlchemyCost
@@ -1588,12 +1589,14 @@ class LootLogStats {
         }));
         // One upgrade unit per action on top of the inputs, even when it is the same
         // item as one of them (every advanced+ charm takes 8 of its lower charm as
-        // input and one more in the upgrade slot)
+        // input and one more in the upgrade slot). An enhanced upgrade unit is another
+        // market item than those inputs, so it keeps a line of its own
         const upgradeHrid = actionDetails.upgradeItemHrid;
         if (upgradeHrid) {
-            const line = consumed.find((c) => c.hrid === upgradeHrid);
+            const level = upgradeStackLevel(upgradeHrid, { primaryItemHash });
+            const line = level === 0 && consumed.find((c) => c.hrid === upgradeHrid);
             if (line) line.count += actionCount;
-            else consumed.push({ hrid: upgradeHrid, count: actionCount });
+            else consumed.push({ hrid: upgradeHrid, count: actionCount, level });
         }
 
         let askCost = 0;
@@ -1604,13 +1607,13 @@ class LootLogStats {
         const inputs = [];
         let assumed = false;
         let unknown = null;
-        for (const { hrid, count } of consumed) {
+        for (const { hrid, count, level = 0 } of consumed) {
             let askPerItem = 1;
             let bidPerItem = 1;
             let name = 'Coins';
             if (hrid !== '/items/coin') {
-                const prices = getItemPrices(hrid, 0);
-                const unsold = count > 0 ? this.untradableCost(hrid, 0, prices) : null;
+                const prices = getItemPrices(hrid, level);
+                const unsold = count > 0 ? this.untradableCost(hrid, level, prices) : null;
                 if (unsold?.none) unknown = noValueReason(unsold.none);
                 else if (unsold) assumed = true;
                 askPerItem = unsold?.ask ?? prices?.ask ?? 0;
@@ -1619,6 +1622,11 @@ class LootLogStats {
                 if (!unsold && !(askPerItem > 0)) unpricedAsk = true;
                 if (!unsold && !(bidPerItem > 0)) unpricedBid = true;
                 name = dataManager.getItemDetails(hrid)?.name || hrid.split('/').pop().replace(/_/g, ' ');
+                if (level > 0) {
+                    name = `${name} +${level}`;
+                    // Remembered, so the row is drawn again once the price turns up
+                    if (!unsold) this.missingDropSides(hrid, level, prices);
+                }
             }
             askCost += askPerItem * count;
             bidCost += bidPerItem * count;
@@ -1627,6 +1635,19 @@ class LootLogStats {
 
         if (unknown) return { unknown };
         return { askCost, bidCost, inputs, unpricedAsk, unpricedBid, assumed };
+    }
+
+    /**
+     * {@link calculateInputCost} of a logged run, with its upgrade item at the level the entry names.
+     * @param {Object} logData - Log entry
+     * @param {Object} [options] - As for {@link calculateInputCost}
+     * @returns {Object|null} As {@link calculateInputCost}
+     */
+    calculateRunInputCost(logData, options = {}) {
+        return this.calculateInputCost(logData.actionHrid, logData.actionCount, {
+            ...options,
+            primaryItemHash: logData.primaryItemHash,
+        });
     }
 
     /**
@@ -1728,7 +1749,7 @@ class LootLogStats {
 
         const inputCost = logData.actionHrid?.startsWith(ALCHEMY_PREFIX)
             ? this.calculateAlchemyCost(logData)
-            : this.calculateInputCost(logData.actionHrid, logData.actionCount, options);
+            : this.calculateRunInputCost(logData, options);
         if (!inputCost || inputCost.unknown) return inputCost;
         let assumed = Boolean(inputCost.assumed);
 

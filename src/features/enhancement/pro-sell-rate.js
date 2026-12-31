@@ -17,8 +17,36 @@ import { isIronCowCharacter } from '../../utils/ironcow-valuation.js';
 import { parseItemCount } from '../../utils/number-parser.js';
 import { MARKET_TAX, floorPriceAfterTax } from '../../utils/profit-constants.js';
 
+/** The settings that change the Pro bench or its rate, so whatever shows a Pro figure has to redraw on them */
+export const PRO_BENCH_SETTING_KEYS = Object.freeze([
+    'enhanceSim_proCustom',
+    'enhanceSim_proTalismans',
+    'enhanceSim_proConservation',
+    'enhanceSim_proHourlyRate',
+    // The fields a pro setup is typed in
+    'enhanceSim_enhancingLevel',
+    'enhanceSim_houseLevel',
+    'enhanceSim_achievement',
+    'enhanceSim_tea',
+    'enhanceSim_blessedTea',
+    'enhanceSim_communityBuff',
+    'enhanceSim_gear_enhancer',
+    'enhanceSim_gear_gloves',
+    'enhanceSim_gear_top',
+    'enhanceSim_gear_bottoms',
+    'enhanceSim_gear_neck',
+    'enhanceSim_gear_ring',
+    'enhanceSim_gear_earring',
+    'enhanceSim_gear_cape',
+    'enhanceSim_gear_guzzling',
+    'enhanceSim_gear_charm',
+]);
+
 /** The player's target hourly rate setting, the bar the buy-form verdict compares against. */
 const RATE_SETTING = 'itemTooltip_enhancingHourlyRate';
+
+/** What the pro wants per hour, the bar on Pro figures when set */
+const PRO_RATE_SETTING = 'enhanceSim_proHourlyRate';
 
 /**
  * @returns {number} The seller tax rate that applies to this character
@@ -68,6 +96,26 @@ export function breakEvenBid(cost, taxRate = sellerTaxRate()) {
  */
 export function targetHourlyRate() {
     return parseItemCount(config.getSettingValue(RATE_SETTING, ''), 0);
+}
+
+/**
+ * @returns {number} What a pro wants per hour, in coins; 0 when the player has set none
+ */
+export function proHourlyRate() {
+    return parseItemCount(config.getSettingValue(PRO_RATE_SETTING, ''), 0);
+}
+
+/**
+ * The lowest whole-coin price at which a seller earns `rate` an hour on one route, the seller tax paid.
+ * @param {number} cost - The route's total
+ * @param {number} seconds - The route's time
+ * @param {number} rate - Coins per hour
+ * @param {number} [taxRate] - Seller tax rate
+ * @returns {number|null} null when any input is not a positive finite figure
+ */
+export function priceAtRate(cost, seconds, rate, taxRate = sellerTaxRate()) {
+    if (!(cost > 0) || !(seconds > 0) || !(rate > 0)) return null;
+    return breakEvenBid(cost + rate * (seconds / 3600), taxRate);
 }
 
 /**
@@ -150,14 +198,25 @@ export function proSellLineText({ itemHrid, level, totalAsk, totalBid, seconds, 
  *   the route shown is the only one
  * @param {'ask'|'bid'} [input.side] - The side the materials are priced on
  * @param {boolean} input.partial - Some inputs have no price
+ * @param {Array<{totalCost: number, totalTime: number}>} [input.routes] - Every priced route: each has its own time,
+ *   so the lowest bid covering the pro rate is not always the cheapest route's
  * @returns {{text: string, kind: 'unlikely'|'low'|'good'|'unknown'}} The line and its tone
  */
-export function proBidLine({ bid, cost, seconds, cheapestCost = cost, side = 'ask', partial }) {
+export function proBidLine({
+    bid,
+    cost,
+    seconds,
+    cheapestCost = cost,
+    side = 'ask',
+    partial,
+    routes = [{ totalCost: cost, totalTime: seconds }],
+}) {
     if (partial)
         return { kind: 'unknown', text: 'Pro enhancer check: some inputs have no price, so no cost to compare' };
     const figures = proSellFigures({ cost, seconds, price: bid });
     if (!figures) return { kind: 'unknown', text: 'Pro enhancer check: no cost figure for this item' };
-    const verdict = proSellVerdict(figures.perHour);
+    const proRate = proHourlyRate();
+    const verdict = proSellVerdict(figures.perHour, proRate || targetHourlyRate());
     const perHour = Math.round(figures.perHour);
     const breakEven = formatWithSeparator(breakEvenBid(cheapestCost));
     const rate = (value) => `${formatKMB3Digits(Math.abs(value))}/hr`;
@@ -165,11 +224,17 @@ export function proBidLine({ bid, cost, seconds, cheapestCost = cost, side = 'as
     // Rounds to 0 (or -0, which `< 0` misses): a figure under half a coin an hour is not "earn 0/hr"
     if (perHour === 0) lead = 'Pros make nothing at this price';
     else if (perHour < 0) lead = `Pros lose ${rate(perHour)} at this price`;
+    else if (verdict.kind === 'low' && proRate)
+        lead = `Pros earn ${rate(perHour)}, under the ${rate(proRate)} pro rate`;
     else if (verdict.kind === 'low') lead = `Pros earn ${rate(perHour)}, under your ${rate(targetHourlyRate())}`;
     else lead = `Pros earn ${rate(perHour)} at this price`;
+    const atRate = Math.min(
+        ...routes.map((route) => priceAtRate(route.totalCost, route.totalTime, proRate) ?? Infinity)
+    );
+    const atRateText = Number.isFinite(atRate) ? ` · at pro rate: ${formatWithSeparator(atRate)}` : '';
     return {
         kind: verdict.kind,
-        text: `${lead}. Break-even: ${breakEven}`,
+        text: `${lead}. Break-even: ${breakEven}${atRateText}`,
         // The working stays a hover away
         title:
             `A pro enhancer's path: cost ${formatKMB3Digits(cost)}, ${durationText(seconds)}, sold to you after tax. ` +

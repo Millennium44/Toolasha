@@ -25,6 +25,7 @@ import dataManager from '../../core/data-manager.js';
 import { SNAPSHOT_PREFIX as BRIEFING_PREFIX, readSnapshotsFromKeys } from '../briefing/briefing-snapshot-store.js';
 import { queueTimeLeft } from '../queue-monitor/queue-projection.js';
 import { normalizeLegacySnapshot } from '../queue-monitor/queue-snapshot-legacy.js';
+import { withoutHouseSpikes } from '../networth/networth-house-spikes.js';
 import { showToast } from '../../utils/toast.js';
 import { recordReloadPrompt } from '../../core/reload-log.js';
 import { idsFromRecordKeys, recordKeysFor } from '../../utils/chunked-history.js';
@@ -153,11 +154,11 @@ export function idsFromKeys(keys, prefix) {
  *
  * @param {Array<string>} keys - Every key in the networth store
  * @param {string} id - Whose series
- * @returns {Promise<Array<{t: number, total: number}>>} The series, oldest first
+ * @returns {Promise<Array<{t: number, total: number}>>} The series, oldest first, read as the net worth chart reads it
  */
 async function readSeries(keys, id) {
     const legacy = await storage.get(`${NETWORTH_PREFIX}${id}`, NETWORTH_STORE, null);
-    if (Array.isArray(legacy) && legacy.length > 0) return legacy;
+    if (Array.isArray(legacy) && legacy.length > 0) return withoutHouseSpikes(legacy);
 
     const points = [];
     for (const key of recordKeysFor(keys, NETWORTH_RECORD_PREFIX, id)) {
@@ -166,7 +167,7 @@ async function readSeries(keys, id) {
     }
 
     points.sort((a, b) => (a?.t || 0) - (b?.t || 0));
-    return points;
+    return withoutHouseSpikes(points);
 }
 
 /**

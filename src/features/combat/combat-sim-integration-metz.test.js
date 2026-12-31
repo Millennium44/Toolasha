@@ -54,6 +54,45 @@ describe('Metz simulator page integration', () => {
         expect(inputs).toEqual([JSON.stringify(mocks.team)]);
     });
 
+    // [case, game tab answers, minutes since the stored battle was received (null: no stamp), warning]
+    test.each([
+        ['answered', true, 43, null],
+        ['unanswered, 1 min old', false, 1, null],
+        ['unanswered, 43 min old', false, 43, 'the fight is 43 min old (game tab did not answer)'],
+        ['unanswered, no stamp', false, null, 'the fight is of unknown age (game tab did not answer)'],
+        ['unanswered, no battle', false, 'none', null],
+    ])('says how old the fight is: %s', async (_name, answers, minutes, warning) => {
+        const store = { toolasha_init_character_data: JSON.stringify({ character: { id: 'self-1' } }) };
+        // Stored before the press, so only a rewrite after the request counts as an answer
+        const meta = (extra, at = Date.now() - 1000) =>
+            JSON.stringify({ characterId: 'self-1', writtenAt: at, ...extra });
+        if (minutes !== 'none') {
+            store['toolasha_new_battle:self-1'] = JSON.stringify({ players: [] });
+            const stamp = minutes === null ? {} : { battleReceivedAt: Date.now() - minutes * 60000 };
+            store['toolasha_new_battle:self-1_meta'] = meta(stamp);
+        }
+        vi.stubGlobal('GM_getValue', (key, fallback) => (key in store ? store[key] : fallback));
+        vi.stubGlobal('GM_setValue', (key, value) => {
+            store[key] = value;
+            if (answers && key === 'toolasha_new_battle_request') {
+                const stamp = JSON.parse(store['toolasha_new_battle:self-1_meta']);
+                store['toolasha_new_battle:self-1_meta'] = meta(
+                    { battleReceivedAt: stamp.battleReceivedAt },
+                    Date.now()
+                );
+            }
+        });
+        vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+        initialize();
+        document.querySelector('#toolasha-metz-import-button').click();
+        await vi.runAllTimersAsync();
+
+        const list = document.querySelector('#toolasha-metz-import-warnings');
+        if (warning) expect(list.textContent).toContain(warning);
+        else expect(list).toBeNull();
+    });
+
     test('lists party members whose cached profiles are gearless or old under the button', async () => {
         mocks.warnings = [
             { name: 'Ally', level: 'gearless', text: 'Ally: included with NO gear' },

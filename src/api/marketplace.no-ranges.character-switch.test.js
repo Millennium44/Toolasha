@@ -95,6 +95,6 @@ describe('a character switch while the ranges are off', () => {
         await new Promise((resolve) => setTimeout(resolve, 150));
         expect(marketAPI.getPrice(MILK)).toEqual(guessed);
         expect(marketAPI.priceVersion).toBeGreaterThan(version);
-        expect([...stored.values()]).toMatchObject([{ off: false }]);
+        expect(stored.get('Toolasha_marketAPI_priceRanges_live')).toMatchObject({ off: false });
     });
 });

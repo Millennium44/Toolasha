@@ -25,10 +25,17 @@ const CSS = `
 .mwi-ce-bar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; min-width: 0; }
 .mwi-ce-control { min-height: 36px; min-width: 36px; box-sizing: border-box; }
 .mwi-ce-line { display: grid; align-items: center; column-gap: 6px; min-height: 36px;
-  grid-template-columns: minmax(130px, 2.2fr) 58px repeat(var(--ce-cols), minmax(62px, 1fr)) 36px; }
+  grid-template-columns: var(--ce-flag, 22px) minmax(130px, 2.2fr) 58px repeat(var(--ce-cols), minmax(62px, 1fr)) 36px; }
 .mwi-ce-line.mwi-ce-with-mark {
-  grid-template-columns: minmax(130px, 2.2fr) 58px 22px repeat(var(--ce-cols), minmax(62px, 1fr)) 36px; }
+  grid-template-columns: var(--ce-flag, 22px) minmax(130px, 2.2fr) 58px 22px repeat(var(--ce-cols), minmax(62px, 1fr)) 36px; }
 .mwi-ce-mark { text-align: center; }
+.mwi-ce-flag { min-height: 36px; }
+.mwi-ce-flag > span { display: inline-block; width: 14px; height: 14px; line-height: 14px; font-size: 12px;
+  border: 1px solid ${MUTED}; border-radius: 3px; }
+.mwi-ce-flag[aria-pressed="true"] > span { border-color: #c4b5fd; color: #c4b5fd; }
+.mwi-ce-flag:disabled { opacity: 0.4; cursor: default; }
+.mwi-ce-row.mwi-ce-lit { background: rgba(167, 139, 250, 0.22); box-shadow: inset 3px 0 0 #c4b5fd; }
+@media (pointer: coarse) { .mwi-ce { --ce-flag: 32px; } }
 .mwi-ce-figures { display: contents; }
 .mwi-ce-figure { text-align: right; white-space: nowrap; }
 .mwi-ce-head { position: sticky; top: -8px; z-index: 1; background: ${GAME_COLORS.background}; }
@@ -45,17 +52,18 @@ const CSS = `
 .mwi-ce-pair { display: flex; justify-content: space-between; gap: 8px; }
 .mwi-ce-note { color: ${MUTED}; font-size: 11px; overflow-wrap: anywhere; }
 @container (max-width: 680px) {
-  .mwi-ce-line { grid-template-columns: minmax(0, 1fr) auto 36px; }
-  .mwi-ce-line > .mwi-ce-name { grid-area: 1 / 1; }
-  .mwi-ce-line > .mwi-ce-level { grid-area: 1 / 2; }
-  .mwi-ce-line > .mwi-ce-hide { grid-area: 1 / 3; }
-  .mwi-ce-line.mwi-ce-with-mark { grid-template-columns: minmax(0, 1fr) auto 22px 36px; }
-  .mwi-ce-line.mwi-ce-with-mark > .mwi-ce-mark { grid-area: 1 / 3; }
-  .mwi-ce-line.mwi-ce-with-mark > .mwi-ce-hide { grid-area: 1 / 4; }
+  .mwi-ce-line { grid-template-columns: var(--ce-flag, 22px) minmax(0, 1fr) auto 36px; }
+  .mwi-ce-line > .mwi-ce-flag { grid-area: 1 / 1; }
+  .mwi-ce-line > .mwi-ce-name { grid-area: 1 / 2; }
+  .mwi-ce-line > .mwi-ce-level { grid-area: 1 / 3; }
+  .mwi-ce-line > .mwi-ce-hide { grid-area: 1 / 4; }
+  .mwi-ce-line.mwi-ce-with-mark { grid-template-columns: var(--ce-flag, 22px) minmax(0, 1fr) auto 22px 36px; }
+  .mwi-ce-line.mwi-ce-with-mark > .mwi-ce-mark { grid-area: 1 / 4; }
+  .mwi-ce-line.mwi-ce-with-mark > .mwi-ce-hide { grid-area: 1 / 5; }
   .mwi-ce-line > .mwi-ce-figures { grid-area: 2 / 1 / auto / -1; display: grid; column-gap: 4px; padding-bottom: 4px;
     grid-template-columns: repeat(var(--ce-narrow-cols), minmax(0, 1fr)); }
   .mwi-ce-figure.mwi-ce-wide { display: none; }
-  .mwi-ce-head > .mwi-ce-name, .mwi-ce-head > .mwi-ce-level, .mwi-ce-head > .mwi-ce-mark,
+  .mwi-ce-head > .mwi-ce-flag, .mwi-ce-head > .mwi-ce-name, .mwi-ce-head > .mwi-ce-level, .mwi-ce-head > .mwi-ce-mark,
   .mwi-ce-head > .mwi-ce-hide { display: none; }
   .mwi-ce-head > .mwi-ce-figures { grid-area: 1 / 1 / auto / -1; align-items: center; padding-bottom: 0; }
   .mwi-ce-head .mwi-ce-figure { white-space: normal; min-width: 0; line-height: 1.15; font-size: 11px; }
@@ -226,7 +234,11 @@ export function headerLine(columns, { sort, descending, onSort }, mark = null) {
     const line = element('div', 'mwi-ce-line mwi-ce-head');
     line.style.cssText = `color: ${MUTED}; border-bottom: 1px solid rgba(255,255,255,0.2);`;
     sizeColumns(line, columns);
-    line.append(element('span', 'mwi-ce-name', 'Item'), element('span', 'mwi-ce-level', 'Level'));
+    line.append(
+        element('span', 'mwi-ce-flag'),
+        element('span', 'mwi-ce-name', 'Item'),
+        element('span', 'mwi-ce-level', 'Level')
+    );
     if (mark) {
         line.classList.add('mwi-ce-with-mark');
         const head = element('span', 'mwi-ce-mark', mark.label);
@@ -273,6 +285,8 @@ export function headerLine(columns, { sort, descending, onSort }, mark = null) {
  * @param {boolean} args.open - Whether it is opened
  * @param {Function} args.onToggle - Open or close it
  * @param {Function|null} args.onHide - Hide the item; null while it cannot be saved
+ * @param {{on: boolean, onPress: Function|null}} args.flag - The player's own highlight; `onPress` is null while it
+ *   cannot be saved
  * @param {() => HTMLElement} args.details - Builds the opened part
  * @returns {HTMLElement}
  */
@@ -291,6 +305,7 @@ export function itemRow({
     open,
     onToggle,
     onHide,
+    flag,
     details,
 }) {
     const row = element('div', 'mwi-ce-row');
@@ -342,7 +357,27 @@ export function itemRow({
         onHide?.();
     });
 
-    line.append(name, level);
+    const flagButton = element('button', 'mwi-ce-bare mwi-ce-flag');
+    flagButton.type = 'button';
+    flagButton.appendChild(element('span', '', flag.on ? '\u2713' : ''));
+    flagButton.disabled = !flag.onPress;
+    flagButton.title = !flag.onPress
+        ? 'The saved marks have not been read, so rows cannot be marked yet'
+        : flag.on
+          ? 'Marked. Press to unmark'
+          : 'Mark this row';
+    flagButton.setAttribute('aria-label', `Mark ${itemName} ${levelText.replace('*', '')}`);
+    flagButton.setAttribute('aria-pressed', String(flag.on));
+    flagButton.setAttribute('data-ce-flag', id);
+    flagButton.setAttribute('data-ce-focus', `flag:${id}`);
+    flagButton.addEventListener('click', (event) => {
+        // Not the row's own click: marking a row must not open it
+        event.stopPropagation();
+        flag.onPress?.();
+    });
+    if (flag.on) row.classList.add('mwi-ce-lit');
+
+    line.append(flagButton, name, level);
     if (mark) {
         line.classList.add('mwi-ce-with-mark');
         const cell = element('span', 'mwi-ce-mark', mark.letter);

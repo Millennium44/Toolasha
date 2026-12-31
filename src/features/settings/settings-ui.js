@@ -679,9 +679,7 @@ class SettingsUI {
             this.applyDisabledByState();
 
             // Populate auto-detected values if auto-detect is already on
-            if (config.getSettingValue('enhanceSim_autoDetect', false)) {
-                this.populateEnhanceSimFromDetection();
-            }
+            this._showEnhanceSimValues();
         } catch (error) {
             console.error('[Toolasha Settings] Error while drawing the settings:', error);
         }
@@ -964,8 +962,13 @@ class SettingsUI {
             for (const [settingId, settingDef] of Object.entries(group.settings)) {
                 if (!settingDef.disabledBy && !settingDef.requires) continue;
 
+                // The bench under auto-detect stays editable while Pro rates read it
                 const disabled = settingDef.disabledBy
-                    ? this._parentSettingIsOn(settingDef.disabledBy)
+                    ? this._parentSettingIsOn(settingDef.disabledBy) &&
+                      !(
+                          settingDef.disabledBy === 'enhanceSim_autoDetect' &&
+                          this._parentSettingIsOn('enhanceSim_proCustom')
+                      )
                     : !this._requiredSettingIsOn(settingDef.requires);
                 const settingEl = rows.get(settingId);
                 if (!settingEl) continue;
@@ -2069,6 +2072,71 @@ class SettingsUI {
     }
 
     /**
+     * The extra argument an edit of a bench field is saved with, so it counts as typed whatever it equals
+     * @param {string} settingId
+     * @returns {Array<{typed: boolean}>} Empty for any other setting
+     */
+    _typedMark(settingId) {
+        return this.findSettingDef(settingId)?.disabledBy === 'enhanceSim_autoDetect' ? [{ typed: true }] : [];
+    }
+
+    /**
+     * Draw one bench value into whatever inputs are on screen. Writes no setting.
+     * @param {string} settingId
+     * @param {Object} def - The schema entry
+     * @param {*} value - The value to show
+     */
+    _writeEnhanceSimInputs(settingId, def, value) {
+        if (def.type !== 'enhanceGear') {
+            const input = document.getElementById(settingId);
+            if (!input) return;
+            if (def.type === 'checkbox') input.checked = !!value;
+            else input.value = String(value);
+            return;
+        }
+        const enabledEl = document.getElementById(`${settingId}_enabled`);
+        const tierEl = document.getElementById(`${settingId}_tier`);
+        const levelEl = document.getElementById(`${settingId}_level`);
+        if (enabledEl) enabledEl.checked = value?.enabled ?? true;
+        setGearTier(tierEl, value?.tier);
+        if (levelEl) levelEl.value = String(value?.level ?? 0);
+
+        // The sub-inputs' enabled/disabled look follows the checkbox (inverted for checkedMeansAuto rows), as a
+        // hand edit keeps it in handleSettingChange; without it a flipped checkbox leaves tier/level unclickable
+        const enabled = value?.enabled ?? true;
+        const inputsDisabled = def.checkedMeansAuto ? enabled : !enabled;
+        const style = inputsDisabled ? 'opacity:0.4; pointer-events:none;' : '';
+        for (const el of [tierEl, levelEl]) {
+            if (!el) continue;
+            el.style.cssText = el.style.cssText.replace(/opacity:[^;]*;?\s*pointer-events:[^;]*;?/g, '') + style;
+        }
+    }
+
+    /**
+     * Lay what the bench inputs should show over them: the detected gear while auto-detect decides, else the stored
+     * values, where "Pro rates use the settings below" shows a stored former default as the pro value it stands for.
+     * Writes no setting.
+     */
+    _showEnhanceSimValues() {
+        if (this._enhanceSimAutoDetectOn()) {
+            this.populateEnhanceSimFromDetection();
+            return;
+        }
+        const pro = this._parentSettingIsOn('enhanceSim_proCustom');
+        const same = (a, b) =>
+            typeof b === 'object'
+                ? Object.keys(a || {}).length === Object.keys(b).length && Object.keys(b).every((k) => a[k] === b[k])
+                : a === b;
+        for (const [settingId, def] of Object.entries(settingsGroups.enhancementSimulator?.settings ?? {})) {
+            if (!def.formerDefaults) continue;
+            const stored = this.config.settingsMap[settingId]?.value ?? def.default;
+            const former =
+                !this.config.settingsMap?.[settingId]?.typed && def.formerDefaults.some((value) => same(stored, value));
+            this._writeEnhanceSimInputs(settingId, def, pro && former ? def.default : stored);
+        }
+    }
+
+    /**
      * Put the enhancement bench back to the shipped pro defaults.
      *
      * Resets exactly the settings the auto-detect switch governs (they carry
@@ -2084,7 +2152,7 @@ class SettingsUI {
         // display lie about what was detected. The stored values still reset;
         // the saved-values map (what toggling auto-detect off restores to the
         // screen) is updated instead, so the panel shows the defaults then.
-        const autoDetectOn = this.config.settingsMap['enhanceSim_autoDetect']?.isTrue ?? false;
+        const autoDetectOn = this._enhanceSimAutoDetectOn();
         const savedValues = autoDetectOn ? this._enhanceSimSavedValues : null;
         const owner = this._settingsOwner();
 
@@ -2093,15 +2161,16 @@ class SettingsUI {
                 if (def.disabledBy !== 'enhanceSim_autoDetect') continue;
                 const value = structuredClone(def.default);
 
-                await settingsStorage.setSetting(settingId, value);
+                // Back at the default: no longer a value the player typed
+                await settingsStorage.setSetting(settingId, value, { typed: false });
                 if (!this._isSettingsOwner(owner)) return;
                 if (!this.currentSettings[settingId]) this.currentSettings[settingId] = {};
                 if (def.type === 'checkbox') {
                     this.currentSettings[settingId].isTrue = value;
-                    this.config.setSetting(settingId, value);
+                    this.config.setSetting(settingId, value, { typed: false });
                 } else {
                     this.currentSettings[settingId].value = value;
-                    this.config.setSettingValue(settingId, value);
+                    this.config.setSettingValue(settingId, value, { typed: false });
                 }
 
                 if (savedValues) {
@@ -2122,33 +2191,7 @@ class SettingsUI {
                 }
 
                 // Mirror the stored value into whatever inputs are on screen
-                if (def.type === 'enhanceGear') {
-                    const enabledEl = document.getElementById(`${settingId}_enabled`);
-                    const tierEl = document.getElementById(`${settingId}_tier`);
-                    const levelEl = document.getElementById(`${settingId}_level`);
-                    if (enabledEl) enabledEl.checked = value?.enabled ?? true;
-                    setGearTier(tierEl, value?.tier);
-                    if (levelEl) levelEl.value = String(value?.level ?? 0);
-
-                    // The sub-inputs' enabled/disabled look follows the checkbox
-                    // (inverted for checkedMeansAuto rows) — a hand edit keeps it
-                    // current in handleSettingChange, and a reset that flips the
-                    // checkbox without it leaves tier/level greyed and unclickable
-                    const enabled = value?.enabled ?? true;
-                    const inputsDisabled = def.checkedMeansAuto ? enabled : !enabled;
-                    const style = inputsDisabled ? 'opacity:0.4; pointer-events:none;' : '';
-                    for (const el of [tierEl, levelEl]) {
-                        if (!el) continue;
-                        el.style.cssText =
-                            el.style.cssText.replace(/opacity:[^;]*;?\s*pointer-events:[^;]*;?/g, '') + style;
-                    }
-                } else {
-                    const input = document.getElementById(settingId);
-                    if (input) {
-                        if (def.type === 'checkbox') input.checked = !!value;
-                        else input.value = String(value);
-                    }
-                }
+                this._writeEnhanceSimInputs(settingId, def, value);
             }
         }
 
@@ -3253,11 +3296,12 @@ class SettingsUI {
                     levelEl.style.cssText.replace(/opacity:[^;]*;?\s*pointer-events:[^;]*;?/g, '') + style;
 
             const gearOwner = this._settingsOwner();
-            await settingsStorage.setSetting(settingId, value);
+            const gearMark = this._typedMark(settingId);
+            await settingsStorage.setSetting(settingId, value, ...gearMark);
             if (!this._isSettingsOwner(gearOwner)) return;
             if (!this.currentSettings[settingId]) this.currentSettings[settingId] = {};
             this.currentSettings[settingId].value = value;
-            this.config.setSettingValue(settingId, value);
+            this.config.setSettingValue(settingId, value, ...gearMark);
             this.updateEnhanceSimSummary();
             return;
         }
@@ -3320,7 +3364,8 @@ class SettingsUI {
 
         // Save to storage
         const owner = this._settingsOwner();
-        await settingsStorage.setSetting(settingId, value);
+        const mark = this._typedMark(settingId);
+        await settingsStorage.setSetting(settingId, value, ...mark);
         // The character changed while that saved: storage refused the write for that reason, and config now holds
         // (or is about to load) the arriving character's map, so writing the edit there would change a setting
         // that character never touched. The panel is redrawn for the arriving character.
@@ -3338,9 +3383,9 @@ class SettingsUI {
 
         // Update config module (for backward compatibility)
         if (isCheckboxType) {
-            this.config.setSetting(settingId, value);
+            this.config.setSetting(settingId, value, ...mark);
         } else {
-            this.config.setSettingValue(settingId, value);
+            this.config.setSettingValue(settingId, value, ...mark);
         }
 
         // Apply color settings immediately if this is a color setting
@@ -3354,13 +3399,10 @@ class SettingsUI {
         this.applyDisabledByState();
 
         if (isCheckboxType) {
-            // When enhanceSim_autoDetect is toggled, manage gear input display
-            if (settingId === 'enhanceSim_autoDetect') {
-                if (value) {
-                    this.populateEnhanceSimFromDetection();
-                } else {
-                    this.restoreEnhanceSimSavedValues();
-                }
+            // Auto-detect and the Pro switch decide what the bench inputs show
+            if (settingId === 'enhanceSim_autoDetect' || settingId === 'enhanceSim_proCustom') {
+                this.restoreEnhanceSimSavedValues();
+                this._showEnhanceSimValues();
                 this.updateEnhanceSimSummary();
             }
         }
@@ -3453,7 +3495,11 @@ class SettingsUI {
             const params = getEnhancingParams();
             const fmt = (v) => (typeof v === 'number' ? v.toFixed(2).replace(/\.?0+$/, '') : v);
             return `
-                <span style="color:var(--color-text-dark-mode, #e7e7e7); font-weight:bold;">Computed Stats</span><br>
+                <span style="color:var(--color-text-dark-mode, #e7e7e7); font-weight:bold;">${
+                    this.config.settingsMap.enhanceSim_proCustom?.isTrue
+                        ? 'Your computed stats (not Pro rates)'
+                        : 'Computed Stats'
+                }</span><br>
                 Effective Level: <span style="color:#e0e0e0;">${fmt(params.enhancingLevel)}</span> &nbsp;|&nbsp;
                 Tool Success: <span style="color:#e0e0e0;">${fmt(params.toolBonus)}%</span> &nbsp;|&nbsp;
                 Speed: <span style="color:#e0e0e0;">${fmt(params.speedBonus)}%</span><br>
@@ -4150,9 +4196,13 @@ class SettingsUI {
         }
     }
 
-    /** @returns {boolean} Whether the enhancement simulator is showing detected gear */
+    /**
+     * @returns {boolean} Whether the enhancement simulator is showing detected gear: auto-detect on, and the fields
+     *   not being the pro setup
+     */
     _enhanceSimAutoDetectOn() {
-        return Boolean(this.config.settingsMap.enhanceSim_autoDetect?.isTrue);
+        const map = this.config.settingsMap;
+        return Boolean(map.enhanceSim_autoDetect?.isTrue) && !map.enhanceSim_proCustom?.isTrue;
     }
 
     /**
@@ -4167,7 +4217,7 @@ class SettingsUI {
         if (wasOn) this.restoreEnhanceSimSavedValues();
         redraw?.();
         this._syncAllCheckboxInputs();
-        if (on) this.populateEnhanceSimFromDetection();
+        this._showEnhanceSimValues();
         if (on || wasOn) this.updateEnhanceSimSummary();
     }
 

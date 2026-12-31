@@ -22,6 +22,44 @@ The talisman advice, line ranking and core advisor now use the grade odds the de
 
 With buying set to buy offers, one tiny offer could make a Binding Orb look 30 times cheaper than it is and steer the advice wrong. Such offers now give way to the sell offer or the crafting cost, and the panel says which prices its cost uses. Cores can be priced by crafting too, and an ingredient nobody sells counts at its usual price instead of hiding the whole cost.
 
+### Pro rates assume a newer enhancer
+
+Pro rates now use enhancing level 145 and refined Explorer's Gloves +10, so pro costs and times come down a little. Your own enhancer settings do not change.
+
+### Your own pro enhancer
+
+- "Pro rates use the settings below" lets you edit the pro setup, also with auto-detect on.
+- Two ticks, off at first, add three G3 talismans to Pro rates, one of them with Conservation.
+- "Pro hourly rate" shows the price a pro would sell at in the Pro tooltip and the buy form. Blank at first.
+
+### Queue alchemy can queue items again for what comes back
+
+After the normal steps, the Queue alchemy box fills your free queue slots with the tab's items most likely to come back, one press each, and says about how many it expects and how many should be left at the end. It also names items that should come back but cannot be queued because you hold none. The "Queue again what comes back" tick turns it off.
+
+### Queue alchemy box is shorter
+
+Items you do not have fold into one line under the buttons; press it for the names. The queue slots line sits beside the step.
+
+### Fake sell offers no longer inflate net worth
+
+Net worth remembers what each item normally costs and uses that when somebody lists it at a silly price, or when nobody sells it and a few silly trades pushed up its average. A real rise is followed within hours, slower for items that rarely sell. Hours in your history where only the house value jumped and came back show the real value, so the All-Time High is right again.
+
+### Mark rows in Craft & Enhance
+
+Press the box at the start of a row to highlight it and keep track of what you have done. A mark belongs to the level the row shows and stays until you press it again or use "Clear marks".
+
+### Back button in the marketplace
+
+A Back button left of the Marketplace title takes you to the item you had open before, at the same enhancement level. It remembers the last 20 and can be turned off in settings.
+
+### Loot log prices an enhanced item you craft with
+
+A craft made from an enhanced item, such as Explorer's Boots from +10 Collector's Boots, was costed at the +0 price and showed far too much profit. The loot log now names the level used and prices it at that level.
+
+### Less memory used during fights
+
+Your current fight is no longer saved for the combat simulators every minute, which could pile up gigabytes of memory in Firefox. It is saved when you open a simulator or press Import there, and the import says so when it had to use an older fight.
+
 ### Order forms leave the top prices visible
 
 The marketplace's buy and sell forms open just under the first row of prices, so the best buy and sell offer stay readable. Where that is too low, as on a phone, they open above it, and in a short window the form scrolls inside itself with its Post button always in view. Drag one and it stays where you put it until it closes. "Order forms: keep the top row of prices visible" in settings turns this off.

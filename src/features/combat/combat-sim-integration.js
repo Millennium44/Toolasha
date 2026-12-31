@@ -6,7 +6,13 @@
  * Automatically fills character/party data from game into simulator
  */
 
-import { constructExportObject, checkBridgeStamp, getLastBridgeIssue } from './combat-sim-export.js';
+import {
+    constructExportObject,
+    checkBridgeStamp,
+    getLastBridgeIssue,
+    requestFreshBattle,
+    unansweredBattleWarning,
+} from './combat-sim-export.js';
 import config from '../../core/config.js';
 import { setReactInputValue } from '../../utils/react-input.js';
 import { createTimerRegistry } from '../../utils/timer-registry.js';
@@ -164,6 +170,16 @@ function injectImportButton(exportButton) {
 async function importDataToSimulator(button) {
     try {
         // Get export data from storage
+        const label = button.innerHTML;
+        button.disabled = true;
+        button.textContent = 'Waiting for the game tab...';
+        let answered = false;
+        try {
+            answered = await requestFreshBattle();
+        } finally {
+            button.disabled = false;
+            button.innerHTML = label;
+        }
         const exportData = await constructExportObject();
 
         if (!exportData) {
@@ -187,7 +203,8 @@ async function importDataToSimulator(button) {
 
         const { exportObj, playerIDs, importedPlayerPositions, zone, isZoneDungeon, difficultyTier, isParty } =
             exportData;
-        showProfileWarnings(button, exportData.profileWarnings);
+        const battleWarning = answered ? null : unansweredBattleWarning();
+        showProfileWarnings(button, [...(exportData.profileWarnings || []), ...(battleWarning ? [battleWarning] : [])]);
 
         // Step 1: Switch to Group Combat tab
         const groupTab = document.querySelector('a#group-combat-tab');

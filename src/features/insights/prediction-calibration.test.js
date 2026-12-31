@@ -9,7 +9,7 @@
  * mistake produces a full-looking history of numbers that mean nothing.
  */
 
-import { describe, test, expect, beforeEach, vi } from 'vitest';
+import { describe, test, expect, beforeEach, vi, it } from 'vitest';
 
 const game = vi.hoisted(() => ({
     characterId: 'char-1',
@@ -79,7 +79,7 @@ vi.mock('../../core/data-manager.js', () => ({
             delete game.dmHandlers[type];
         },
         getCurrentCharacterId: () => game.characterId,
-        getActionDetails: () => ({ type: game.actionType }),
+        getActionDetails: () => ({ type: game.actionType, upgradeItemHrid: game.upgradeItemHrid }),
     },
 }));
 vi.mock('../networth/item-flow-recorder.js', () => ({
@@ -162,6 +162,7 @@ beforeEach(async () => {
     game.pricingMode = 'hybrid';
     game.gate = null;
     game.actionType = '/action_types/milking';
+    game.upgradeItemHrid = undefined;
     game.artisanBonus = 0;
     game.profitCalls = [];
     game.drinkCostPerHour = 0;
@@ -312,6 +313,21 @@ describe('pairing a forecast with a finished run', () => {
         await send([entry(2, '2026-08-04T11:30:00Z'), entry(1, '2026-08-04T10:00:00Z')]);
 
         expect((await calibration.getRecords()).find((r) => r.id === 1)).toBeUndefined();
+    });
+
+    it.each([
+        [0, 1],
+        [10, 0],
+    ])('a run off a +%i upgrade item leaves %i pairs', async (level, pairs) => {
+        game.upgradeItemHrid = '/items/collectors_boots';
+        const run = (id, start) => ({
+            ...entry(id, start),
+            primaryItemHash: `1::/item_locations/inventory::/items/collectors_boots::${level}`,
+        });
+        await send([run(1, '2026-08-04T10:00:00Z')]);
+        await send([run(2, '2026-08-04T11:30:00Z'), run(1, '2026-08-04T10:00:00Z')]);
+
+        expect(await calibration.getRecords()).toHaveLength(pairs);
     });
 
     test('a run whose inputs have no price on the Buy side is not paired against a cost of nothing', async () => {

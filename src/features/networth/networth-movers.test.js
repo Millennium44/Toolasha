@@ -365,6 +365,17 @@ describe('the store', () => {
         expect(result.top[0]).toMatchObject({ hrid: H('a'), cause: 'price', delta: 500 });
     });
 
+    test('detailFor: a house the history puts back is not shown as moved', async () => {
+        const reading = (t, total, house) => ({ ...snap(t, total), house });
+        movers.record({ characterId: 'c1', snapshot: reading(1000, 5000, 1000), data: d(1000) });
+        movers.record({ characterId: 'c1', snapshot: reading(2000, 15500, 11000), data: d(1500) });
+        expect((await movers.detailFor(2000)).totalDelta).toBe(10500);
+        const shown = (t) => (t === 2000 ? { t, total: 5500, house: 1000 } : undefined);
+        const result = await movers.detailFor(2000, shown);
+        expect(result.totalDelta).toBe(500);
+        expect(result.rest.house ?? 0).toBe(0);
+    });
+
     test('a read failure is reported, not thrown', async () => {
         movers.record({ characterId: 'c1', snapshot: snap(1000, 1000), data: d(1000) });
         movers.record({ characterId: 'c1', snapshot: snap(2000, 1500), data: d(1500) });

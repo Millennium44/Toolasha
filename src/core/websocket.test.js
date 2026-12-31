@@ -32,6 +32,7 @@ vi.mock('./storage.js', () => ({
             return value === UNREADABLE ? null : { found: value != null, value };
         }),
         parseJSON: (raw, _key, fallback = null) => raw ?? fallback,
+        onBeforeTeardown: vi.fn(),
     },
 }));
 
@@ -1801,5 +1802,114 @@ describe('closeActiveGameSocket', () => {
         expect(webSocketHook.closeActiveGameSocket()).toBe(false);
         expect(errors).toHaveBeenCalled();
         errors.mockRestore();
+    });
+});
+
+describe('battle bridge written only when a simulator can use it', () => {
+    let store;
+    let listeners;
+
+    beforeEach(() => {
+        vi.useFakeTimers();
+        store = {};
+        listeners = {};
+        globalThis.GM_setValue = vi.fn((k, v) => {
+            store[k] = v;
+        });
+        globalThis.GM_getValue = vi.fn((k, d) => (k in store ? store[k] : d));
+        globalThis.GM_addValueChangeListener = vi.fn((key, listener) => {
+            listeners[key] = listener;
+        });
+        Object.assign(webSocketHook, {
+            battleRequestsWatched: false,
+            pendingBattleBridge: null,
+            latestBattleBridge: null,
+            bridgeCharacterId: 'char-a',
+            bridgeCharacterName: 'A',
+        });
+    });
+
+    afterEach(() => {
+        webSocketHook.cleanup();
+        vi.useRealTimers();
+        delete globalThis.GM_setValue;
+        delete globalThis.GM_getValue;
+        delete globalThis.GM_addValueChangeListener;
+    });
+
+    /** Ten minutes of fights; returns the last message */
+    function fight() {
+        let last;
+        for (let i = 0; i < 20; i++) {
+            last = msg('new_battle', { battleId: 100 + i, players: [] });
+            webSocketHook.processMessage(last);
+            vi.advanceTimersByTime(30 * 1000);
+        }
+        return last;
+    }
+
+    const slot = 'toolasha_new_battle:char-a';
+    const ask = (characterId, remote = true) =>
+        listeners.toolasha_new_battle_request('', null, JSON.stringify({ characterId }), remote);
+    const tearDown = () => storage.onBeforeTeardown.mock.calls[0][0]('pagehide');
+
+    test('fights write nothing; opening a simulator writes the newest one under its owner', () => {
+        const last = fight();
+        expect(globalThis.GM_setValue).not.toHaveBeenCalled();
+
+        webSocketHook.saveCombatSimSnapshot({ character: { id: 'char-a' } }, { characterId: 'char-a' });
+
+        expect(store[slot]).toBe(last);
+        expect(store.toolasha_new_battle).toBe(last);
+        expect(JSON.parse(store[`${slot}_meta`])).toMatchObject({ characterId: 'char-a' });
+    });
+
+    test.each([
+        ['an import asking for this character', () => ask('char-a'), true],
+        ['the page closing', () => tearDown(), true],
+        [
+            'a change of character',
+            () => webSocketHook.processMessage(msg('init_character_data', { character: { id: 'char-b' } })),
+            true,
+        ],
+        ['an import asking for another character', () => ask('char-b'), false],
+        ["this tab's own change event", () => ask('char-a', false), false],
+    ])('%s', (_name, act, written) => {
+        const last = fight();
+        act();
+        expect(store[slot]).toBe(written ? last : undefined);
+        expect(store.toolasha_new_battle).toBeUndefined();
+    });
+
+    test('a later battle of this character in the slot is never replaced', () => {
+        fight();
+        store[slot] = 'newer, from another tab';
+        store[`${slot}_meta`] = JSON.stringify({ characterId: 'char-a', battleReceivedAt: Date.now() });
+        tearDown();
+        expect(globalThis.GM_setValue).not.toHaveBeenCalled();
+        ask('char-a');
+        expect(store[slot]).toBe('newer, from another tab');
+    });
+
+    test('a request for a slot already current renews the stamp and leaves the battle', () => {
+        const last = fight();
+        ask('char-a');
+        const first = JSON.parse(store[`${slot}_meta`]);
+        globalThis.GM_setValue.mockClear();
+        vi.advanceTimersByTime(1000);
+        ask('char-a');
+        expect(globalThis.GM_setValue.mock.calls.map(([k]) => k)).toEqual([`${slot}_meta`]);
+        expect(JSON.parse(store[`${slot}_meta`])).toEqual({ ...first, writtenAt: first.writtenAt + 1000 });
+        expect(store[slot]).toBe(last);
+    });
+
+    test('a failed write leaves no timer rewriting the store', () => {
+        fight();
+        vi.spyOn(console, 'error').mockImplementation(() => {});
+        globalThis.GM_setValue.mockImplementationOnce(() => {
+            throw new Error('quota');
+        });
+        webSocketHook.saveCombatSimSnapshot({ character: {} }, { characterId: 'char-a' });
+        expect(vi.getTimerCount()).toBe(0);
     });
 });

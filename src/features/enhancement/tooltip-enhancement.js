@@ -47,7 +47,7 @@ import { escapeHtml } from '../../utils/html-escape.js';
 import { parseItemCount } from '../../utils/number-parser.js';
 import { MARKET_TAX } from '../../utils/profit-constants.js';
 import { isIronCowCharacter } from '../../utils/ironcow-valuation.js';
-import { breakEvenBid, proSellLineText } from './pro-sell-rate.js';
+import { PRO_BENCH_SETTING_KEYS, breakEvenBid, priceAtRate, proHourlyRate, proSellLineText } from './pro-sell-rate.js';
 // The pricing rules moved to utils so the sim's advisor and the inventory savings card — each
 // in a bundle that cannot reach this module — could stop carrying their own drifted copies.
 // Re-exported below because this module's own callers import them from here.
@@ -1634,21 +1634,38 @@ export function buildEnhancementTooltipHTML(enhancementData) {
     // The rate is a text setting, so it is read with getSettingValue(); getSetting() only
     // ever answers with a boolean and would silently parse to 0 here.
     const hourlyRate = parseItemCount(config.getSettingValue('itemTooltip_enhancingHourlyRate', ''), 0);
-    if (hourlyRate > 0) {
+    // On the Pro path a pro rate, when set, replaces the player's own target: a pro always pays the seller tax
+    const isProPath = describeEnhancementSource(enhancementParams).kind === 'pro';
+    const proRate = isProPath ? proHourlyRate() : 0;
+    const priceColor = (price, minimum) =>
+        price > 0 ? (price >= minimum ? config.COLOR_TOOLTIP_PROFIT : config.COLOR_TOOLTIP_LOSS) : '';
+    const priceSpan = (price, minimum) => {
+        const color = priceColor(price, minimum);
+        return `<span${color ? ` style="color: ${color};"` : ''}>${formatKMB3Digits(minimum)}</span>`;
+    };
+
+    if (proRate > 0) {
+        html += '<div style="margin-top: 4px;">Pro rate: ' + formatKMB3Digits(proRate) + '/hr</div>';
+        const atAsk = priceAtRate(totalAsk, totalSeconds, proRate);
+        const atBid = priceAtRate(totalBid, totalSeconds, proRate);
+        if (pricesPartial) {
+            html += '<div>Pro would sell at: some inputs have no price, so no figure</div>';
+        } else if (atAsk !== null && atBid !== null) {
+            const enhancedPrices = getItemPrices(itemHrid, targetLevel);
+            html += `<div>Pro would sell at: ${priceSpan(enhancedPrices?.ask, atAsk)} (ask) / `;
+            html += `${priceSpan(enhancedPrices?.bid, atBid)} (bid)</div>`;
+        }
+    } else if (hourlyRate > 0) {
         const includeTax = config.getSetting('itemTooltip_enhancingHourlyRateTax');
         const minSellAsk = calculateMinimumSellPrice(totalAsk, optimalStrategy.totalTime, hourlyRate, includeTax);
         const minSellBid = calculateMinimumSellPrice(totalBid, optimalStrategy.totalTime, hourlyRate, includeTax);
 
         const enhancedPrices = getItemPrices(itemHrid, targetLevel);
-        const priceColor = (price, minimum) =>
-            price > 0 ? (price >= minimum ? config.COLOR_TOOLTIP_PROFIT : config.COLOR_TOOLTIP_LOSS) : '';
-        const askColor = priceColor(enhancedPrices?.ask, minSellAsk);
-        const bidColor = priceColor(enhancedPrices?.bid, minSellBid);
 
         html += '<div style="margin-top: 4px;">Your rate: ' + formatKMB3Digits(hourlyRate) + '/hr</div>';
         html += '<div>Minimum sell: ';
-        html += `<span${askColor ? ` style="color: ${askColor};"` : ''}>${formatKMB3Digits(minSellAsk)}</span>(ask)/`;
-        html += `<span${bidColor ? ` style="color: ${bidColor};"` : ''}>${formatKMB3Digits(minSellBid)}</span>(bid)`;
+        html += `${priceSpan(enhancedPrices?.ask, minSellAsk)}(ask)/`;
+        html += `${priceSpan(enhancedPrices?.bid, minSellBid)}(bid)`;
         html += '</div>';
     }
 
@@ -1745,7 +1762,11 @@ export function installEnhancementSourceToggle() {
 
     document.addEventListener('click', onClick, true);
     document.addEventListener('keydown', onKeyDown, true);
-    _sourceToggleHandlers = { onClick, onKeyDown };
+    // A change to the Pro kit redraws what is open
+    const unsubscribe = PRO_BENCH_SETTING_KEYS.map((key) =>
+        config.onSettingChange?.(key, rerenderOpenEnhancementSections)
+    );
+    _sourceToggleHandlers = { onClick, onKeyDown, unsubscribe };
 }
 
 /**
@@ -1756,6 +1777,7 @@ export function uninstallEnhancementSourceToggle() {
 
     document.removeEventListener('click', _sourceToggleHandlers.onClick, true);
     document.removeEventListener('keydown', _sourceToggleHandlers.onKeyDown, true);
+    _sourceToggleHandlers.unsubscribe.forEach((off) => off?.());
     _sourceToggleHandlers = null;
 }
 

@@ -118,6 +118,34 @@ afterEach(() => {
 });
 
 describe('getPrice while the ranges are off', () => {
+    test('net worth has the usual price from the first file of a page on; a failed read costs only that', async () => {
+        const USUAL = 'Toolasha_marketAPI_usualPrices_live';
+        const stored = { at: Date.now() - 7_200_000, items: { [HAT]: { 0: [700, 6] }, '/items/gone': { 0: [5, 2] } } };
+        settings.market_priceChecks = false;
+        const ask = (api) => bands.withAbsurdAsksHeld(() => api.getPrice(HAT).ask);
+        store.set(USUAL, stored);
+        let api = await loadPage();
+        await api.fetch();
+        expect(ask(api)).toBe(700);
+        expect(api.getPrice(HAT).ask).toBe(1_000_000_000);
+        await settle();
+        // The file taught it the milk, and nothing by the fake offers
+        const { at, items } = store.get(USUAL);
+        expect(at).toBe(api.lastFetchTimestamp);
+        const hour = Math.round(at / 3_600_000);
+        expect(items).toEqual({
+            ...stored.items,
+            [MILK]: { 0: [84, 1, hour] },
+            [BRUSH]: { 0: [480_000_000, 1, hour] },
+        });
+
+        failStorage = true;
+        api = await loadPage();
+        await api.fetch();
+        expect(ask(api)).toBe(1000);
+        expect(store.get(USUAL).at).toBe(at);
+    });
+
     test('a value is held to the trades, a quote is the order on the board', async () => {
         rangesOn();
         const marketAPI = await loadPage();

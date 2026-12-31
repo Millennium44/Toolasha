@@ -9,8 +9,8 @@ import dataManager from '../../core/data-manager.js';
 import storage from '../../core/storage.js';
 import { readLiveTokenLevels } from '../combat-sim/lab-token-buffs.js';
 import { runningCombatAction } from '../../utils/combat-actions.js';
-import { BATTLE_BRIDGE_KEY, battleBridgeKeyFor } from '../../utils/battle-bridge-keys.js';
-import { gmGetValue } from '../../utils/gm-traffic.js';
+import { BATTLE_BRIDGE_KEY, BATTLE_BRIDGE_REQUEST_KEY, battleBridgeKeyFor } from '../../utils/battle-bridge-keys.js';
+import { gmGetValue, gmSetValue } from '../../utils/gm-traffic.js';
 import { slottedCombatTalismansForSim } from '../../utils/talisman-bonuses.js';
 import { COMBAT_SCROLL_BUFF_TYPES } from '../../utils/combat-scroll-buffs.js';
 import { sharedProfileStatus, sharedProfileWarning } from '../../utils/shared-profile-status.js';
@@ -20,6 +20,14 @@ import { sharedProfileStatus, sharedProfileWarning } from '../../utils/shared-pr
  * constant is enough for a "may be stale" hint.
  */
 const BRIDGE_STALE_MS = 60 * 60 * 1000; // 1 hour
+
+/** How long an import waits for the game tab's battle, how often it looks, and how long after the first answer */
+const BATTLE_REQUEST_TIMEOUT_MS = 5000;
+const BATTLE_REQUEST_POLL_MS = 100;
+/** A second tab of the same character may answer with a later battle */
+const BATTLE_REQUEST_SETTLE_MS = 300;
+/** An unanswered import says so when its battle is older than this */
+const UNANSWERED_BATTLE_AGE_MS = 2 * 60 * 1000;
 
 /**
  * Reason the most recent ownership-checked GM-bridged read was refused, for callers that want
@@ -235,6 +243,39 @@ export function getBattleData() {
     return null;
 }
 
+/**
+ * On a simulator page, ask the game tab playing the character for its newest battle and wait for it to
+ * land, before an import reads it. The game tab does not write battles on its own. Gives up after
+ * {@link BATTLE_REQUEST_TIMEOUT_MS} (no game tab open for the character, or one that has seen no fight),
+ * and the import then reads what is stored.
+ * @param {string|number|null} [characterId] - Character to import; by default the one the simulator was opened for
+ * @returns {Promise<boolean>} True if the game tab answered
+ */
+export async function requestFreshBattle(characterId = null) {
+    if (dataManager.battleData || typeof GM_setValue === 'undefined' || typeof GM_getValue === 'undefined') {
+        return false;
+    }
+    try {
+        const id = characterId ?? bridgedSimCharacterId();
+        if (id == null) return false;
+        const metaKey = `${battleBridgeKeyFor(id)}_meta`;
+        const requestedAt = Date.now();
+        gmSetValue(BATTLE_BRIDGE_REQUEST_KEY, JSON.stringify({ characterId: id, requestedAt, nonce: Math.random() }));
+        const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+        while (Date.now() - requestedAt < BATTLE_REQUEST_TIMEOUT_MS) {
+            await wait(BATTLE_REQUEST_POLL_MS);
+            const meta = JSON.parse(gmGetValue(metaKey, null) || 'null');
+            if (meta?.writtenAt >= requestedAt) {
+                await wait(BATTLE_REQUEST_SETTLE_MS);
+                return true;
+            }
+        }
+    } catch (error) {
+        console.warn('[Combat Sim Export] Asking the game tab for its battle failed:', error);
+    }
+    return false;
+}
+
 /** When the game tab received each bridged battle {@link getBattleData} handed out (ms), from its stamp */
 const bridgedBattleReceipts = new WeakMap();
 
@@ -293,6 +334,22 @@ function profileNewerThanBattle(battleObj, profile) {
     // An empty map lists no kit either
     if (!listed && (!kit || typeof kit !== 'object' || Object.keys(kit).length === 0)) return false;
     return Number.isFinite(battleAt) && Number.isFinite(profileAt) && profileAt > battleAt;
+}
+
+/**
+ * What to tell the player after an import no game tab answered ({@link requestFreshBattle} returned
+ * false): the stored battle it used may be an old fight.
+ * @returns {{level: 'stale', text: string}|null} A warning for the import's list, or null when there is no
+ *   battle or it was received in the last two minutes
+ */
+export function unansweredBattleWarning() {
+    const battle = getBattleData();
+    if (!battle) return null;
+    const at = battleReceivedAt(battle);
+    const age = at === null ? null : Date.now() - at;
+    if (age !== null && age <= UNANSWERED_BATTLE_AGE_MS) return null;
+    const old = age === null ? 'of unknown age' : `${Math.round(age / 60000)} min old`;
+    return { level: 'stale', text: `Imported, but the fight is ${old} (game tab did not answer)` };
 }
 
 /**

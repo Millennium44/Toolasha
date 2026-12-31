@@ -154,6 +154,16 @@ export function enhancementParamsFor(surface, itemHrid) {
 }
 
 /**
+ * @param {Object} params - Pro params
+ * @returns {string} The talismans the Pro kit's ticks gave it, to follow its description; '' with none
+ */
+function proTalismanNote(params) {
+    const tag = params?.proBench?.talismans;
+    if (!tag) return '';
+    return tag === 'conservation' ? ', G3 talismans with Conservation' : ', G3 talismans';
+}
+
+/**
  * Name the source of a set of parameters, for display beside the numbers they produced.
  *
  * "Yours" means detected — everywhere, always. A manual bench is Manual even when every field in
@@ -170,7 +180,11 @@ export function describeEnhancementSource(params) {
             label: 'Pro',
             // Must describe the shipped kit in enhancement-config.js / settings-schema.js —
             // the same numbers "Reset to pro defaults" writes into the manual bench
-            detail: 'Pro rates: enhancing 140, Observatory 8, ultra + blessed tea, +15 Celestial enhancer, +10–12 gear',
+            detail: `Pro rates: ${
+                params.proBench?.custom
+                    ? 'your pro setup'
+                    : 'enhancing 145, Observatory 8, ultra + blessed tea, +15 Celestial enhancer, +10 gear (Explorer’s Gloves ★)'
+            }${proTalismanNote(params)}`,
         };
     }
 
@@ -197,7 +211,10 @@ export function describeEnhancementSource(params) {
  */
 export function benchNote(params) {
     const source = describeEnhancementSource(params);
-    if (source.kind === 'pro') return 'pro rates — a top-end enhancer’s bench, not yours';
+    if (source.kind === 'pro') {
+        const whose = params.proBench?.custom ? 'your pro setup' : 'a top-end enhancer’s bench, not yours';
+        return `pro rates — ${whose}${proTalismanNote(params)}`;
+    }
     if (source.kind === 'manual') return source.detail || 'manual params: as set in the enhancement simulator';
     return null;
 }

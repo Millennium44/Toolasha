@@ -277,7 +277,7 @@ export class EnhanceDecomposeView {
      * @param {Function|null} state.onHide - Hide it
      * @returns {HTMLElement}
      */
-    drawRow(row, { volumeOf, asked, open, onToggle, onHide }) {
+    drawRow(row, { volumeOf, asked, open, onToggle, onHide, flagFor }) {
         const ticked = this.host.ticked();
         const best = bestTickedLevel(row, ticked, volumeOf);
         const level = best?.level ?? ticked[0];
@@ -331,6 +331,7 @@ export class EnhanceDecomposeView {
             open,
             onToggle,
             onHide,
+            flag: flagFor(level),
             details: () => this.drawDetails(row, ticked, best?.level ?? null, volumeOf),
         });
     }
