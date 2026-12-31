@@ -30,17 +30,20 @@ const isReadable = (value) =>
     value === null ||
     (isRecord(value) && (value.targets === undefined || isRecord(value.targets)));
 
+/** Where the game keeps the stacks of a sell listing: neither the bag nor equipped */
+const LISTED_LOCATIONS = new Set(['/item_locations/market_listing', '/item_locations/marketplace']);
+
 /**
  * The unenhanced items in the bag, by hrid.
  * @param {Array<Object>} inventory - Character item rows
- * @param {{worn?: boolean}} [options] - `worn` adds the copies equipped on the character
+ * @param {{worn?: boolean}} [options] - `worn` adds the copies equipped on the character, never listed ones
  * @returns {Map<string, number>}
  */
 export function unenhancedHeld(inventory, { worn = false } = {}) {
     const held = new Map();
     for (const row of inventory) {
         const elsewhere = row.itemLocationHrid && row.itemLocationHrid !== INVENTORY_LOCATION;
-        if (row.enhancementLevel > 0 || (elsewhere && !worn)) continue;
+        if (row.enhancementLevel > 0 || (elsewhere && (!worn || LISTED_LOCATIONS.has(row.itemLocationHrid)))) continue;
         held.set(row.itemHrid, (held.get(row.itemHrid) || 0) + (row.count || 0));
     }
     return held;
@@ -163,10 +166,35 @@ export const markDone = (id, reached) => (record) => {
     }
 };
 
-/** Edit: fewer are held than an open "more" target counts from, so it counts from those */
-export const lowerStart = (id, held) => (record) => {
+/**
+ * The copies of an item the player still owns, by hrid: at any enhancement level, in the bag or worn, and in their own
+ * sell listings (the unfilled rest of an open one, and returned items not yet collected). What a "more" target's start
+ * is lowered by, so a copy away for a moment (enhanced, or listed and taken back) does not count as used.
+ * @param {Array<Object>} inventory - Character item rows
+ * @param {Array<Object>} listings - Own market listings
+ * @returns {Map<string, number>}
+ */
+export function ownedCopies(inventory, listings) {
+    const owned = new Map();
+    const add = (itemHrid, units) => owned.set(itemHrid, (owned.get(itemHrid) || 0) + (Number(units) || 0));
+    // A listed stack is counted once, from its listing
+    for (const row of inventory) if (!LISTED_LOCATIONS.has(row.itemLocationHrid)) add(row.itemHrid, row.count);
+    for (const listing of listings) {
+        if (!listing?.isSell) continue;
+        const open = ['active', 'paused'].some((status) => listing.status === `/market_listing_status/${status}`);
+        if (open) add(listing.itemHrid, Math.max(0, listing.orderQuantity - (listing.filledQuantity || 0)));
+        add(listing.itemHrid, listing.unclaimedItemCount);
+    }
+    return owned;
+}
+
+/**
+ * Edit: fewer are held than an open "more" target counts from, so it counts from those. `startAt` is that of the start
+ * the lower count was seen against: a start changed since (raised by a done mark) is left alone
+ */
+export const lowerStart = (id, held, startAt) => (record) => {
     const target = record.targets[id];
-    if (target?.mode !== 'more' || target.doneAt || !(target.start > held)) return;
+    if (target?.mode !== 'more' || target.doneAt || target.startAt !== startAt || !(target.start > held)) return;
     record.targets[id] = withStart(target, held);
 };
 

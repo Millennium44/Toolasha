@@ -31,7 +31,7 @@ import { findProducingAction } from '../../utils/production-index.js';
 import { GATHERING_TYPES } from '../../utils/profit-constants.js';
 import { calculateActionsPerHour } from '../../utils/profit-helpers.js';
 import { isTesterShopEntry } from '../../utils/shop-index.js';
-import { unenhancedHeld } from './craft-targets-store.js';
+import { ownedCopies, unenhancedHeld } from './craft-targets-store.js';
 
 const COIN = '/items/coin';
 /** Marks an item target's own root, which must be newly made rather than taken from the bag */
@@ -172,7 +172,7 @@ function artisanFor(gameData, actionType, context) {
 /**
  * Run the counted rows of the queue against the bag, in the order the game will: a craft whose materials are not
  * there when its turn comes is dropped and uses nothing, and an upgrade craft needs its item when it is queued. An
- * endless gathering or combat row never ends, so nothing behind it brings anything.
+ * endless gathering or combat row never ends, so nothing behind it brings or uses anything.
  * @param {Object} gameData
  * @param {Array<Object>} actions - The queue
  * @param {Map<string, number>} held - +0 items in the bag
@@ -187,7 +187,6 @@ function runQueue(gameData, actions, held) {
     const behind = [];
     let stopped = false;
     const add = (itemHrid, units) => {
-        if (stopped) return;
         move(stock, itemHrid, units);
         move(coming, itemHrid, units);
     };
@@ -203,7 +202,12 @@ function runQueue(gameData, actions, held) {
             continue;
         }
         if (!(left > 0)) continue;
-        if (stopped) behind.push(queued.actionHrid);
+        if (stopped) {
+            behind.push(queued.actionHrid);
+            // It never gets a turn, so it claims no materials either
+            crafts.set(queued, 0);
+            continue;
+        }
         const upgrade = action.upgradeItemHrid;
         if (!gathering && !action.inputItems?.length && !upgrade) continue;
 
@@ -292,6 +296,7 @@ export function readCraftPlanState() {
         bag: held,
         held: owned,
         worn,
+        possessed: ownedCopies(inventory, dataManager.getMarketListings?.() || []),
         use,
         coming,
         bought,
@@ -544,8 +549,9 @@ function plan(targets, state, skip) {
             let base = spoken.get(itemHrid) || 0;
             if (target.mode !== 'have') {
                 const saved = Number.isFinite(target.start) ? target.start : owned;
-                if (saved > owned) lower = owned;
-                base = Math.max(Math.min(saved, owned), level.get(itemHrid) || 0);
+                const possessed = (state.possessed || state.held || state.bag).get(itemHrid) || 0;
+                if (saved > possessed) lower = possessed;
+                base = Math.max(Math.min(saved, possessed), level.get(itemHrid) || 0);
             }
             const met = Math.min(wanted, Math.max(0, owned - base));
             done = met >= wanted;
