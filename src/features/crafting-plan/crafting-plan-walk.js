@@ -326,33 +326,48 @@ async function forgetStripPosition() {
 }
 
 /**
- * How many of a craft step's upgrade item the bag is still missing: one per action.
+ * Whether the bag holds a copy of a craft step's upgrade item: one is enough to queue the craft (the rest arrive
+ * from the row ahead of it). Any enhancement level counts, since the game lets the player pick one; worn copies do
+ * not.
  * @param {Object} step
- * @returns {number} 0 when nothing is missing
+ * @returns {boolean} True too for a step with nothing to upgrade
  */
-function upgradeShort(step) {
-    if (step.kind !== 'craft' || !step.upgradeItemHrid) return 0;
-    return Math.max(0, step.actions - getInventoryCount(step.upgradeItemHrid));
+function upgradeHeld(step) {
+    if (step.kind !== 'craft' || !step.upgradeItemHrid || !(step.actions > 0)) return true;
+    return (dataManager.getInventory?.() || []).some(
+        (item) =>
+            item.itemHrid === step.upgradeItemHrid &&
+            item.itemLocationHrid === '/item_locations/inventory' &&
+            item.count > 0
+    );
 }
 
 /**
- * The line a craft step shows while its upgrade item is not all in the bag.
+ * Whether a queued row will make an item: nothing behind a row with no count is ever reached.
+ * @param {string} itemHrid
+ * @returns {boolean}
+ */
+function queueWillMake(itemHrid) {
+    const actions = dataManager.getInitClientData?.()?.actionDetailMap;
+    const rows = [...(dataManager.getCurrentActions?.() || [])].sort((a, b) => (a.ordinal ?? 0) - (b.ordinal ?? 0));
+    for (const row of rows) {
+        if (actions?.[row.actionHrid]?.outputItems?.some((output) => output.itemHrid === itemHrid)) return true;
+        if (!row.hasMaxCount) return false;
+    }
+    return false;
+}
+
+/**
+ * The line of a craft step that started without its upgrade item: waiting, missing, or ready to open.
  * @param {Object} step
  * @returns {string}
  */
 function waitingLine(step) {
-    const short = upgradeShort(step);
     const name = dataManager.getItemDetails?.(step.upgradeItemHrid)?.name || step.upgradeItemHrid.split('/').pop();
-    const actions = dataManager.getInitClientData?.()?.actionDetailMap;
-    const coming = (dataManager.getCurrentActions?.() || []).some((row) =>
-        actions?.[row.actionHrid]?.outputItems?.some((output) => output.itemHrid === step.upgradeItemHrid)
-    );
-    const held = step.actions - short;
-    const amount = `${formatWithSeparator(short)} ${held > 0 ? 'more ' : ''}${name}`;
-    const have = held > 0 ? ` (${formatWithSeparator(held)} of ${formatWithSeparator(step.actions)} held)` : '';
-    return coming
-        ? `Waiting for ${amount}${have}, still being made`
-        : `Missing ${amount}${have}: nothing queued makes it. Skip to go on`;
+    if (upgradeHeld(step)) return `1 ${name} is ready`;
+    return queueWillMake(step.upgradeItemHrid)
+        ? `Waiting for 1 ${name}, still being made`
+        : `Missing 1 ${name}: nothing queued will make it. Skip to go on`;
 }
 
 /**
@@ -670,6 +685,7 @@ class CraftingPlanWalk {
         step.done = false;
         step.warn = '';
         step.waiting = false;
+        step.ready = false;
         step.getVerb = undefined;
         step.sourceActionHrid = null;
 
@@ -694,7 +710,7 @@ class CraftingPlanWalk {
             // id this step did not start with is their press on this step
             this.queuedBefore = this._queuedIdsFor(step.actionHrid, step.requiresItemHrid);
             // Nothing is opened or typed while the upgrade item is not in the bag: a press then queues nothing
-            if (upgradeShort(step) > 0) step.waiting = true;
+            if (!upgradeHeld(step)) step.waiting = true;
             else if (!this._openCraft(step)) return;
         }
 
@@ -1063,7 +1079,17 @@ class CraftingPlanWalk {
      */
     next() {
         if (!this.active) return;
-        if (!this.currentStep()?.done) return;
+        const step = this.currentStep();
+        if (step?.waiting && !step.done) {
+            if (!upgradeHeld(step)) return;
+            step.waiting = false;
+            this.timerRegistry.clearAll();
+            if (!this._openCraft(step)) return;
+            this._armIdleTimeout();
+            this._render();
+            return;
+        }
+        if (!step?.done) return;
         this._advance();
     }
 
@@ -1076,13 +1102,15 @@ class CraftingPlanWalk {
     _onItemsUpdated() {
         const step = this.currentStep();
         if (step?.alchemyType && step.itemAbsent) this._alchemyTickNow?.();
-        // The upgrade item has arrived (or more of it): a waiting craft opens by itself
+        // The upgrade item has arrived: the step says so and offers Next. Only that press opens the craft
         if (step?.waiting && !step.done) {
-            if (upgradeShort(step) === 0) {
-                step.waiting = false;
-                if (!this._openCraft(step)) return;
+            const ready = upgradeHeld(step);
+            // The player's wait starts again from here
+            if (ready && !step.ready) {
+                this.timerRegistry.clearAll();
                 this._armIdleTimeout();
             }
+            step.ready = ready;
             this._render();
             return;
         }
@@ -1317,7 +1345,7 @@ class CraftingPlanWalk {
                 ? `${waitingLine(step)} (then craft ${formatWithSeparator(step.count)} ${step.itemName})`
                 : stepLabel(step) + endlessGatherNote(step));
         strip.querySelector('[data-role="skip"]').hidden = false;
-        strip.querySelector('[data-role="next"]').hidden = !step.done;
+        strip.querySelector('[data-role="next"]').hidden = !(step.done || (step.waiting && upgradeHeld(step)));
         strip.querySelector('[data-role="stop"]').textContent = 'Stop';
         this._highlight(step.key);
         if (!this._mobile()) clampPanelToViewport(strip, STRIP_MIN);
