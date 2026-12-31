@@ -6,6 +6,14 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Queue alchemy can queue items again for what comes back
+
+After the normal steps, the Queue alchemy box fills your free queue slots with the tab's items most likely to come back, one press each, and says about how many it expects and how many should be left at the end. It also names items that should come back but cannot be queued because you hold none. The "Queue again what comes back" tick turns it off.
+
+### Queue alchemy box is shorter
+
+Items you do not have fold into one line under the buttons; press it for the names. The queue slots line sits beside the step.
+
 ### Small fixes on the craft panel, Bulk Sell and the gold panel
 
 - Picking another copy in a craft's upgrade slot, such as a +2 you hold, now updates Missing Mats, the Required and Missing lines and the cost at once.
