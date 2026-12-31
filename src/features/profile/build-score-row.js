@@ -40,6 +40,7 @@ import { getEnhancingParams } from '../../utils/enhancement-config.js';
 import { registerRow } from '../../utils/overlay-rows.js';
 import { calculateCombatScore } from './score-calculator.js';
 import { buildScorePanel, setScoreSource } from './build-score-panel.js';
+import { withoutTalismansText } from './without-talismans.js';
 import { registerCommand } from '../../utils/command-registry.js';
 
 /** Equipment changes arrive in bursts — a loadout swap is one event per slot */
@@ -479,11 +480,13 @@ registerRow({
             score.guildShrine > 0
                 ? `Guild shrines ${score.guildShrineUnpricedCredits > 0 ? '≥ ' : ''}${score.guildShrine.toFixed(1)} (+${score.guildShrineTokens} tokens, unpriced)\n`
                 : '';
+        const bare = withoutTalismansText(score, 'combat');
         container.title =
             `Equipment ${score.equipment.toFixed(1)} · Abilities ${score.ability.toFixed(1)} · ` +
             `House ${score.house.toFixed(1)} · Shrines ${(score.guildShrineCombat || 0).toFixed(1)}` +
             (score.talismanKnown ? ` · Talismans ${(score.talismanCombat || 0).toFixed(1)}` : '') +
             '\n' +
+            (bare ? `${bare}\n` : '') +
             `Skiller ${score.skillerIncomplete ? '≥ ' : ''}${score.skillerTotal.toFixed(1)}\n` +
             shrineLine +
             (score.incomplete ? 'At least this much: something in the build has no price.\n' : '') +

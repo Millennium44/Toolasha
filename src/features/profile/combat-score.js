@@ -22,6 +22,7 @@ import PartyExportList, { partyMemberLabel } from './party-export-list.js';
 import { handleViewCardClick, handleViewCardFromSnapshot } from './character-card-button.js';
 import { buildScorePanel, setScoreSource } from './build-score-panel.js';
 import { readOwnScore } from './build-score-row.js';
+import { withoutTalismansText } from './without-talismans.js';
 import { createMutationWatcher } from '../../utils/dom-observer-helpers.js';
 import { createTimerRegistry } from '../../utils/timer-registry.js';
 import performanceMonitor from '../../utils/performance-monitor.js';
@@ -94,6 +95,11 @@ function displayedProfileName() {
 function equipmentFigure(scoreData, value) {
     if (scoreData.equipmentHidden && !scoreData.hasEquipmentData) return 'hidden';
     return numberFormatter(value.toFixed(1));
+}
+
+/** The "Without talismans" line of one total, written as the profile card writes its totals */
+function withoutTalismans(scoreData, scope) {
+    return withoutTalismansText(scoreData, scope, (value) => numberFormatter(value.toFixed(1)));
 }
 
 /**
@@ -407,12 +413,19 @@ class CombatScore {
             )
             .join('');
 
+        // Said in words too: a title does not show on a phone
+        const bare = withoutTalismans(scoreData, scope);
+        const bareRow = bare
+            ? `<div style="margin-left: 10px; font-size: 0.8rem; color: ${config.COLOR_TEXT_SECONDARY};">${bare}</div>`
+            : '';
+
         return `
                 <div style="cursor: pointer; margin-bottom: 4px;" id="${prefix}-toggle" title="Cores plus the average orbs to roll grades at least this good, whatever the lines are.">
                     + Talismans: ${numberFormatter(score.toFixed(1))}
                 </div>
                 <div id="${prefix}-breakdown" style="display: none; margin-bottom: 6px;">
                     ${rows}
+                    ${bareRow}
                 </div>
         `;
     }
@@ -579,6 +592,8 @@ class CombatScore {
         const skillerGuildShrineHTML = this.buildGuildShrineHTML(scoreData, 'skiller');
         const talismanHTML = this.buildTalismanHTML(scoreData, 'combat');
         const skillerTalismanHTML = this.buildTalismanHTML(scoreData, 'skiller');
+        const combatHover = withoutTalismans(scoreData, 'combat');
+        const skillerHover = withoutTalismans(scoreData, 'skiller');
 
         // A way through to the standalone breakdown, on every profile. The score
         // behind this card has already been computed for whoever is on it, so
@@ -650,7 +665,7 @@ class CombatScore {
                     line-height: 1;
                 " title="Close">×</span>
             </div>
-            <div style="cursor: pointer; font-weight: bold; margin-bottom: 8px; color: ${config.COLOR_PROFIT}; ${!config.getSetting('combatScore') ? 'display: none;' : ''}" id="mwi-score-toggle">
+            <div style="cursor: pointer; font-weight: bold; margin-bottom: 8px; color: ${config.COLOR_PROFIT}; ${!config.getSetting('combatScore') ? 'display: none;' : ''}" id="mwi-score-toggle"${combatHover ? ` title="${combatHover}"` : ''}>
                 + Combat Score: ${scoreData.incomplete ? '≥ ' : ''}${numberFormatter(scoreData.total.toFixed(1))}${equipmentHiddenText}
             </div>
             <div id="mwi-score-details" style="display: none; margin-left: 10px; color: ${config.COLOR_TEXT_PRIMARY};">
@@ -678,7 +693,7 @@ class CombatScore {
                 ${talismanHTML}
             </div>
 
-            <div style="cursor: pointer; font-weight: bold; margin-top: 12px; margin-bottom: 8px; color: ${config.COLOR_PROFIT}; ${!config.getSetting('combatScore') ? 'display: none;' : ''}" id="mwi-skiller-score-toggle">
+            <div style="cursor: pointer; font-weight: bold; margin-top: 12px; margin-bottom: 8px; color: ${config.COLOR_PROFIT}; ${!config.getSetting('combatScore') ? 'display: none;' : ''}" id="mwi-skiller-score-toggle"${skillerHover ? ` title="${skillerHover}"` : ''}>
                 + Skiller Score: ${scoreData.skillerIncomplete ? '≥ ' : ''}${numberFormatter(scoreData.skillerTotal.toFixed(1))}${equipmentHiddenText}
             </div>
             <div id="mwi-skiller-score-details" style="display: none; margin-left: 10px; color: ${config.COLOR_TEXT_PRIMARY};">
@@ -981,6 +996,7 @@ class CombatScore {
             toggleBtn.addEventListener('click', () => {
                 const isCollapsed = details.style.display === 'none';
                 details.style.display = isCollapsed ? 'block' : 'none';
+                toggleBtn.title = withoutTalismans(scoreData, 'combat');
                 toggleBtn.textContent =
                     (isCollapsed ? '- ' : '+ ') +
                     `Combat Score: ${scoreData.incomplete ? '≥ ' : ''}${numberFormatter(scoreData.total.toFixed(1))}${equipmentHiddenText}`;
@@ -1030,6 +1046,7 @@ class CombatScore {
             skillerScoreToggle.addEventListener('click', () => {
                 const isCollapsed = skillerScoreDetails.style.display === 'none';
                 skillerScoreDetails.style.display = isCollapsed ? 'block' : 'none';
+                skillerScoreToggle.title = withoutTalismans(scoreData, 'skiller');
                 skillerScoreToggle.textContent =
                     (isCollapsed ? '- ' : '+ ') +
                     `Skiller Score: ${scoreData.skillerIncomplete ? '≥ ' : ''}${numberFormatter(scoreData.skillerTotal.toFixed(1))}${equipmentHiddenText}`;

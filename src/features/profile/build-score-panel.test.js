@@ -533,3 +533,27 @@ describe('the copy button', () => {
         expect(button()).toBeUndefined();
     });
 });
+
+describe('the total without talismans', () => {
+    const share = { talismanKnown: true, talismanCombat: 40, skillerTalisman: 0 };
+    test.each([
+        ['unknown', { talismanKnown: false, talismanCombat: 40 }, ''],
+        ['none slotted', { ...share, talismanCombat: 0 }, ''],
+        ['some', share, 'Without talismans: 260.0'],
+        ['incomplete', { ...share, incomplete: true }, 'Without talismans: ≥ 260.0'],
+    ])('%s: on hover of the total, and at the end of the opened talismans', (_name, overrides, expected) => {
+        const rows = [{ name: 'Combat talisman G1', value: '40.0', cost: 40_000_000, slot: 1, key: 't1' }];
+        setScoreSource(() => scored({ ...overrides, breakdown: { ...scored().breakdown, talismans: rows } }));
+        buildScorePanel.show();
+        const total = () =>
+            [...buildScorePanel.panel.querySelectorAll('div')].find(
+                (el) => el.firstChild?.textContent === 'Combat Score'
+            );
+        expect(total().title).toBe(expected);
+
+        header('combat-talismans')?.click();
+        const opened = body('combat-talismans')?.textContent ?? '';
+        expect(opened.endsWith(expected)).toBe(true);
+        expect(opened.includes('Without talismans')).toBe(Boolean(expected));
+    });
+});

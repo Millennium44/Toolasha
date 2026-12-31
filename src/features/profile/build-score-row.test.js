@@ -686,6 +686,22 @@ describe('the Build Score tooltip marks every figure that is a floor', () => {
         return container.title;
     };
 
+    test.each([
+        ['unknown', { talismanCombat: 4 }, null],
+        ['none slotted', { talismanKnown: true, talismanCombat: 0 }, null],
+        ['some', { talismanKnown: true, talismanCombat: 4 }, 'Without talismans: 38.5\n'],
+        [
+            'incomplete',
+            { talismanKnown: true, talismanCombat: 4, incomplete: true },
+            'Without talismans: \u2265 38.5\n',
+        ],
+    ])('the total without talismans: %s', (_name, extra, expected) => {
+        buildScore.score = { ...score, ...extra };
+        const title = hover();
+        if (expected) expect(title).toContain(expected);
+        else expect(title).not.toContain('Without talismans');
+    });
+
     test('an unpriced skilling piece or shrine credit marks its own line, not a whole figure', () => {
         buildScore.score = { ...score, skillerIncomplete: true, guildShrineUnpricedCredits: 2 };
         expect(hover()).toContain('Skiller \u2265 7.5');
