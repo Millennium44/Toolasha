@@ -14,6 +14,10 @@ const game = vi.hoisted(() => ({
     inventory: [],
     writes: 0,
     teardown: new Set(),
+    characterData: { guild: { id: 1 } },
+    buffLevel: 0,
+    buffsKnown: true,
+    pays: {},
 }));
 
 vi.mock('../../core/data-manager.js', () => {
@@ -21,6 +25,19 @@ vi.mock('../../core/data-manager.js', () => {
         '/items/log': { name: 'Log' },
         '/items/lumber': { name: 'Lumber' },
         '/items/coin': { name: 'Coin' },
+        '/items/silk': {
+            name: 'Silk',
+            guildCreditConversions: [{ creditItemHrid: '/items/blue_guild_credit', itemCount: 4, creditCount: 1 }],
+        },
+    };
+    const guildBuffDetailMap = {
+        '/guild_buffs/tempo_skilling': {
+            shrineHrid: '/guild_shrines/tempo',
+            isCombat: false,
+            levelCosts: {
+                1: { guildTokenCost: 1, creditCosts: [{ itemHrid: '/items/blue_guild_credit', count: 10 }] },
+            },
+        },
     };
     return {
         default: {
@@ -28,10 +45,16 @@ vi.mock('../../core/data-manager.js', () => {
             getInitClientData: () => ({
                 itemDetailMap: items,
                 actionDetailMap: {},
+                guildBuffDetailMap,
                 skillDetailMap: { '/skills/crafting': { name: 'Crafting' } },
                 houseRoomDetailMap: { '/house_rooms/garden': { name: 'Garden', upgradeCostsMap: { 1: [], 2: [] } } },
             }),
             getHouseRoomLevel: () => 0,
+            get characterData() {
+                return game.characterData;
+            },
+            getCharacterGuildBuffLevel: () => game.buffLevel,
+            isGuildBuffMapKnown: () => game.buffsKnown,
             getBuffStateVersion: () => 1,
             getInventory: () => game.inventory,
             on: (event, handler) => game.handlers.set(event, handler),
@@ -82,9 +105,16 @@ vi.mock('../../utils/inventory-reservations.js', () => ({
     ensureReservationsLoaded: async () => {},
     onReservationsChanged: () => () => {},
 }));
-vi.mock('./craft-plan.js', () => ({ buildCraftPlan: (targets) => game.plan(targets) }));
+vi.mock('./craft-plan.js', () => ({
+    buildCraftPlan: (targets) => game.plan(targets),
+    readCraftPlanState: () => ({}),
+    defaultShrinePays: (_state, _buffHrid, _level, tokens) => ({
+        ...game.pays,
+        ...Object.fromEntries([...tokens].map((c) => [c, 'tokens'])),
+    }),
+}));
 
-const { default: craftPlanner } = await import('./craft-planner-ui.js');
+const { default: craftPlanner, craftPlannerHandoff } = await import('./craft-planner-ui.js');
 const {
     addTarget,
     changeCraftTargets,
@@ -94,6 +124,7 @@ const {
     mergeCraftTargets,
     moveTarget,
     removeTarget,
+    setPick,
     shownTargets,
 } = await import('./craft-targets-store.js');
 
@@ -146,15 +177,28 @@ describe('saved targets', () => {
         const other = record(
             addTarget(target('a')),
             removeTarget('a'),
-            addTarget(target('c', { addedAt: 3, type: 'shrine' }))
+            addTarget(target('c', { addedAt: 3, type: 'from a newer build' }))
         );
 
         const merged = mergeCraftTargets(one, other);
 
         expect(ids(merged)).toEqual(['b']);
-        expect(merged.targets.c.type).toBe('shrine');
+        expect(merged.targets.c.type).toBe('from a newer build');
         expect(ids(mergeCraftTargets(merged, both))).toEqual(['b']);
         expect(mergeCraftTargets(other, one)).toEqual(merged);
+    });
+
+    it('keeps the newest pick of each color from two devices', () => {
+        const shrine = { id: 's', type: 'shrine', buffHrid: 'b', targetLevel: 2, addedAt: 1, pays: {} };
+        const one = record(addTarget(shrine), setPick('s', 'blue', 'silk'), setPick('s', 'red', 'old'));
+        vi.advanceTimersByTime(10);
+        const other = record(addTarget(shrine), setPick('s', 'red', 'tokens'));
+        const moved = structuredClone(one);
+        Object.assign(moved.targets.s, { pos: 3, posAt: Date.now() + 1000 });
+
+        for (const merged of [mergeCraftTargets(moved, other), mergeCraftTargets(other, moved)]) {
+            expect(merged.targets.s.pays).toEqual({ blue: 'silk', red: 'tokens' });
+        }
     });
 
     it('moves a target over what is stored, per character', async () => {
@@ -522,6 +566,78 @@ describe('the window', () => {
 
         expect(body()).toContain('+2 queued · +5 to collect · an endless action uses this');
         expect(body()).toContain('Behind an endless action, so not counted: /actions/crafting/lumber.');
+    });
+
+    const BLUE = '/items/blue_guild_credit';
+    const stored = () => Object.values(game.stored.get('craftPlannerTargets_c1')?.targets || {});
+    const shrinePlan = (targets) => ({
+        ...emptyPlan(),
+        targets: targets.map((entry, index) => ({
+            index,
+            done: false,
+            covered: false,
+            shrine: {
+                colors: [
+                    { creditHrid: BLUE, owed: 10, pick: entry.pays[BLUE] || null, item: entry.pays[BLUE] || null },
+                ],
+            },
+        })),
+    });
+    const chooseShrine = () => {
+        const kind = document.querySelector('[data-panel-control="craft-kind"]');
+        kind.value = 'shrine';
+        kind.dispatchEvent(new Event('change'));
+    };
+
+    it('adds a shrine from the form, asks what pays and saves the pick', async () => {
+        game.plan = shrinePlan;
+        await open();
+        chooseShrine();
+        press('Add');
+        await settle();
+
+        expect(body()).toContain('Tempo (skilling) 0 > 1');
+        expect(body()).toContain('Pick what pays for Blue');
+        expect(body()).not.toContain('Nothing to gather or craft');
+
+        const select = document.querySelector('[data-craft-target] select');
+        expect([...select.options].map((entry) => entry.textContent)).toContain('Silk x40');
+        select.value = '/items/silk';
+        select.dispatchEvent(new Event('change'));
+        await settle();
+
+        expect(stored()[0]).toMatchObject({ type: 'shrine', targetLevel: 1, pays: { [BLUE]: '/items/silk' } });
+        expect(body()).not.toContain('Pick what pays');
+    });
+
+    it('a "Plan" press adds a shrine once, with the tokens the shrine plan ticked', async () => {
+        game.plan = shrinePlan;
+        window.Toolasha = { Guild: { shrinePlanner: { tokenPicks: async (colors) => colors } } };
+        await open();
+
+        craftPlannerHandoff.plan('/guild_buffs/tempo_skilling', 1);
+        craftPlannerHandoff.plan('/guild_buffs/tempo_skilling', 1);
+        await settle();
+
+        expect(stored()).toHaveLength(1);
+        expect(stored()[0].pays).toEqual({ [BLUE]: 'tokens' });
+        delete window.Toolasha;
+    });
+
+    it.each([
+        ['no guild', () => (game.characterData = { guild: null }), 'You are not in a guild.'],
+        ['buff levels not sent', () => (game.buffsKnown = false), 'Guild data is not loaded yet.'],
+        ['the top level', () => (game.buffLevel = 1), 'is already at its top level.'],
+    ])('refuses a shrine target with %s', async (_case, set, text) => {
+        set();
+        await open();
+        chooseShrine();
+        press('Add');
+        await settle();
+
+        expect(body()).toContain(text);
+        expect(stored()).toEqual([]);
+        Object.assign(game, { characterData: { guild: { id: 1 } }, buffsKnown: true, buffLevel: 0 });
     });
 
     it('never shows one character the targets of another', async () => {

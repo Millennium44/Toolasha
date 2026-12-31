@@ -1,6 +1,6 @@
 /**
- * The Craft Planner window: saved targets, and the gather, craft and obtain lists of `craft-plan.js` for all of them
- * from one bag. No prices.
+ * The Craft Planner window: saved targets (items, house rooms and guild shrines), and the gather, craft and obtain
+ * lists of `craft-plan.js` for all of them from one bag. No prices.
  *
  * Nothing runs while the window is closed or folded. While it is open the lists are rebuilt at once on a queue,
  * level, gear or tea change and at most every two seconds on a bag change, leaving the add form alone.
@@ -10,6 +10,7 @@ import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
 import storage from '../../core/storage.js';
 import assetManifest from '../../utils/asset-manifest.js';
+import { shrinePlanner } from '../../utils/bundle-bridge.js';
 import { registerCommand, unregisterCommand } from '../../utils/command-registry.js';
 import { formatKMB, formatWithSeparator, timeReadable } from '../../utils/formatters.js';
 import { GAME_COLORS, GAME_FRAME, setButtonVariant, styleGameButton } from '../../utils/game-look.js';
@@ -18,8 +19,18 @@ import { navigateToAction } from '../../utils/item-navigation.js';
 import { hasCoarsePointer, isMobileMode } from '../../utils/mobile.js';
 import { clampPanelToViewport } from '../../utils/panel-geometry.js';
 import { createPanel, panelNote } from '../../utils/simple-panel.js';
-import { buildCraftPlan } from './craft-plan.js';
+import { buildCraftPlan, defaultShrinePays, readCraftPlanState } from './craft-plan.js';
 import { startPlanButtons } from './craft-planner-buttons.js';
+import {
+    convertingItems,
+    creditColor,
+    payWith,
+    readShrineState,
+    shrineCap,
+    shrineCosts,
+    shrineName,
+    TOKEN_PICK,
+} from './craft-planner-shrine.js';
 import { startCraftWalk, stopCraftWalk, walkableSteps } from './craft-planner-walk.js';
 import {
     addTarget,
@@ -33,8 +44,10 @@ import {
     moveTarget,
     newTarget,
     removeTarget,
+    setPick,
     shownTargets,
     unenhancedHeld,
+    withPick,
 } from './craft-targets-store.js';
 
 export const CRAFT_PLANNER_SETTING = 'craftPlanner';
@@ -53,6 +66,7 @@ const NOW_EVENTS = [
     'consumables_updated',
     'buffs_updated',
     'talismans_updated',
+    'guild_shrine_levels_updated',
 ];
 const SUGGESTIONS = 8;
 const SOURCE_NAMES = {
@@ -64,6 +78,7 @@ const SOURCE_NAMES = {
     bonusDrop: 'skilling bonus drops',
     dungeon: 'dungeons',
     combat: 'combat',
+    guildTrial: 'guild trials',
 };
 const QUIET = 'rgba(232, 236, 245, 0.5)';
 
@@ -108,7 +123,27 @@ function field(tag, key, style = {}) {
     return node;
 }
 
-const emptyForm = () => ({ kind: 'item', text: '', itemHrid: null, count: '1', roomHrid: '', level: '' });
+const emptyForm = () => ({
+    kind: 'item',
+    text: '',
+    itemHrid: null,
+    count: '1',
+    roomHrid: '',
+    buffHrid: '',
+    level: '',
+});
+
+/** The level of a shrine buff the character has; null while it cannot be told */
+function shrineLevel(buffHrid) {
+    const shrine = readShrineState();
+    return shrine.guild === 'ok' ? shrine.level(buffHrid) : null;
+}
+
+/** Why no shrine target can be added now, or null */
+function shrineBlock(buffHrid) {
+    if (readShrineState().guild === 'none') return 'You are not in a guild.';
+    return shrineLevel(buffHrid) === null ? 'Guild data is not loaded yet. Open your guild in the game.' : null;
+}
 
 const craftPlanner = {
     panel: null,
@@ -261,6 +296,11 @@ const craftPlanner = {
             return;
         }
         if (!this._visible() || !this.planEl?.isConnected) return;
+        // An open choice list would close under the player
+        if (document.activeElement?.tagName === 'SELECT' && this.planEl.contains(document.activeElement)) {
+            this.stale = true;
+            return;
+        }
         const body = this.planEl.parentElement;
         const top = body.scrollTop;
         const focused = this.planEl.contains(document.activeElement) && document.activeElement.dataset.craftKey;
@@ -336,7 +376,8 @@ const craftPlanner = {
     /**
      * A "Plan" button on a game page: open the window on a target for what is there, adding one unless it is saved
      * already.
-     * @param {Object} ask - `{type: 'item', itemHrid, count}` or `{type: 'house', roomHrid, targetLevel}`
+     * @param {Object} ask - `{type: 'item', itemHrid, count}`, `{type: 'house', roomHrid, targetLevel}` or
+     *   `{type: 'shrine', buffHrid, targetLevel}`
      */
     async planTarget(ask) {
         if (!this.panel) return;
@@ -356,7 +397,7 @@ const craftPlanner = {
         if (stale() || this.loadState !== 'loaded') return;
 
         const saved = () => this._targets().find((target) => asksSame(target, ask));
-        const key = `${who}|${ask.type}|${ask.itemHrid || `${ask.roomHrid}:${ask.targetLevel}`}`;
+        const key = `${who}|${ask.type}|${ask.itemHrid || `${ask.roomHrid || ask.buffHrid}:${ask.targetLevel}`}`;
         if (!saved()) {
             if (this.adding.has(key)) return;
             if (ask.type === 'item' && !inventory) {
@@ -364,9 +405,17 @@ const craftPlanner = {
                 this.panel.render();
                 return;
             }
-            const target = newTarget(fields);
+            const blocked = ask.type === 'shrine' && shrineBlock(ask.buffHrid);
+            if (blocked) {
+                this.message = blocked;
+                this.panel.render();
+                return;
+            }
             this.adding.add(key);
             try {
+                if (ask.type === 'shrine') fields.pays = await this._shrinePays(ask);
+                if (stale()) return;
+                const target = newTarget(fields);
                 await this._change(addTargetOnce(target), target);
             } finally {
                 this.adding.delete(key);
@@ -379,6 +428,27 @@ const craftPlanner = {
         this.panel.panel
             ?.querySelector(`[data-craft-target="${this.shownId}"]`)
             ?.scrollIntoView?.({ block: 'nearest' });
+    },
+
+    /** What a new shrine target pays with: the shrine planner's token choices, and items the player can get */
+    async _shrinePays({ buffHrid, targetLevel }) {
+        const buff = dataManager.getInitClientData().guildBuffDetailMap[buffHrid];
+        const colors = [...(shrineCosts(buff, shrineLevel(buffHrid) || 0, targetLevel).credits?.keys() || [])];
+        let tokens = [];
+        try {
+            tokens = (await shrinePlanner()?.tokenPicks?.(colors)) || [];
+        } catch (error) {
+            console.error('[CraftPlanner] The saved shrine plan could not be read:', error);
+        }
+        const state = readCraftPlanState();
+        return state ? defaultShrinePays(state, buffHrid, targetLevel, new Set(tokens)) : {};
+    },
+
+    /** Save a pick; a target not saved yet keeps it with itself */
+    _pick(id, creditHrid, pick) {
+        const unsaved = this._unsaved(this.owner);
+        if (unsaved.has(id)) unsaved.set(id, withPick(unsaved.get(id), creditHrid, pick));
+        this._change(setPick(id, creditHrid, pick));
     },
 
     /** The walk button's press: walk what the saved targets can queue now */
@@ -505,7 +575,7 @@ const craftPlanner = {
         const problem = el('div', { color: QUIET });
 
         const kind = field('select', 'kind');
-        kind.append(option('Item', 'item'), option('House room', 'house'));
+        kind.append(option('Item', 'item'), option('House room', 'house'), option('Shrine', 'shrine'));
         kind.value = form.kind;
         kind.addEventListener('change', () => {
             form.kind = kind.value;
@@ -513,16 +583,24 @@ const craftPlanner = {
         });
         row.appendChild(kind);
 
-        const submit = () => {
+        const submit = async () => {
             const fields = this._readForm();
             if (typeof fields === 'string') {
                 problem.textContent = fields;
                 return;
             }
-            const target = newTarget(fields);
             this.form = { ...emptyForm(), kind: form.kind };
             this.addOpen = false;
+            // A shrine target's picks are its rows: a phone's folded list would hide them
+            if (fields.type === 'shrine') this.targetsOpen = true;
             this.panel?.render();
+            if (fields.type === 'shrine') {
+                const who = this.owner;
+                const generation = this.generation;
+                fields.pays = await this._shrinePays(fields);
+                if (generation !== this.generation || who !== dataManager.getCurrentCharacterId()) return;
+            }
+            const target = newTarget(fields);
             this._change(addTarget(target), target);
         };
         const number = (key, value, onInput) => {
@@ -552,6 +630,23 @@ const craftPlanner = {
             const count = number('count', form.count, (value) => (form.count = value));
             count.title = 'How many';
             row.append(search, el('span', { color: QUIET }, 'x'), count, this._modeSwitch());
+        } else if (form.kind === 'shrine') {
+            const buffs = Object.entries(gameData.guildBuffDetailMap || {}).sort((a, b) =>
+                shrineName(a[1]).localeCompare(shrineName(b[1]))
+            );
+            const shrine = field('select', 'shrine', { flex: '1 1 140px' });
+            for (const [hrid, buff] of buffs) shrine.append(option(shrineName(buff), hrid));
+            if (!form.buffHrid) form.buffHrid = buffs[0]?.[0] || '';
+            shrine.value = form.buffHrid;
+            const next = () => (shrineLevel(form.buffHrid) || 0) + 1;
+            const level = number('level', form.level || String(next()), (value) => (form.level = value));
+            level.title = 'Target level';
+            shrine.addEventListener('change', () => {
+                form.buffHrid = shrine.value;
+                form.level = '';
+                level.value = String(next());
+            });
+            row.append(shrine, el('span', { color: QUIET }, 'level'), level);
         } else {
             const rooms = Object.entries(gameData.houseRoomDetailMap || {}).sort((a, b) =>
                 a[1].name.localeCompare(b[1].name)
@@ -657,6 +752,18 @@ const craftPlanner = {
                 start: unenhancedHeld(inventory, { worn: true }).get(itemHrid) || 0,
             };
         }
+        if (form.kind === 'shrine') {
+            const buff = gameData.guildBuffDetailMap?.[form.buffHrid];
+            if (!buff) return 'Pick a shrine.';
+            const blocked = shrineBlock(form.buffHrid);
+            if (blocked) return blocked;
+            const current = shrineLevel(form.buffHrid);
+            const most = shrineCap(gameData, buff);
+            const targetLevel = Math.floor(Number(form.level || current + 1));
+            if (current >= most) return `${shrineName(buff)} is already at its top level.`;
+            if (!(targetLevel > current && targetLevel <= most)) return `Enter a level from ${current + 1} to ${most}.`;
+            return { type: 'shrine', buffHrid: form.buffHrid, targetLevel };
+        }
         const room = gameData.houseRoomDetailMap?.[form.roomHrid];
         const current = dataManager.getHouseRoomLevel(form.roomHrid) || 0;
         const most = Math.max(0, ...Object.keys(room?.upgradeCostsMap || {}).map(Number));
@@ -675,7 +782,7 @@ const craftPlanner = {
         box.addEventListener('pointerdown', () => (this.pressing = true));
         const targets = this._targets();
         if (!targets.length) {
-            box.appendChild(panelNote('No targets yet. Add an item or a house room above.'));
+            box.appendChild(panelNote('No targets yet. Add an item, house room or shrine above.'));
             return box;
         }
         let plan = null;
@@ -753,7 +860,10 @@ const craftPlanner = {
         const gameData = dataManager.getInitClientData();
         const list = el('div', { display: 'flex', flexDirection: 'column', gap: '3px' });
         if (isMobileMode()) {
-            const label = `${targets.length} target${targets.length === 1 ? '' : 's'} ${this.targetsOpen ? '▾' : '▸'}`;
+            // A folded list hides the pick a shrine target may be waiting for
+            const unpaid = plan?.targets.some((entry) => entry.shrine?.colors.some((color) => !color.item));
+            const count = `${targets.length} target${targets.length === 1 ? '' : 's'}`;
+            const label = `${count}${unpaid ? ', pick what pays' : ''} ${this.targetsOpen ? '▾' : '▸'}`;
             list.appendChild(
                 button(
                     label,
@@ -776,6 +886,13 @@ const craftPlanner = {
                 row.appendChild(this._icon(target.itemHrid));
                 const asked = target.mode === 'have' ? `have ${amount(target.count)}` : `${amount(target.count)} more`;
                 label = `${plan?.targets[index]?.done ? '✓ ' : ''}${name}, ${asked}`;
+            } else if (target.type === 'shrine') {
+                const buff = gameData.guildBuffDetailMap?.[target.buffHrid];
+                const name = buff ? shrineName(buff) : 'Unknown shrine';
+                const current = shrineLevel(target.buffHrid);
+                label = plan?.targets[index]?.done
+                    ? `✓ ${name} ${target.targetLevel}`
+                    : `${name} ${current ?? '?'} > ${target.targetLevel}`;
             } else {
                 const name = gameData.houseRoomDetailMap?.[target.roomHrid]?.name || 'Unknown house room';
                 const current = dataManager.getHouseRoomLevel(target.roomHrid) || 0;
@@ -805,10 +922,59 @@ const craftPlanner = {
             );
             row.append(up, down, remove);
             const unknown = plan?.unknown.find((entry) => entry.index === index);
-            if (unknown) row.appendChild(el('span', { flex: '1 0 100%', color: QUIET }, `Unknown: ${unknown.reason}`));
+            if (unknown) {
+                const text = unknown.plain ? unknown.reason : `Unknown: ${unknown.reason}`;
+                row.appendChild(el('span', { flex: '1 0 100%', color: QUIET }, text));
+            }
+            for (const color of plan?.targets[index]?.shrine?.colors || []) {
+                row.appendChild(this._pickRow(target, color));
+            }
             list.appendChild(row);
         });
         return list;
+    },
+
+    /** "Purple credits: [item]" under a shrine target, for a color it still owes */
+    _pickRow(target, { creditHrid, owed, pick, item }) {
+        const gameData = dataManager.getInitClientData();
+        const color = creditColor(creditHrid);
+        const box = el('div', {
+            display: 'flex',
+            flexWrap: 'wrap',
+            flex: '1 0 100%',
+            gap: '4px',
+            alignItems: 'center',
+            paddingLeft: '12px',
+        });
+        box.appendChild(el('span', { color: QUIET }, `${color} credits (${amount(owed)}):`));
+        const select = field('select', `pay-${target.id}-${creditHrid}`, { flex: '1 1 140px' });
+        select.dataset.craftKey = `pay-${target.id}-${creditHrid}`;
+        if (!item) {
+            const none = option('pick...', '');
+            none.disabled = true;
+            select.append(none);
+        }
+        const options = [...convertingItems(gameData, creditHrid), TOKEN_PICK]
+            .map((hrid) => ({ hrid, paid: payWith(gameData, creditHrid, hrid, owed) }))
+            .filter((entry) => entry.paid)
+            .map(({ hrid, paid }) => {
+                const name = gameData.itemDetailMap[paid.itemHrid]?.name || 'Unknown item';
+                return { hrid, label: `${name} x${amount(paid.units)}` };
+            })
+            .sort((a, b) => a.label.localeCompare(b.label));
+        for (const entry of options) select.append(option(entry.label, entry.hrid));
+        select.value = item ? pick : '';
+        select.addEventListener('change', () => this._pick(target.id, creditHrid, select.value));
+        select.addEventListener('blur', () => this.stale && this._touch(0));
+        box.appendChild(select);
+        if (!item) {
+            const gone = gameData.itemDetailMap[pick]?.name || 'The picked item';
+            const text = pick
+                ? `${gone} no longer converts. Pick what pays for ${color}`
+                : `Pick what pays for ${color}`;
+            box.appendChild(el('span', { flex: '1 0 100%', color: '#fbbf24' }, text));
+        }
+        return box;
     },
 
     _buildLists(box, plan) {
@@ -912,7 +1078,8 @@ const craftPlanner = {
                 );
             }
         }
-        if (!plan.gather.length && !plan.steps.length && !plan.other.length && !plan.unknown.length) {
+        const nothing = !plan.gather.length && !plan.steps.length && !plan.other.length && !plan.unknown.length;
+        if (nothing && !plan.targets.some((entry) => entry.shrine?.colors.some((color) => !color.item))) {
             box.appendChild(panelNote('Nothing to gather or craft: your bag and queue cover these targets.'));
         }
         if (plan.behind?.length) {
@@ -938,6 +1105,12 @@ const craftPlanner = {
         holder.appendChild(svg);
         return holder;
     },
+};
+
+/** What the shrine planner's "Plan" button reaches the window through (`Toolasha.Guild.craftPlannerHandoff`) */
+export const craftPlannerHandoff = {
+    isAvailable: () => Boolean(craftPlanner.panel),
+    plan: (buffHrid, targetLevel) => craftPlanner.planTarget({ type: 'shrine', buffHrid, targetLevel }),
 };
 
 export default craftPlanner;

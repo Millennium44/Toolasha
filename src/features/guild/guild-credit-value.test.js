@@ -1424,6 +1424,26 @@ describe('guild credit value — shrine upgrade planner building cap', () => {
         expect(Number(input.max)).toBe(20);
     });
 
+    test('each buff has a "Plan" button that hands its target level to the Craft Planner', () => {
+        const planned = [];
+        window.Toolasha = {
+            Guild: { craftPlannerHandoff: { isAvailable: () => true, plan: (...args) => planned.push(args) } },
+        };
+        game.clientData = buildBuffClientData(20);
+        const modal = buildExchangeModal('Trade Credit');
+        game.observers['GuildPanel_exchangeModalContent'](modal);
+        const input = modal.querySelector('.mwi-shrine-planner input[type="number"]');
+        const button = modal.querySelector('.mwi-shrine-craft-plan');
+        expect(button.disabled).toBe(true);
+
+        input.value = '3';
+        input.dispatchEvent(new Event('input'));
+        button.click();
+
+        expect(planned).toEqual([['/guild_buffs/force_combat', 3]]);
+        delete window.Toolasha;
+    });
+
     test('level 20 itself is a valid target — the cap excludes nothing in range', () => {
         game.clientData = buildBuffClientData(20);
         game.buildingLevels = { '/guild_shrines/force': 20 };

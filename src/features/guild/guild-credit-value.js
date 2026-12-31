@@ -45,7 +45,7 @@ import { heldInInventory } from '../../utils/dungeon-key-forecast.js';
 import { setReactInputValue } from '../../utils/react-input.js';
 import { parseItemCount } from '../../utils/number-parser.js';
 import { walkForQuantity, walkForBudget, estimateFillSeconds } from '../../utils/order-book.js';
-import { estimatedListingAge, queueLengthEstimator } from '../../utils/bundle-bridge.js';
+import { craftPlannerHandoff, estimatedListingAge, queueLengthEstimator } from '../../utils/bundle-bridge.js';
 import { onServerNotice, SALE_REFUSAL_KEYS } from '../../utils/server-notices.js';
 import { renderTierBadge, TIER_BADGE_CLASS } from './guild-trial-tier-badge.js';
 import { maxGuildShrineLevel } from '../../utils/game-maximums.js';
@@ -2401,6 +2401,9 @@ class GuildCreditValue {
         walkEl.className = 'mwi-shrine-walk';
 
         const recalculate = () => {
+            for (const { currentLevel, inputEl, planButton } of planInputs) {
+                if (planButton) planButton.disabled = !(parseInt(inputEl.value, 10) > currentLevel);
+            }
             const plans = planInputs
                 .map(({ buffHrid, currentLevel, builtLevel, label, inputEl }) => ({
                     buffHrid,
@@ -2942,9 +2945,24 @@ class GuildCreditValue {
                 row.appendChild(label);
                 row.appendChild(input);
                 row.appendChild(capLabel);
+                let planButton = null;
+                if (craftPlannerHandoff()?.isAvailable()) {
+                    planButton = document.createElement('button');
+                    planButton.type = 'button';
+                    planButton.className = 'mwi-shrine-craft-plan';
+                    planButton.textContent = 'Plan';
+                    planButton.title = 'Add to the Craft Planner and open it';
+                    planButton.style.cssText = `${gameButtonCss('quiet')} padding:1px 8px; font-size:10px;`;
+                    planButton.addEventListener('click', () => {
+                        const level = Math.min(parseInt(input.value, 10), capLevel);
+                        if (level > currentLevel) craftPlannerHandoff()?.plan(buffHrid, level);
+                    });
+                    row.appendChild(planButton);
+                }
                 shrineSection.appendChild(row);
 
                 planInputs.push({
+                    planButton,
                     buffHrid,
                     currentLevel,
                     capLevel,
@@ -4387,10 +4405,23 @@ const guildCreditValue = new GuildCreditValue();
  */
 export { shrinePlanRecord };
 
+/**
+ * Which of these credit colors the saved shrine plan pays with tokens, by the player's own choice: a ticked "cover
+ * with tokens" box or the Tokens spend mode. Nothing priced is consulted. For the Craft Planner.
+ * @param {Array<string>} creditHrids
+ * @returns {Promise<Array<string>>}
+ */
+export async function savedTokenPicks(creditHrids) {
+    if (!shrinePlanRecord.isLoaded()) await shrinePlanRecord.load();
+    const ticked = tokenCoveredCredits(planState());
+    return creditHrids.filter((creditHrid) => spendMode() === 'tokens' || ticked.has(creditHrid));
+}
+
 /** What the sims' shrine rows reach the planner through (`Toolasha.Guild.shrinePlanner`, via bundle-bridge) */
 export const shrinePlanner = {
     isAvailable: (buffHrid) => guildCreditValue.canPlan(buffHrid),
     openFor: (buffHrid, targetLevel) => guildCreditValue.openPlannerFor(buffHrid, targetLevel),
+    tokenPicks: savedTokenPicks,
 };
 
 /**

@@ -32,7 +32,7 @@ vi.mock('../../utils/efficiency.js', async (importOriginal) => ({
     getActionEfficiencyContext: () => game.efficiency,
 }));
 
-const { buildCraftPlan, readCraftPlanState } = await import('./craft-plan.js');
+const { buildCraftPlan, defaultShrinePays, readCraftPlanState } = await import('./craft-plan.js');
 const { default: config } = await import('../../core/config.js');
 const { default: storage } = await import('../../core/storage.js');
 const { addTarget, lowerStart, markDone, mergeCraftTargets, shownTargets } = await import('./craft-targets-store.js');
@@ -637,5 +637,108 @@ describe('readCraftPlanState', () => {
 
         vi.restoreAllMocks();
         _resetReservations();
+    });
+});
+
+describe('shrine targets', () => {
+    const BLUE = '/items/blue_guild_credit';
+    const PURPLE = '/items/purple_guild_credit';
+    const TOKEN = '/items/guild_token';
+    const TEMPO = '/guild_buffs/tempo_skilling';
+    const converts = (...list) => ({
+        guildCreditConversions: list.map(([creditItemHrid, itemCount, creditCount]) => ({
+            creditItemHrid,
+            itemCount,
+            creditCount,
+        })),
+    });
+    const level = (guildTokenCost, blue, purple) => ({
+        guildTokenCost,
+        creditCosts: [{ itemHrid: BLUE, count: blue }, ...(purple ? [{ itemHrid: PURPLE, count: purple }] : [])],
+    });
+    const gameData = {
+        ...GAME,
+        itemDetailMap: {
+            ...GAME.itemDetailMap,
+            [TOKEN]: { name: 'guild token', ...converts([BLUE, 1, 10]) },
+            [item('log')]: { name: 'log', ...converts([BLUE, 3, 2]) },
+            [item('milk')]: { name: 'milk', ...converts([BLUE, 1, 100]) },
+            [item('cheese')]: { name: 'cheese', ...converts([PURPLE, 1, 5]) },
+            [item('gem')]: { name: 'gem', ...converts([BLUE, 1, 1], [PURPLE, 1, 1]) },
+        },
+        guildBuffDetailMap: {
+            [TEMPO]: { levelCosts: { 1: level(5, 100), 2: level(7, 20, 12), 3: level(9, 40, 3) } },
+        },
+    };
+    const shrineState = ({ current = 1, guild = 'ok', ...holdings } = {}) => ({
+        ...stateOf(holdings),
+        gameData,
+        shrine: () => ({ guild, level: () => current }),
+    });
+    const shrine = (targetLevel, pays = { [BLUE]: item('log'), [PURPLE]: item('cheese') }) => ({
+        type: 'shrine',
+        buffHrid: TEMPO,
+        targetLevel,
+        pays,
+    });
+    const shorts = (plan) => summary(plan).short;
+
+    it.each([
+        // Level 2 only: 7 tokens, 20 blue = 10 exchanges of 3 logs, 12 purple = 3 cheese (6 milk)
+        ['levels above the current one', [shrine(2)], {}, { guild_token: 7, log: 30, milk: 6 }],
+        // 7 blue held leaves 13: 7 exchanges. 1 cheese held of 3. 3 tokens held of 7
+        [
+            'held credits, tokens and items come off first',
+            [shrine(2)],
+            { bag: { blue_guild_credit: 7, guild_token: 3, cheese: 1, log: 1 } },
+            { guild_token: 4, log: 20, milk: 4 },
+        ],
+        // 20 blue = 1 milk for 100: the 80 left over pay level 3's 40, and the 3 purple left over pay its 3
+        [
+            'what an exchange leaves over pays the next target',
+            [shrine(2, { [BLUE]: item('milk'), [PURPLE]: item('cheese') }), shrine(3)],
+            {},
+            { guild_token: 16, milk: 7 },
+        ],
+        [
+            'one item paying two colors is asked for both',
+            [shrine(2, { [BLUE]: item('gem'), [PURPLE]: item('gem') })],
+            { bag: { gem: 2 } },
+            { guild_token: 7, gem: 30 },
+        ],
+        ['tokens picked', [shrine(2, { [BLUE]: 'tokens', [PURPLE]: item('cheese') })], {}, { guild_token: 9, milk: 6 }],
+        ['a level already reached', [shrine(1)], {}, {}],
+    ])('%s', (_name, targets, holdings, short) => {
+        expect(shorts(buildCraftPlan(targets, shrineState(holdings)))).toEqual(short);
+    });
+
+    it('leaves a color with no pick, or one that no longer converts, open', () => {
+        const [result] = buildCraftPlan([shrine(2, { [PURPLE]: item('log') })], shrineState()).targets;
+
+        expect(result).toMatchObject({ done: false, covered: false });
+        expect(result.shrine.colors).toEqual([
+            { creditHrid: BLUE, owed: 20, pick: null, item: null },
+            { creditHrid: PURPLE, owed: 12, pick: item('log'), item: null },
+        ]);
+    });
+
+    it.each([
+        ['no guild', { guild: 'none' }, 'You are not in a guild'],
+        ['guild data not loaded', { guild: 'unloaded' }, 'Guild data not loaded'],
+        ['a buff level nothing has sent', { current: null }, 'Guild data not loaded'],
+    ])('asks for nothing with %s', (_name, holdings, reason) => {
+        const plan = buildCraftPlan([shrine(2)], shrineState(holdings));
+
+        expect(plan.unknown[0].reason).toContain(reason);
+        expect(shorts(plan)).toEqual({});
+    });
+
+    it('starts each color with tokens where ticked, else what can be gathered, else crafted', () => {
+        // Gathering log beats milk (level 50, blocked) and gem (no source); only cheese makes purple
+        const state = shrineState({ current: 0, blocked: ['milking'] });
+
+        expect(defaultShrinePays(state, TEMPO, 2)).toEqual({ [BLUE]: item('log'), [PURPLE]: item('cheese') });
+        expect(defaultShrinePays(state, TEMPO, 2, new Set([BLUE]))[BLUE]).toBe('tokens');
+        expect(defaultShrinePays(shrineState({ blocked: ['cheesesmithing'] }), TEMPO, 2)[PURPLE]).toBeUndefined();
     });
 });

@@ -12,6 +12,9 @@
  * from: those held when it was added, lowered to any smaller count seen since and raised past the copies that finished
  * another "more" of the item. `startAt` stamps the last such change; `doneAt` and `reached` (the count held that met
  * it) are saved once.
+ *
+ * A shrine target is `{type: 'shrine', buffHrid, targetLevel, pays, paysAt}`: `pays` names, per credit, the item (or
+ * `tokens`) that pays for it, and `paysAt` stamps each pick, so the newest one of each color wins a merge.
  */
 
 import storage from '../../core/storage.js';
@@ -21,7 +24,7 @@ import { registerSyncMerge } from '../../utils/sync-merge-registry.js';
 
 export const CRAFT_TARGETS_KEY = 'craftPlannerTargets';
 const STORE = 'settings';
-const KNOWN_TYPES = new Set(['item', 'house']);
+const KNOWN_TYPES = new Set(['item', 'house', 'shrine']);
 
 const isRecord = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 /** Whether a stored value can be read, and so safely written over */
@@ -47,6 +50,23 @@ export function unenhancedHeld(inventory, { worn = false } = {}) {
         held.set(row.itemHrid, (held.get(row.itemHrid) || 0) + (row.count || 0));
     }
     return held;
+}
+
+/** Of two copies' picks, the newest for each color; null when neither has any */
+function mergePicks(copies) {
+    const picked = copies.flatMap((copy) =>
+        Object.entries(copy.pays || {}).map(([creditHrid, pick]) => ({
+            creditHrid,
+            pick,
+            at: copy.paysAt?.[creditHrid] || 0,
+        }))
+    );
+    if (!picked.length) return null;
+    picked.sort((a, b) => a.at - b.at || String(a.pick).localeCompare(String(b.pick)));
+    return {
+        pays: Object.fromEntries(picked.map((entry) => [entry.creditHrid, entry.pick])),
+        paysAt: Object.fromEntries(picked.map((entry) => [entry.creditHrid, entry.at])),
+    };
 }
 
 /**
@@ -80,6 +100,7 @@ export function mergeCraftTargets(local, incoming) {
             .filter((copy) => copy.startAt)
             .sort((x, y) => y.startAt - x.startAt || x.start - y.start);
         if (started) Object.assign(targets[id], { start: started.start, startAt: started.startAt });
+        Object.assign(targets[id], mergePicks(copies));
     }
     return { ...a, ...b, v: Math.max(a.v || 1, b.v || 1), targets, removed };
 }
@@ -108,14 +129,16 @@ export function shownTargets(record) {
 
 /**
  * A new target, to hand to {@link addTarget}.
- * @param {Object} fields - `{type: 'item', itemHrid, count, mode, start}` or `{type: 'house', roomHrid, targetLevel}`
+ * @param {Object} fields - `{type: 'item', itemHrid, count, mode, start}`, `{type: 'house', roomHrid, targetLevel}` or
+ *   `{type: 'shrine', buffHrid, targetLevel, pays}`
  * @returns {Object}
  */
 export function newTarget(fields) {
     const id = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
     const at = stampAfter([]);
     // `madeAt` is never restamped by a restore, unlike `addedAt`
-    return { ...fields, id, addedAt: at, madeAt: at };
+    const stamps = fields.pays && { paysAt: Object.fromEntries(Object.keys(fields.pays).map((key) => [key, at])) };
+    return { ...fields, ...stamps, id, addedAt: at, madeAt: at };
 }
 
 /** Edit: put a target at the bottom of the list */
@@ -125,16 +148,31 @@ export const addTarget = (target) => (record) => {
     record.targets[target.id] = { ...target, pos, posAt: target.addedAt };
 };
 
+/** A shrine target with one color's pick changed */
+export const withPick = (target, creditHrid, pick) => ({
+    ...target,
+    pays: { ...target.pays, [creditHrid]: pick },
+    paysAt: { ...target.paysAt, [creditHrid]: stampAfter([target.paysAt?.[creditHrid]]) },
+});
+
+/** Edit: pick what pays for one credit color of a shrine target */
+export const setPick = (id, creditHrid, pick) => (record) => {
+    const target = record.targets[id];
+    if (target?.type === 'shrine') record.targets[id] = withPick(target, creditHrid, pick);
+};
+
 /**
- * Whether a saved target already asks for what a new one would: an open "more" of the item, or the room to that level
- * or higher.
+ * Whether a saved target already asks for what a new one would: an open "more" of the item, or the room or shrine to
+ * that level or higher.
  * @param {Object} target - Saved
- * @param {Object} ask - `{type: 'item', itemHrid}` or `{type: 'house', roomHrid, targetLevel}`
+ * @param {Object} ask - `{type: 'item', itemHrid}`, `{type: 'house', roomHrid, targetLevel}` or
+ *   `{type: 'shrine', buffHrid, targetLevel}`
  * @returns {boolean}
  */
 export function asksSame(target, ask) {
     if (target?.type !== ask.type) return false;
     if (ask.type === 'house') return target.roomHrid === ask.roomHrid && target.targetLevel >= ask.targetLevel;
+    if (ask.type === 'shrine') return target.buffHrid === ask.buffHrid && target.targetLevel >= ask.targetLevel;
     return target.itemHrid === ask.itemHrid && target.mode === 'more' && !target.doneAt;
 }
 

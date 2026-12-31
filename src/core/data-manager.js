@@ -3540,6 +3540,15 @@ class DataManager {
     }
 
     /**
+     * Whether this character's bought buff levels have been read, live or from the saved reading. Without this a
+     * level of 0 may only mean that nothing has said yet
+     * @returns {boolean}
+     */
+    isGuildBuffMapKnown() {
+        return this._guildBuffMapKnown || Object.keys(this.characterGuildBuffMap).length > 0;
+    }
+
+    /**
      * Get guild shrine or building level
      * @param {string} hrid - Building/shrine HRID (e.g., "/guild_shrines/force")
      * @returns {number} Current guild building level (0 if not in a guild or not built)

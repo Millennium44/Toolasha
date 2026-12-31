@@ -520,6 +520,14 @@ export function shrinePlanner() {
 }
 
 /**
+ * The Craft Planner's hand-off for a shrine target (`isAvailable()`, `plan(buffHrid, level)`), guild-owned.
+ * @returns {Object|null} The hand-off, or null when the guild bundle is absent
+ */
+export function craftPlannerHandoff() {
+    return toolashaRoot()?.Guild?.craftPlannerHandoff || null;
+}
+
+/**
  * The guild-trial export builder module (buildTrialExport/downloadTrialExport);
  * its data-gathering reads the trial singletons live only in the guild bundle.
  * @returns {Object|null} The module namespace, or null when guild is absent

@@ -31,6 +31,15 @@ import { findProducingAction } from '../../utils/production-index.js';
 import { GATHERING_TYPES } from '../../utils/profit-constants.js';
 import { calculateActionsPerHour } from '../../utils/profit-helpers.js';
 import { isTesterShopEntry } from '../../utils/shop-index.js';
+import {
+    convertingItems,
+    guildTokenHrid,
+    payWith,
+    readShrineState,
+    resolveShrine,
+    shrineCosts,
+    TOKEN_PICK,
+} from './craft-planner-shrine.js';
 import { ownedCopies, unenhancedHeld } from './craft-targets-store.js';
 
 const COIN = '/items/coin';
@@ -92,6 +101,8 @@ function staticLookups(gameData) {
     for (const skill of ['alchemy', 'enhancing']) {
         addSource(`/items/${skill}_essence`, { type: 'bonusDrop', actionType: `/action_types/${skill}` });
     }
+
+    addSource(guildTokenHrid(gameData), { type: 'guildTrial' });
 
     lookups = { spots, sources, places: new Map(), processing: processingConversions(gameData.actionDetailMap) };
     staticCache.set(gameData, lookups);
@@ -303,6 +314,7 @@ export function readCraftPlanState() {
         endless: endlessRows.map((row) => row.actionHrid),
         behind,
         endlessInputs: unlimitedRowInputs(),
+        shrine: readShrineState,
         houseLevel: (roomHrid) => (loaded ? dataManager.getHouseRoomLevel(roomHrid) : null),
         eligibility: (action) => actionStartEligibility(action),
         artisanBonus: (actionType) => artisanFor(gameData, actionType),
@@ -323,7 +335,8 @@ export function readCraftPlanState() {
  * What one target asks of the bag.
  * @returns {{roots: Array<[string, number]>, more: [string, number]|null, done: boolean}|{reason: string}}
  */
-function resolveTarget(target, state, planned) {
+function resolveTarget(target, state, shared) {
+    const { planned } = shared;
     const { gameData } = state;
     if (target?.type === 'item') {
         if (!gameData.itemDetailMap[target.itemHrid]) return { reason: 'unknown item' };
@@ -346,7 +359,8 @@ function resolveTarget(target, state, planned) {
         }
         return { roots: [...totals], more: null, done: current >= target.targetLevel };
     }
-    // Shrine targets (and any other) hand their costs over as a list: items, credits, tokens, coins
+    if (target?.type === 'shrine' && target.buffHrid) return resolveShrine(target, state, shared);
+    // A shrine target can also hand its costs over as a list: items, credits, tokens, coins
     if (target?.type === 'shrine' && Array.isArray(target.needs)) {
         return { roots: target.needs.map((need) => [need.itemHrid, need.count]), more: null, done: false };
     }
@@ -425,10 +439,51 @@ function leavesFirst(steps) {
 }
 
 /**
+ * What a new shrine target pays each credit color with, without prices: tokens where the player chose them, else an
+ * item they can gather now, else one they can craft now (not an upgrade), the fewest units first. A color with no
+ * such item is left for the player to pick.
+ * @param {Object} state - From {@link readCraftPlanState}
+ * @param {string} buffHrid
+ * @param {number} targetLevel
+ * @param {Set<string>} [tokenCredits] - Colors the player pays with tokens
+ * @returns {Object<string, string>} creditHrid → item hrid or `tokens`
+ */
+export function defaultShrinePays(state, buffHrid, targetLevel, tokenCredits = new Set()) {
+    const { gameData } = state;
+    const buff = gameData.guildBuffDetailMap?.[buffHrid];
+    if (!buff) return {};
+    const costs = shrineCosts(buff, state.shrine().level(buffHrid) || 0, targetLevel);
+    const waysTo = (itemHrid) => {
+        const spot = spotFor(state, itemHrid);
+        if (spot && !spot.level && !spot.levelUnknown) return 0;
+        const made = findProducingAction(itemHrid, { actionDetailMap: gameData.actionDetailMap });
+        if (!made || made.action.upgradeItemHrid) return null;
+        return state.eligibility(made.action).status === 'available' ? 1 : null;
+    };
+    const pays = {};
+    for (const [creditHrid, owed] of costs.credits || []) {
+        if (tokenCredits.has(creditHrid)) {
+            pays[creditHrid] = TOKEN_PICK;
+            continue;
+        }
+        const [best] = convertingItems(gameData, creditHrid)
+            .map((itemHrid) => ({
+                itemHrid,
+                rank: waysTo(itemHrid),
+                units: payWith(gameData, creditHrid, itemHrid, owed).units,
+            }))
+            .filter((entry) => entry.rank !== null)
+            .sort((a, b) => a.rank - b.rank || a.units - b.units || a.itemHrid.localeCompare(b.itemHrid));
+        if (best) pays[creditHrid] = best.itemHrid;
+    }
+    return pays;
+}
+
+/**
  * Plan what it takes to reach some targets from one bag.
  *
  * @param {Array<Object>} targets - In priority order: `{type: 'item', itemHrid, count}` (that many more),
- *   `{type: 'house', roomHrid, targetLevel}` or `{type: 'shrine', needs: [{itemHrid, count}]}`
+ *   `{type: 'house', roomHrid, targetLevel}` or `{type: 'shrine', buffHrid, targetLevel, pays}`
  * @param {Object|null} [state] - From {@link readCraftPlanState}; read now when left out
  * @param {{skip?: Set<string>}} [options] - `skip`: action hrids that will not be queued, so their steps can queue
  *   nothing and no later step counts on them
@@ -514,15 +569,20 @@ function plan(targets, state, skip) {
     };
     // Worn copies meet an item target but are no craft's stock
     const worn = new Map(state.worn);
+    // Credits left over from the whole exchanges the targets above make
+    const spare = new Map();
+    const draw = (itemHrid, units) => take(itemHrid, units)[0];
     targets.forEach((target, index) => {
-        const asked = resolveTarget(target, state, plannedLevels);
+        const asked = resolveTarget(target, state, { planned: plannedLevels, spare, draw });
         if (asked.reason) {
-            result.unknown.push({ index, reason: asked.reason });
+            // A shrine's reasons are whole sentences
+            result.unknown.push({ index, reason: asked.reason, plain: target.type === 'shrine' });
             result.targets.push({ index, done: false, covered: false });
             return;
         }
         const roots = [...asked.roots];
-        let covered = true;
+        // A color nothing is picked for is not covered, whatever the lists say
+        let covered = !asked.shrine?.colors.some((color) => !color.item);
         let done = asked.done;
         let reached;
         let lower;
@@ -639,6 +699,7 @@ function plan(targets, state, skip) {
         const changed = {
             ...(reached === undefined ? {} : { reached }),
             ...(lower === undefined ? {} : { lower }),
+            ...(asked.shrine ? { shrine: asked.shrine } : {}),
         };
         result.targets.push({ index, done, covered, ...changed });
     });
