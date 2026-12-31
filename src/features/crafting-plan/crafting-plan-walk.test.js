@@ -1337,6 +1337,19 @@ describe('the walk bar and the game’s action window', () => {
     });
 
     test.each([
+        ['towards the bar is set aside', 'translate(12px, -90px)', true],
+        ['away from it is left', 'translate(12px, 90px)', false],
+    ])('a window dragged %s', (_case, transform, aside) => {
+        craftingPlanWalk.start([step('/a')], CRAFTING_PLAN_STARTER);
+        openWindow();
+        modal().style.transform = transform;
+        vi.advanceTimersByTime(400);
+
+        expect(modal().classList.contains('mwi-walk-clear-still')).toBe(aside);
+        expect(modal().style.transform).toBe(transform);
+    });
+
+    test.each([
         ['Stop', () => press('stop')],
         ['Dismiss after the walk is complete', () => [press('skip'), press('stop')]],
         ['turning the feature off', () => craftingPlanWalk.disable()],

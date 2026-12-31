@@ -15,7 +15,8 @@ const STYLE_ID = 'mwi-walk-window-clearance';
 const PANEL = '[class*="SkillActionDetail_skillActionDetail"]';
 const MODAL = '[class*="Modal_modal__"]';
 const RESERVE = '--mwi-walk-reserve';
-const CLASSES = ['mwi-walk-clear-top', 'mwi-walk-clear-bottom', 'mwi-walk-clear-panel'];
+const CLASSES = ['mwi-walk-clear-top', 'mwi-walk-clear-bottom', 'mwi-walk-clear-panel', 'mwi-walk-clear-still'];
+const DRAG_X = '--mwi-walk-drag-x';
 /** How often the window is looked for: it comes and goes without telling the bar */
 const LOOK_MS = 300;
 /** The most of the screen the bar may take from the window before a dragged bar is put back where it opens */
@@ -31,6 +32,7 @@ const CSS = `
         min-height: 0;
         max-height: calc(${CAP} - 18px) !important;
     }
+    .mwi-walk-clear-still { transform: translate(var(${DRAG_X}), 0px) !important; }
     .mwi-walk-clear-panel ${PANEL} { max-height: calc(${CAP} - 88px) !important; }
 `;
 
@@ -39,13 +41,15 @@ const CSS = `
  * @param {number} height - Viewport height
  * @param {{top: number, bottom: number, left: number, right: number}} bar - The walk bar
  * @param {{left: number, right: number}} modal - The game's window
+ * @param {number} [visible] - Height the phone's keyboard leaves; a bar wholly under it takes nothing
  * @returns {{side: 'top'|'bottom'|null, reserve: number, tooMuch: boolean}} `side` null when the bar is beside the
  *   window; `tooMuch` when what is left for the window would be too little
  */
-export function planClearance(height, bar, modal) {
+export function planClearance(height, bar, modal, visible = height) {
     if (bar.right <= modal.left || bar.left >= modal.right) return { side: null, reserve: 0, tooMuch: false };
     const side = (bar.top + bar.bottom) / 2 < height / 2 ? 'top' : 'bottom';
-    const reserve = Math.max(0, Math.ceil(side === 'top' ? bar.bottom : height - bar.top));
+    const covered = side === 'bottom' && bar.top >= visible;
+    const reserve = covered ? 0 : Math.max(0, Math.ceil(side === 'top' ? bar.bottom : height - bar.top));
     return { side, reserve, tooMuch: reserve > height * MAX_SHARE };
 }
 
@@ -67,6 +71,7 @@ export function keepWindowClear(bar, { dock = null } = {}) {
         if (!held) return;
         held.classList.remove(...CLASSES);
         held.style.removeProperty(RESERVE);
+        held.style.removeProperty(DRAG_X);
         held = null;
     };
 
@@ -102,7 +107,12 @@ export function keepWindowClear(bar, { dock = null } = {}) {
             bringPanelToFront(bar);
         }
         const look = () =>
-            planClearance(window.innerHeight, bar.getBoundingClientRect(), modal.getBoundingClientRect());
+            planClearance(
+                window.innerHeight,
+                bar.getBoundingClientRect(),
+                modal.getBoundingClientRect(),
+                window.visualViewport?.height ?? window.innerHeight
+            );
         let plan = look();
         if (plan.tooMuch && dock) {
             const from = { left: bar.style.left, top: bar.style.top };
@@ -120,6 +130,11 @@ export function keepWindowClear(bar, { dock = null } = {}) {
         }
         modal.classList.toggle('mwi-walk-clear-top', plan.side === 'top');
         modal.classList.toggle('mwi-walk-clear-bottom', plan.side === 'bottom');
+        // Draggable Modals moves the window by a transform: one toward the bar is set aside while the bar is there
+        const [, x, y] = modal.style.transform.match(/translate\(\s*(-?[\d.]+)px,\s*(-?[\d.]+)px\)/) || [];
+        const toward = plan.side === 'top' ? Number(y) < 0 : Number(y) > 0;
+        if (toward) modal.style.setProperty(DRAG_X, `${x}px`);
+        modal.classList.toggle('mwi-walk-clear-still', toward);
         // With Action Panel Layout on the panel is the scroller and keeps Queue and Start at its foot
         modal.classList.toggle(
             'mwi-walk-clear-panel',
