@@ -1137,6 +1137,7 @@ describe('a craft that upgrades an item not yet in the bag', () => {
         queueCheese([row('r1', '1::/item_locations/inventory::/items/cheese_boots::1')]);
 
         expect(stripText()).toContain('Queued ✓');
+        expect(stripText()).not.toContain('remove it');
     });
 
     test.each([

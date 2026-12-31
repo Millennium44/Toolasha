@@ -1082,7 +1082,8 @@ class CraftingPlanWalk {
                     !this._usesHeldCopy(step, row)
             );
             if (unheld) {
-                step.warn = `That row uses no ${upgradeName(step)} you hold; remove it and pick yours`;
+                step.unheldWarn = `That row uses no ${upgradeName(step)} you hold; remove it and pick yours`;
+                step.warn = step.unheldWarn;
                 this._render();
             }
             // A row for this action but another item is not this step's press; say what happened
@@ -1101,6 +1102,8 @@ class CraftingPlanWalk {
             }
             return;
         }
+        // The row that counts is here: the warning about the one that did not is over
+        if (step.warn && step.warn === step.unheldWarn) step.warn = '';
         // A step that asks for it is checked against what the server kept: a server cap would otherwise
         // leave the queue quietly short of what was typed
         if (step.unlimited) {
