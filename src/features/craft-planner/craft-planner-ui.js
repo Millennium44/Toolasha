@@ -14,8 +14,9 @@ import storage from '../../core/storage.js';
 import marketAPI from '../../api/marketplace.js';
 import { withSharedActionContexts } from '../../utils/action-context.js';
 import assetManifest from '../../utils/asset-manifest.js';
-import { missingMaterialsButton, shrinePlanner } from '../../utils/bundle-bridge.js';
+import { combatSimUI, missingMaterialsButton, shrinePlanner } from '../../utils/bundle-bridge.js';
 import { registerCommand, unregisterCommand } from '../../utils/command-registry.js';
+import { zonesDroppingItem } from '../../utils/drop-sources.js';
 import { formatKMB, formatWithSeparator, timeReadable } from '../../utils/formatters.js';
 import { GAME_COLORS, GAME_FRAME, setButtonVariant, styleGameButton } from '../../utils/game-look.js';
 import { ensureReservationsLoaded, onReservationsChanged } from '../../utils/inventory-reservations.js';
@@ -2216,6 +2217,15 @@ const craftPlanner = {
                 go.dataset.craftKey = `go-${actionHrid}`;
                 if (isMobileMode()) Object.assign(go.style, { gridColumn: '4', gridRow: '1 / span 2' });
                 row.appendChild(go);
+            }
+            // A missing material that drops in combat: the Combat Sim says where
+            const best = short > 0 && config.getSetting('combatSim') && config.getSetting('combatSim_bestZone');
+            if (best && combatSimUI()?.openBestZone && zonesDroppingItem(itemHrid, gameData).length) {
+                const zone = button('Best zone', () => combatSimUI()?.openBestZone(itemHrid, { need: short }), {
+                    key: `zone-${itemHrid}`,
+                });
+                if (isMobileMode()) Object.assign(zone.style, { gridColumn: '2 / span 3', justifySelf: 'start' });
+                row.appendChild(zone);
             }
             parent.appendChild(row);
             if (switches && this.opened.has(itemHrid)) {

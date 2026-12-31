@@ -4391,7 +4391,7 @@ export const settingsGroups = {
                 type: 'checkbox',
                 default: true,
                 requires: 'combatSim',
-                help: 'Adds "Best zone" to the item menu for items that drop in combat: it runs Seek and lists the fastest zones. Fight opens the combat window with the count filled in; you press Start.',
+                help: 'Adds "Best zone" to the item menu and Craft Planner for items that drop in combat: it runs Seek and lists the fastest zones. Fight opens the combat window with the count filled in; you press Start.',
             },
             combatSim_partyFinder: {
                 id: 'combatSim_partyFinder',

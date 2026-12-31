@@ -102,6 +102,9 @@ vi.mock('../../core/storage.js', () => ({
         },
     },
 }));
+vi.mock('../../utils/drop-sources.js', () => ({
+    zonesDroppingItem: (itemHrid) => (itemHrid === '/items/log' ? [{ zoneHrid: '/actions/combat/a' }] : []),
+}));
 vi.mock('../../utils/asset-manifest.js', () => ({ default: { getSpriteUrl: async () => null } }));
 vi.mock('../../utils/item-navigation.js', () => ({
     navigateToAction: (hrid) => game.opened.push(hrid) > 0,
@@ -1189,7 +1192,7 @@ describe('the window', () => {
     });
 
     it('never shows one character the targets of another', async () => {
-        save(target('a'));
+        game.stored.set('craftPlannerTargets_c1', record(addTarget(target('a'))));
         await open();
         expect(body()).toContain('Log, 5 more');
 
@@ -1199,5 +1202,25 @@ describe('the window', () => {
 
         expect(body()).not.toContain('Log, 5 more');
         expect(body()).toContain('No targets yet.');
+    });
+});
+
+describe('Best zone on a missing material', () => {
+    afterEach(() => delete window.Toolasha);
+
+    it('is offered for a short combat drop only, and asks for the missing amount', async () => {
+        const openBestZone = vi.fn();
+        window.Toolasha = { Sim: { combatSimUI: { openBestZone } } };
+        game.stored.set('craftPlannerTargets_c1', record(addTarget(target('a'))));
+        game.plan = () => ({
+            ...emptyPlan(),
+            other: [row({ sources: [] }), row({ itemHrid: '/items/lumber', sources: [] })],
+        });
+        await open();
+
+        const offered = [...document.querySelectorAll('button')].filter((node) => node.textContent === 'Best zone');
+        expect(offered).toHaveLength(1);
+        offered[0].click();
+        expect(openBestZone).toHaveBeenCalledWith('/items/log', { need: 6 });
     });
 });
