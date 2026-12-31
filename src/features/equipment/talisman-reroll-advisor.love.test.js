@@ -760,7 +760,10 @@ describe('the list of targets under Suggest', () => {
     const finish = () => vi.runAllTimersAsync();
     const rows = () => [...q('targets').querySelectorAll('tr')].slice(1).map((tr) => [...tr.children]);
 
-    async function list(talisman = THREE_LINES(), ranking = graded()) {
+    // Two lines: the same rules as three, a fraction of the solver's work
+    const TWO_LINES = () => talismanRow(1, [line('armor', 1), line('melee_evasion', 1)]);
+
+    async function list(talisman = TWO_LINES(), ranking = graded()) {
         savedRanking(ranking);
         openWindow(talisman);
         await pressSuggest();
@@ -834,8 +837,8 @@ describe('the list of targets under Suggest', () => {
 
     test('a held line whose gain rests on an unpriced item is said to count as nothing', async () => {
         await list(
-            THREE_LINES(),
-            graded().map((r) => ({ ...r, ...(r.hrid === THREE_LINES().modifiers[0].hrid ? { gainUnreal: true } : {}) }))
+            TWO_LINES(),
+            graded().map((r) => ({ ...r, ...(r.hrid === TWO_LINES().modifiers[0].hrid ? { gainUnreal: true } : {}) }))
         );
         expect(q('targets').textContent).toContain("1 of this talisman's lines uses an item with no price");
     });
@@ -876,7 +879,7 @@ describe('the list of targets under Suggest', () => {
     test('new lines, new prices or a character switch take the list away, also while it is worked out', async () => {
         await list();
         expect(rows().length).toBeGreaterThan(0);
-        game.shown = talismanRow(1, [line('armor', 4), line('melee_evasion', 1), line('physical_amplify', 1)]);
+        game.shown = talismanRow(1, [line('armor', 4), line('melee_evasion', 1)]);
         game.handlers.get('talismans_updated')();
         await finish();
         expect(rows()).toHaveLength(0);
