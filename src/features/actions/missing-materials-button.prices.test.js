@@ -434,7 +434,7 @@ describe('open orders not counted', () => {
 
         orderSwitch().click();
         await vi.advanceTimersByTimeAsync(1500);
-        expect(badge(CHEESE)).toBe('Missing: 20 · order not counted');
+        expect(badge(CHEESE)).toBe('Missing: 20 · not counted');
         expect(tabFor(CHEESE).hasAttribute('data-on-order')).toBe(false);
         expect(state.opened).toEqual([]);
         expect(armedQuantity()).toBeUndefined();
@@ -453,6 +453,21 @@ describe('open orders not counted', () => {
         orderSwitch().click();
         await open([line()]);
         expect(badge(CHEESE)).toBe('Missing: 2 · 18 on order');
+    });
+});
+
+describe('the on order switch under a finger', () => {
+    afterEach(() => vi.unstubAllGlobals());
+
+    test('is a real 32 px box in a tab that may grow, with nothing reaching up into the name', async () => {
+        vi.stubGlobal('matchMedia', (query) => ({ matches: query === '(pointer: coarse)' }));
+        state.listings = [order(15)];
+        await open([line()]);
+        const { style } = tabFor(CHEESE).querySelector('[data-mwi-order-switch]');
+        expect(style.minHeight).toBe('32px');
+        expect(style.marginTop).toBe('');
+        expect(style.paddingTop).toBe('0px');
+        expect(tabFor(CHEESE).style.height).toBe('auto');
     });
 });
 

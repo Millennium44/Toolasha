@@ -11,6 +11,7 @@ import { getItemPriceInfo, onProfitPriceInputsChange } from './market-data.js';
 import { isIronCowCharacter } from './ironcow-valuation.js';
 import { GAME } from './selectors.js';
 import { addStyles } from './dom.js';
+import { hasCoarsePointer } from './mobile.js';
 
 /**
  * What this module's API supports, for an outside caller to check before it
@@ -272,19 +273,21 @@ export function materialTabName(material) {
 const ORDER_SWITCH = '[data-mwi-order-switch]';
 
 /**
- * The words of a status line that switch the line's open orders off and on again. The padding is the tap area (none above: the
- * item name is there, and a press on it opens the item); the
- * matching negative margin keeps the tab its height.
+ * The words of a status line that switch the line's open orders off and on again. Nothing reaches above them: the
+ * item name is there, and a press on it opens the item. Under a cursor the padding below is the tap area and the
+ * matching negative margin keeps the tab its height; a finger needs a real 32 px box, which the tab grows for.
  */
 function orderSwitch(material, text) {
     if (!material.orderSwitch) return text;
     const title = material.ordersOff
         ? 'Press to count your buy orders for this item again'
         : 'Press to stop counting your buy orders for this item on this list';
+    const area = hasCoarsePointer()
+        ? 'min-height:32px; line-height:32px; padding:0 6px; vertical-align:top;'
+        : 'padding:0 6px 12px; margin:0 -6px -12px;';
     return (
         `<span data-mwi-order-switch role="button" tabindex="0" title="${title}" style="display:inline-block; ` +
-        'position:relative; padding:0 6px 12px; margin:0 -6px -12px; cursor:pointer; ' +
-        `text-decoration:underline dotted;">${text}</span>`
+        `position:relative; ${area} cursor:pointer; text-decoration:underline dotted;">${text}</span>`
     );
 }
 
@@ -308,7 +311,7 @@ function materialStatus(material) {
     // Show queued amount if any materials are reserved by queue
     const queuedText = material.queued > 0 ? ` (${formatWithSeparator(material.queued)} Q'd)` : '';
     const orderedText = ordered > 0 ? ` · ${orderSwitch(material, `${formatWithSeparator(ordered)} on order`)}` : '';
-    const offText = material.ordersOff ? ` · ${orderSwitch(material, 'order not counted')}` : '';
+    const offText = material.ordersOff ? ` · ${orderSwitch(material, 'not counted')}` : '';
     return {
         statusColor: '#ef4444',
         statusText:
@@ -322,6 +325,11 @@ function materialStatus(material) {
 function markMaterialTab(tab, material) {
     if (material.orderedUnits > 0) tab.setAttribute('data-on-order', String(material.orderedUnits));
     else tab.removeAttribute('data-on-order');
+    // The game gives a tab a fixed height, which would cut off the finger-sized switch
+    if (material.orderSwitch && hasCoarsePointer()) {
+        tab.style.height = 'auto';
+        tab.style.maxHeight = 'none';
+    }
     // Only a tooltip this put there is taken away again: a caller's own stays
     if (material.lineTitle) {
         tab.title = material.lineTitle;
