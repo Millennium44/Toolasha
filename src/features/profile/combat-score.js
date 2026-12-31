@@ -171,6 +171,8 @@ class CombatScore {
             }
         });
 
+        config.onSettingChange('profileCardLayout', () => this.applyCardLayout());
+
         config.onSettingChange('color_accent', () => {
             if (this.isInitialized) {
                 this.refresh();
@@ -896,6 +898,18 @@ class CombatScore {
     /** @returns {string} The chosen arrangement, one of CARD_LAYOUTS */
     cardLayout() {
         return config.getSettingValue?.('profileCardLayout', CARD_LAYOUTS.BELOW) || CARD_LAYOUTS.BELOW;
+    }
+
+    /** A newly chosen arrangement: spots dragged in the old one are dropped, and open cards move at once */
+    applyCardLayout() {
+        for (const [panel, key] of [
+            [this.currentPanel, 'profileCombatScore'],
+            [this.currentAbilitiesPanel, 'profileAbilities'],
+        ]) {
+            if (panel) panel._offset = null;
+            this.forgetSpot(key);
+        }
+        this.cardFollower?.update();
     }
 
     /**

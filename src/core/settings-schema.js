@@ -3532,6 +3532,18 @@ export const settingsGroups = {
                 default: true,
                 help: 'Displays equipped abilities, consumables, and their combat triggers beside the profile',
             },
+            profileCardLayout: {
+                id: 'profileCardLayout',
+                label: 'Profile panel: Card placement',
+                type: 'select',
+                default: 'below',
+                options: [
+                    { value: 'below', label: 'Score left, abilities below' },
+                    { value: 'sides', label: 'One on each side' },
+                    { value: 'left', label: 'Both on the left' },
+                ],
+                help: 'Where the score and abilities cards sit around an open profile. A card with no room there goes below or above it. Drag a title to move a card, double-click it to put it back. Changing this forgets dragged spots.',
+            },
             abilities_dictionaryButton: {
                 id: 'abilities_dictionaryButton',
                 label: 'Abilities: Add Open Item Dictionary to ability menus',
