@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Craft Planner
+
+A new window (Ctrl+K, "Craft Planner") for planning crafts and house rooms. Save them as targets, each item as "10 more" or "have 10", and see what to gather, what to craft in order and what else you need, based on your bag and queue. It shows no prices, so Iron Cows can use it too, and Go opens the action for you.
+
 ### Compare talisman targets by gain and cost
 
 Suggest in the talisman window now also lists targets for the talisman you have open, such as "Any 3 of 8 at G3, one at G6", with the gain from your last ranking, the cost from here and the gain per 1B. Aim picks one. It also says whether a new talisman would cost less than rerolling this one.

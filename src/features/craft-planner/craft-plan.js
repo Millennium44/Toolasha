@@ -20,7 +20,7 @@ import { zonesDroppingItem } from '../../utils/drop-sources.js';
 import { getActionEfficiencyContext } from '../../utils/efficiency.js';
 import { isBetterGatheringSource } from '../../utils/gathering-source.js';
 import { expectedProcessedItemsWithAbundance, processingConversions } from '../../utils/gathering-processing.js';
-import { INVENTORY_LOCATION, reservedElsewhere } from '../../utils/inventory-reservations.js';
+import { reservedElsewhere } from '../../utils/inventory-reservations.js';
 import { parseItemHash } from '../../utils/item-hash.js';
 import {
     calculateQueuedMaterialsForAction,
@@ -31,6 +31,7 @@ import { findProducingAction } from '../../utils/production-index.js';
 import { GATHERING_TYPES } from '../../utils/profit-constants.js';
 import { calculateActionsPerHour } from '../../utils/profit-helpers.js';
 import { isTesterShopEntry } from '../../utils/shop-index.js';
+import { unenhancedHeld } from './craft-targets-store.js';
 
 const COIN = '/items/coin';
 /** Marks an item target's own root, which must be newly made rather than taken from the bag */
@@ -258,11 +259,9 @@ export function readCraftPlanState() {
     if (!gameData || !inventory) return null;
 
     const actions = dataManager.getCurrentActions() || [];
-    const held = new Map();
-    for (const row of inventory) {
-        if (row.enhancementLevel > 0 || (row.itemLocationHrid && row.itemLocationHrid !== INVENTORY_LOCATION)) continue;
-        held.set(row.itemHrid, (held.get(row.itemHrid) || 0) + (row.count || 0));
-    }
+    const held = unenhancedHeld(inventory);
+    // What the bag holds, whoever it is claimed by: what an item target is met by
+    const owned = new Map(held);
     const { coming, crafts, behind } = runQueue(gameData, actions, held);
     const use = calculateQueuedMaterialsForAction(null, {
         artisanMode: ARTISAN_MATERIAL_MODE.WORST_CASE,
@@ -290,6 +289,7 @@ export function readCraftPlanState() {
     return {
         gameData,
         bag: held,
+        held: owned,
         use,
         coming,
         bought,
@@ -494,6 +494,23 @@ function plan(targets, state) {
     const result = { ...empty, ready: true, endless: state.endless, behind: state.behind || [] };
 
     const plannedLevels = new Map();
+    // Per item, what the targets above have spoken for: `spoken` counts the copies, `level` is the count held below
+    // which a new copy is not yet this target's
+    const spoken = new Map();
+    const level = new Map();
+    const speakFor = (itemHrid, units) => {
+        spoken.set(itemHrid, (spoken.get(itemHrid) || 0) + units);
+        level.set(itemHrid, (level.get(itemHrid) || 0) + units);
+    };
+    /** The count held that met another finished "more" target of the item, for targets that were there with it */
+    const metBefore = (target) =>
+        targets.reduce(
+            (most, other) =>
+                other !== target && other.itemHrid === target.itemHrid && other.doneAt > target.madeAt
+                    ? Math.max(most, other.reached || 0)
+                    : most,
+            0
+        );
 
     targets.forEach((target, index) => {
         const asked = resolveTarget(target, state, plannedLevels);
@@ -504,6 +521,13 @@ function plan(targets, state) {
         }
         const roots = [...asked.roots];
         let covered = true;
+        let done = asked.done;
+        let reached;
+        const more = asked.more;
+        if (more && target.mode !== 'have' && target.doneAt) {
+            result.targets.push({ index, done: true, covered: true });
+            return;
+        }
         const addLeaf = (itemHrid, units, fromBag) => {
             const [held, later] = fromBag ? take(itemHrid, units) : [0, 0];
             const row = rowOf(itemHrid);
@@ -514,9 +538,25 @@ function plan(targets, state) {
             row.short += units - held - later;
             if (units > held + later) covered = false;
         };
-        if (asked.more) {
-            // "More" is met by new copies only: what the queue is already making counts, the bag does not
-            const [itemHrid, count] = asked.more;
+        if (more) {
+            // "Have" is met by any copy in the bag the targets above leave; "more" only by copies over its start.
+            // Either way what the queue is still making is on its way, never done
+            const [itemHrid, wanted] = more;
+            const owned = (state.held || state.bag).get(itemHrid) || 0;
+            let base = spoken.get(itemHrid) || 0;
+            if (target.mode !== 'have') {
+                const start = Number.isFinite(target.start) ? target.start : owned;
+                base = Math.max(start, level.get(itemHrid) || 0, metBefore(target));
+            }
+            const met = Math.min(wanted, Math.max(0, owned - base));
+            done = met >= wanted;
+            if (done && target.mode !== 'have') reached = base + wanted;
+            spoken.set(itemHrid, (spoken.get(itemHrid) || 0) + wanted);
+            level.set(itemHrid, Math.max(level.get(itemHrid) || 0, base + wanted));
+            const kept = Math.min(bag.get(itemHrid) || 0, met);
+            bag.set(itemHrid, (bag.get(itemHrid) || 0) - kept);
+            drawnHeld.set(itemHrid, (drawnHeld.get(itemHrid) || 0) + kept);
+            const count = wanted - met;
             const queued = Math.min(coming.get(itemHrid) || 0, count);
             if (queued > 0) {
                 coming.set(itemHrid, coming.get(itemHrid) - queued);
@@ -578,12 +618,17 @@ function plan(targets, state) {
                   (expanded.drawn.get(itemHrid) || 0);
             coming.set(itemHrid, (coming.get(itemHrid) || 0) + Math.max(0, step.count - wanted));
         }
+        for (const [itemHrid, units] of asked.roots) speakFor(itemHrid, units);
         for (const [itemHrid, uses] of expanded.used) {
+            speakFor(
+                itemHrid,
+                Object.values(uses).reduce((sum, units) => sum + units, 0)
+            );
             const all = usedBy.get(itemHrid) || {};
             for (const [actionHrid, units] of Object.entries(uses)) all[actionHrid] = (all[actionHrid] || 0) + units;
             usedBy.set(itemHrid, all);
         }
-        result.targets.push({ index, done: asked.done, covered });
+        result.targets.push({ index, done, covered, ...(reached === undefined ? {} : { reached }) });
     });
 
     // Each step takes its parts before the next one looks. `startStock` is the bag alone; `onWay` is what queued

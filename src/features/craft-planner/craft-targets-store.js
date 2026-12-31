@@ -6,9 +6,14 @@
  * Every change is one `storage.update` of the edit onto what is stored, so two tabs or devices keep each other's
  * targets, and a removal is a tombstone so no older copy brings the target back; only a target stamped as added after
  * the removal (a restored backup) outlives it. A target of a type this build does not know is carried along untouched.
+ *
+ * An item target is `{type: 'item', itemHrid, count, mode, madeAt}`. `mode: 'have'` is met while the bag holds the
+ * count and saves nothing more. `mode: 'more'` also holds `start`, the unenhanced count held when it was added, and
+ * once met `doneAt` and `reached` (the count held that met it); neither `start` nor a done mark ever changes.
  */
 
 import storage from '../../core/storage.js';
+import { INVENTORY_LOCATION } from '../../utils/inventory-reservations.js';
 import { pruneTombstones, stampAfter, unionTombstones } from '../../utils/deletion-tombstones.js';
 import { registerSyncMerge } from '../../utils/sync-merge-registry.js';
 
@@ -24,8 +29,22 @@ const isReadable = (value) =>
     (isRecord(value) && (value.targets === undefined || isRecord(value.targets)));
 
 /**
+ * The unenhanced items in the bag, by hrid.
+ * @param {Array<Object>} inventory - Character item rows
+ * @returns {Map<string, number>}
+ */
+export function unenhancedHeld(inventory) {
+    const held = new Map();
+    for (const row of inventory) {
+        if (row.enhancementLevel > 0 || (row.itemLocationHrid && row.itemLocationHrid !== INVENTORY_LOCATION)) continue;
+        held.set(row.itemHrid, (held.get(row.itemHrid) || 0) + (row.count || 0));
+    }
+    return held;
+}
+
+/**
  * Two copies of one character's targets as one: every target either has, less every one either removed. Of two
- * copies of a target the one moved last wins, field by field.
+ * copies of a target the one moved last wins, field by field, and a done one stays done.
  * @param {Object|null} local
  * @param {Object|null} incoming
  * @returns {Object} The record; a stored value that cannot be read is handed back as it is
@@ -44,6 +63,11 @@ export function mergeCraftTargets(local, incoming) {
         const addedAt = Math.max(...copies.map((copy) => Number(copy.addedAt) || 0));
         if (removed[id] >= addedAt) continue;
         targets[id] = Object.assign({}, ...copies, { addedAt });
+        // Done wins; of two done marks the first, so both merge orders agree
+        const [done] = copies
+            .filter((copy) => copy.doneAt)
+            .sort((x, y) => x.doneAt - y.doneAt || x.reached - y.reached);
+        if (done) Object.assign(targets[id], { doneAt: done.doneAt, reached: done.reached });
     }
     return { ...a, ...b, v: Math.max(a.v || 1, b.v || 1), targets, removed };
 }
@@ -70,12 +94,14 @@ export function shownTargets(record) {
 
 /**
  * A new target, to hand to {@link addTarget}.
- * @param {Object} fields - `{type: 'item', itemHrid, count}` or `{type: 'house', roomHrid, targetLevel}`
+ * @param {Object} fields - `{type: 'item', itemHrid, count, mode, start}` or `{type: 'house', roomHrid, targetLevel}`
  * @returns {Object}
  */
 export function newTarget(fields) {
     const id = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
-    return { ...fields, id, addedAt: stampAfter([]) };
+    const at = stampAfter([]);
+    // `madeAt` is never restamped by a restore, unlike `addedAt`
+    return { ...fields, id, addedAt: at, madeAt: at };
 }
 
 /** Edit: put a target at the bottom of the list */
@@ -89,6 +115,15 @@ export const addTarget = (target) => (record) => {
 export const removeTarget = (id) => (record) => {
     record.removed[id] = stampAfter([record.targets[id]?.addedAt, record.targets[id]?.posAt]);
     delete record.targets[id];
+};
+
+/** Edit: save that a "more" target was met, once */
+export const markDone = (id, reached) => (record) => {
+    const target = record.targets[id];
+    if (!target || target.doneAt) return;
+    // Past every target that was already there, which is what tells them from ones added afterwards
+    const doneAt = stampAfter(Object.values(record.targets).map((entry) => entry?.madeAt));
+    record.targets[id] = { ...target, doneAt, reached };
 };
 
 /** Edit: move a target one place up (`step` -1) or down (1) */

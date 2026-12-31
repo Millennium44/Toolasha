@@ -261,6 +261,56 @@ describe('buildCraftPlan', () => {
     });
 });
 
+const extra = (name, count, fields = {}) => ({ ...more(name, count), mode: 'more', start: 0, madeAt: 50, ...fields });
+const have = (name, count) => ({ ...more(name, count), mode: 'have', madeAt: 50 });
+const ten = (fields) => extra('gem', 10, { start: 5, ...fields });
+const finished = ten({ doneAt: 100, reached: 15 });
+
+it.each([
+    // [case, targets, bag, coming, done, count that met each "more", gems or lumber short]
+    ['one copy does not serve two "more"', [ten(), ten()], { gem: 15 }, {}, [true, false], [15], { gem: 10 }],
+    ['the second needs its own', [ten(), ten()], { gem: 25 }, {}, [true, true], [15, 25], {}],
+    ['a saved done one does not finish the next', [finished, ten()], { gem: 15 }, {}, [true, false], [], { gem: 10 }],
+    [
+        'nor hold back one added later',
+        [finished, extra('gem', 10, { madeAt: 200 })],
+        { gem: 10 },
+        {},
+        [true, true],
+        [10],
+        {},
+    ],
+    ['"have" counts the copies held before', [ten(), have('gem', 5)], { gem: 15 }, {}, [true, true], [15], {}],
+    [
+        'but not the new ones of a "more" above',
+        [ten(), have('gem', 10)],
+        { gem: 15 },
+        {},
+        [true, false],
+        [15],
+        { gem: 5 },
+    ],
+    ['"have" opens again below its count', [have('gem', 10)], { gem: 7 }, {}, [false], [], { gem: 3 }],
+    ['a saved done one stays done', [finished], {}, {}, [true], [], {}],
+    ['queued copies are coming, not done', [extra('gem', 3)], {}, { gem: 3 }, [false], [], { gem: 0 }],
+    [
+        'a part of a target above is not counted',
+        [shed, extra('lumber', 10)],
+        { lumber: 10, coin: 100 },
+        {},
+        [false, false],
+        [],
+        { log: 20, coin: 0, lumber: undefined },
+    ],
+    ['copies over it are', [shed, extra('lumber', 10)], { lumber: 20, coin: 100 }, {}, [false, true], [20], {}],
+])('item targets: %s', (_case, targets, bag, coming, done, reached, short) => {
+    const plan = buildCraftPlan(targets, stateOf({ bag, coming }));
+
+    expect(plan.targets.map((entry) => entry.done)).toEqual(done);
+    expect(plan.targets.flatMap((entry) => entry.reached ?? [])).toEqual(reached);
+    for (const [name, units] of Object.entries(short)) expect(summary(plan).short[name]).toBe(units);
+});
+
 it('offers no craft the stock a target above takes for itself', () => {
     const plan = buildCraftPlan([shed, more('bench', 1)], stateOf({ bag: { lumber: 10, coin: 100 } }));
 
@@ -401,7 +451,10 @@ describe('readCraftPlanState', () => {
         await reserve('goal:a', [{ itemHrid: item('log'), count: 15 }]);
         game.actions = [];
 
-        expect(readCraftPlanState().bag.get(item('log'))).toBe(5);
+        const state = readCraftPlanState();
+        expect(state.bag.get(item('log'))).toBe(5);
+        // An item target is met by what the bag holds, claimed or not
+        expect(state.held.get(item('log'))).toBe(20);
 
         vi.restoreAllMocks();
         _resetReservations();
