@@ -1108,11 +1108,32 @@ describe('a craft that upgrades an item not yet in the bag', () => {
         expect(mocks.navigatedActions).toEqual(['/actions/cheese_boots']);
         next().click();
         expect(mocks.navigatedActions).toEqual(['/actions/cheese_boots', '/actions/azure_boots']);
-        expect(stripText()).toContain('Step 2 of 2: craft 1 Azure Boots');
+        expect(stripText()).toContain('Step 2 of 2: Pick your +3 cheese_boots in the game');
+    });
+
+    test('with only a +1 held, only a row that uses it counts as queued', () => {
+        mocks.bag = [copy('/item_locations/inventory', 1)];
+        craftingPlanWalk.start([
+            buildWalkSteps(craft('/items/azure_boots', 'Azure Boots', 1, '/actions/azure_boots', 1))[0],
+        ]);
+        expect(stripText()).toContain('Pick your +1 cheese_boots');
+        const row = (id, primaryItemHash) => ({ id, actionHrid: '/actions/azure_boots', primaryItemHash });
+
+        queueCheese([row('r0', '')]);
+        expect(stripText()).not.toContain('Queued');
+        queueCheese([row('r1', '1::/item_locations/inventory::/items/cheese_boots::1')]);
+
+        expect(stripText()).toContain('Queued ✓');
     });
 
     test.each([
         ['one of five held opens at once', 1, [], 'Step 2 of 2: craft 5 Azure Boots'],
+        [
+            'a +1 does not count while the queue makes a plain copy',
+            1,
+            [{ id: 'q', actionHrid: '/actions/cheese_boots', ordinal: 1, hasMaxCount: true }],
+            'Waiting for 1 cheese_boots',
+        ],
         [
             'a maker behind a row with no count never comes',
             0,
@@ -1123,7 +1144,7 @@ describe('a craft that upgrades an item not yet in the bag', () => {
             'nothing queued will make it',
         ],
     ])('%s', (_name, held, rows, words) => {
-        mocks.bag = held ? [copy('/item_locations/inventory')] : [];
+        mocks.bag = held ? [copy('/item_locations/inventory', rows.length)] : [];
         craftingPlanWalk.start(bootsWalk(5));
         queueCheese([...rows, { id: 'new', actionHrid: '/actions/cheese_boots', ordinal: 3, hasMaxCount: true }]);
         mocks.currentActions = rows;
@@ -1184,5 +1205,44 @@ describe('gathering a material with Iron Cow Mode on', () => {
         press('skip');
 
         expect(stripText()).toBe('Walk complete.');
+    });
+});
+
+describe('the walk bar and count box', () => {
+    test('a gather step fills the count box with the actions its drop table needs', () => {
+        mocks.settings.ironCow_enabled = true;
+        mocks.gathering.set('/items/milk', '/actions/milking/cow');
+        mocks.clientData = {
+            actionDetailMap: {
+                '/actions/milking/cow': {
+                    dropTable: [{ itemHrid: '/items/milk', dropRate: 1, minCount: 1, maxCount: 3 }],
+                },
+            },
+        };
+        const input = mountPanel('/actions/milking/cow');
+
+        craftingPlanWalk.start([{ key: 'buy:/items/milk', kind: 'buy', itemHrid: '/items/milk', count: 20 }]);
+        vi.advanceTimersByTime(500);
+
+        expect(mocks.filled).toContainEqual({ input, value: 10 });
+    });
+
+    test('a craft line shows the number the count box gets', () => {
+        craftingPlanWalk.start([{ ...step('/a'), count: 12, actions: 10, outputCount: 1 }]);
+        expect(stripText()).toBe('Step 1 of 1: craft 10 X');
+    });
+
+    test.each([
+        [true, '32px'],
+        [false, ''],
+    ])('on a touch screen %s its buttons are %s high at least', (touch, height) => {
+        const spy = vi.spyOn(window, 'matchMedia').mockReturnValue({ matches: touch });
+
+        craftingPlanWalk.start([step('/a')]);
+
+        for (const role of ['skip', 'stop']) {
+            expect(strip().querySelector(`[data-role="${role}"]`).style.minHeight).toBe(height);
+        }
+        spy.mockRestore();
     });
 });

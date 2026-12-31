@@ -12,7 +12,7 @@ Selling far under the usual price, or buying far over it, now needs a second pre
 
 ### The craft walk waits for the item it upgrades
 
-When a craft upgrades an item you are still making, the crafting walk now waits, then tells you the item is ready so you can open the craft. Before, it could be queued too early, and the game dropped it without a word.
+When a craft upgrades an item you are still making, the crafting walk now waits, then tells you the item is ready so you can open the craft. Before, it could be queued too early, and the game dropped it without a word. With only an enhanced copy in your bag, it asks you to pick that one yourself. Its buttons are also larger on phones.
 
 ### Iron Cow plans say gather or get, not buy
 

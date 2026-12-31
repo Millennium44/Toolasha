@@ -1879,6 +1879,21 @@ describe('a house room target', () => {
         expect(step(plan, 'materials').goldDelta).toBe(goldDelta);
     });
 
+    test('Iron Cow Mode: the coin step names only the coins still needed', () => {
+        const plan = planGoal(
+            { type: 'house', roomHrid: observatory, targetLevel: 7 },
+            context({
+                noMarket: () => true,
+                gold: 0,
+                houseLevel: () => 6,
+                houseCost: () => ({ coins: 1000, materials: [] }),
+            })
+        );
+
+        expect(step(plan, 'fund').description).toMatch(/^Earn \S+ more coins$/);
+        expect([plan.confidence.note, ...plan.warnings].join(' ')).not.toMatch(/market|price/i);
+    });
+
     test('materials already held mark their step done', () => {
         const plan = planGoal(
             { type: 'house', roomHrid: observatory, targetLevel: 7 },

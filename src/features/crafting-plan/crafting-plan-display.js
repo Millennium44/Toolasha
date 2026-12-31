@@ -6,6 +6,7 @@
 
 import { craftPlanEligibility } from '../../utils/craft-start-eligibility.js';
 import config from '../../core/config.js';
+import { hasCoarsePointer } from '../../utils/mobile.js';
 import { leafSource } from './leaf-source.js';
 import dataManager from '../../core/data-manager.js';
 import bundledLoadoutSnapshot from '../combat/loadout-snapshot.js';
@@ -1214,6 +1215,7 @@ function drawPlanUI(actionHrid, onToggle, defaultOpen, panel) {
                 border: 1px solid var(--border-color, #60a5fa); border-radius: 4px;
                 color: var(--text-color-primary, #fff); cursor: pointer; font-size: 0.85em;
             `;
+            if (hasCoarsePointer()) walkButton.style.minHeight = '32px';
             walkButton.addEventListener('click', async () => {
                 if (!isCurrentPlan() || !config.getSetting('craftingPlan_guidedWalk')) return;
                 // The walk steps the same plan the section above is showing —

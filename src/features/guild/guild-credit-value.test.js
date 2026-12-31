@@ -3868,7 +3868,9 @@ describe('the shrine cost block keeps up with the modal', () => {
         game.settings.ironCow_enabled = true;
         game.settingListeners.ironCow_enabled();
 
-        expect(modal.querySelector('.mwi-shrine-cost')).toBeTruthy();
+        const table = modal.querySelector('.mwi-shrine-cost');
+        expect([...table.querySelectorAll('th')].map((th) => th.textContent)).toEqual(['Item', 'Needed', 'Held']);
+        expect(table.textContent).not.toMatch(/gold|cost|ask|bid/i);
         expect(missingButton(modal)).toBeFalsy();
     });
 
