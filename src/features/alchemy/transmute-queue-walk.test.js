@@ -439,8 +439,8 @@ describe('the walk', () => {
 
     test('a step opens Transmute on the item with ∞ and the best held catalyst, and Queue it presses Add Queue once', async () => {
         await startWalk();
-        expect(text()).toContain('Step 1 of 2: Crystal Shard ×20');
-        expect(text()).toContain('Transmute · ∞ · catalyst: Prime Catalyst (best)');
+        expect(text()).toContain('Step 1 of 2 · Crystal Shard ×20');
+        expect(text()).toContain('Transmute · ∞ · Prime Catalyst (best)');
         expect(text()).toContain('Queue slots: 1 of 3 used');
         expect(document.querySelector('[class*="maxActionCountInput"] input').value).toBe('∞');
 
@@ -465,7 +465,7 @@ describe('the walk', () => {
 
         press('queue');
         expect(navigateToAlchemyItem).toHaveBeenCalledWith(GEM, 'transmute');
-        expect(text()).toContain('Step 2 of 2: Star Gem ×5');
+        expect(text()).toContain('Step 2 of 2 · Star Gem ×5');
         expect(queueLabel()).not.toBe('Next');
         expect(skipHidden()).toBe(false);
         await vi.advanceTimersByTimeAsync(0);
@@ -503,7 +503,7 @@ describe('the walk', () => {
             // Another tab queued the same item while this step was open and nobody here pressed anything
             state.actions = [row(50, CRYSTAL, PRIME)];
             emitWs('actions_updated', { endCharacterActions: state.actions });
-            expect(text()).toContain('Step 1 of 2: Crystal Shard');
+            expect(text()).toContain('Step 1 of 2 · Crystal Shard');
             expect(walk.queued).toHaveLength(0);
 
             press('queue');
@@ -539,7 +539,7 @@ describe('the walk', () => {
             expect(walk.skipped).toHaveLength(0);
             // Skip is the way on
             press('skip');
-            expect(text()).toContain('Step 2 of 2: Star Gem');
+            expect(text()).toContain('Step 2 of 2 · Star Gem');
         });
 
         test('a new row with another level, catalyst or a count is not the row this press asked for', async () => {
@@ -574,7 +574,7 @@ describe('the walk', () => {
     test('a best catalyst not held is named with a count and a market link', async () => {
         state.inventory = [stack(CRYSTAL, 20), stack(GEM, 5), stack(TYPE, 3)];
         await startWalk();
-        expect(text()).toContain('catalyst: Catalyst of Transmutation (best held)');
+        expect(text()).toContain('∞ · Catalyst of Transmutation (best held)');
         expect(text()).toContain('Best catalyst is Prime Catalyst — you hold none; buy ~13');
         walkPanel().querySelector('[data-role="market"]').click();
         expect(navigateToMarketplace).toHaveBeenCalledWith(PRIME);
@@ -607,19 +607,19 @@ describe('the walk', () => {
     test('a row for another item is not this step', async () => {
         await startWalk();
         emitWs('actions_updated', { endCharacterActions: [row(2, GEM)] });
-        expect(text()).toContain('Step 1 of 2: Crystal Shard');
+        expect(text()).toContain('Step 1 of 2 · Crystal Shard');
     });
 
     test('an item already queued for the same action is skipped as already queued; another action does not skip it', async () => {
         state.actions = [row(1, CRYSTAL), row(2, GEM, null, COINIFY)];
         await startWalk();
-        expect(text()).toContain('Step 2 of 2: Star Gem');
+        expect(text()).toContain('Step 2 of 2 · Star Gem');
         expect(text()).toContain('Skipped Crystal Shard: already queued');
         walk.reset();
         // The same item under a different action: not skipped
         state.actions = [row(1, CRYSTAL, null, COINIFY)];
         await startWalk([CRYSTAL]);
-        expect(text()).toContain('Step 1 of 1: Crystal Shard');
+        expect(text()).toContain('Step 1 of 1 · Crystal Shard');
         expect(walk.skipped).toHaveLength(0);
     });
 
@@ -638,14 +638,14 @@ describe('the walk', () => {
         state.characterData = { characterActions: [row(5, CRYSTAL)], characterInfo: { actionQueueCap: 5 } };
         state.actions = [];
         await startWalk([CRYSTAL]);
-        expect(text()).toContain('Step 1 of 1: Crystal Shard');
+        expect(text()).toContain('Step 1 of 1 · Crystal Shard');
         expect(walk.skipped).toHaveLength(0);
     });
 
     test('Skip moves on and Stop ends with what is left', async () => {
         await startWalk([CRYSTAL, GEM]);
         press('skip');
-        expect(text()).toContain('Step 2 of 2: Star Gem');
+        expect(text()).toContain('Step 2 of 2 · Star Gem');
         press('stop');
         expect(walk.active).toBe(false);
         expect(text()).toContain('Stopped — queued 0; not queued: Star Gem');
@@ -661,7 +661,7 @@ describe('the walk', () => {
         expect(text()).toContain('Crystal Shard: left the inventory');
         expect(text()).toContain('Next, step 2 of 2: Star Gem');
         press('queue');
-        expect(text()).toContain('Step 2 of 2: Star Gem ×5');
+        expect(text()).toContain('Step 2 of 2 · Star Gem ×5');
         expect(text()).toContain('Skipped Crystal Shard: left the inventory');
     });
 
@@ -733,7 +733,7 @@ describe('the walk', () => {
     test('an item the alchemy level cannot succeed on is skipped before the walk starts', async () => {
         state.details[GEM].itemLevel = 150;
         await startWalk();
-        expect(text()).toContain('Step 1 of 1: Crystal Shard');
+        expect(text()).toContain('Step 1 of 1 · Crystal Shard');
         expect(text()).toContain('Skipped Star Gem: alchemy level too low to succeed');
     });
 
@@ -799,7 +799,7 @@ describe('the walk', () => {
         expect(text()).toContain('you hold none');
         state.inventory = [...state.inventory, stack(PRIME, 13)];
         emitDm('items_updated');
-        expect(text()).toContain('catalyst: Prime Catalyst (best)');
+        expect(text()).toContain('∞ · Prime Catalyst (best)');
         expect(text()).not.toContain('you hold none');
         await vi.advanceTimersByTimeAsync(600);
         expect(document.querySelector('[class*="catalystItemInputContainer"] use').getAttribute('href')).toContain(
@@ -816,11 +816,11 @@ describe('the walk', () => {
         // Before: essence drops unpriced, every option earns the same
         state.answer = priced(100, 100, 100);
         await startWalk();
-        expect(text()).toContain('catalyst: none (no catalyst changes profit)');
+        expect(text()).toContain('∞ · no catalyst');
         state.answer = priced(100, 200, 300);
         resolve();
         await vi.advanceTimersByTimeAsync(0);
-        expect(text()).toContain('catalyst: Prime Catalyst (best)');
+        expect(text()).toContain('∞ · Prime Catalyst (best)');
     });
 
     test('an items_updated that changes nothing leaves an armed protection confirm alone', async () => {
@@ -865,7 +865,7 @@ describe('the walk', () => {
         await vi.advanceTimersByTimeAsync(100);
         press('skip');
         await vi.advanceTimersByTimeAsync(600);
-        expect(text()).toContain('Step 2 of 2: Star Gem');
+        expect(text()).toContain('Step 2 of 2 · Star Gem');
         expect(text()).not.toContain('press Queue it again');
         press('queue');
         await vi.advanceTimersByTimeAsync(0);
@@ -936,8 +936,8 @@ describe('the walk', () => {
         state.inventory = [stack(CHARM, 6), stack('/items/catalyst_of_coinification', 2)];
         holdInSlot('catalyst_of_coinification');
         await startWalk([CHARM]);
-        expect(text()).toContain('Step 1 of 1: Basic Ranged Charm ×6');
-        expect(text()).toContain('Coinify · ∞ · catalyst: Catalyst of Coinification (best)');
+        expect(text()).toContain('Step 1 of 1 · Basic Ranged Charm ×6');
+        expect(text()).toContain('Coinify · ∞ · Catalyst of Coinification (best)');
         expect(text()).not.toContain('lose here');
         expect(navigateToAlchemyItem).toHaveBeenCalledWith(CHARM, 'coinify');
         expect(selectAlchemyTab.mock.calls[0][0]).toBe('coinify');
@@ -965,7 +965,7 @@ describe('the walk', () => {
     test('an item whose best action is Transmute still transmutes, and the summary names the action', async () => {
         state.profits[CHARM] = { coinify: profit('coinify', 10), transmute: profit('transmute', 900) };
         await startWalk([CHARM, CRYSTAL]);
-        expect(text()).toContain('Transmute · ∞ · catalyst: Prime Catalyst (best)');
+        expect(text()).toContain('Transmute · ∞ · Prime Catalyst (best)');
         press('queue');
         await vi.advanceTimersByTimeAsync(0);
         emitWs('actions_updated', { endCharacterActions: [row(1, CHARM)] });
@@ -1369,7 +1369,7 @@ describe('the walk', () => {
             emitDm('items_updated', {});
             await vi.advanceTimersByTimeAsync(600);
             expect(text()).toContain('Step 1 of 2');
-            expect(text()).toContain('catalyst: Prime Catalyst');
+            expect(text()).toContain('∞ · Prime Catalyst');
         });
 
         test('no buy walk in the page: a toast, and the walk goes on', async () => {
@@ -1514,7 +1514,7 @@ describe('the walk', () => {
             const first = [row(1, CRYSTAL, PRIME)];
             await queue(first);
             await queue([...first, row(2, GEM, PRIME)]);
-            expect(text()).toContain('Step 3 of 3: Crystal Shard, round 2');
+            expect(text()).toContain('Step 3 of 3 · Crystal Shard, round 2');
             expect(text()).toContain('expected back by then');
             press('queue');
             await vi.advanceTimersByTimeAsync(0);
@@ -1534,11 +1534,18 @@ describe('the walk', () => {
             tick.click();
             expect(state.settings.inventoryTabs_alchemyQueueRepeat).toBe(false);
             expect(extras()).toEqual([]);
-            expect(text()).toContain('Step 1 of 2: Crystal Shard');
+            expect(text()).toContain('Step 1 of 2 · Crystal Shard');
             expect(text()).not.toContain('After the last step');
             tick.click();
             expect(extras()).toEqual(both);
             expect(text()).toContain('After the last step: about');
+        });
+
+        test('names what should come back but has none to queue, without opening the fold', async () => {
+            state.inventory = [stack(CRYSTAL, 40), stack(PRIME, 4)];
+            await start();
+            const line = walkPanel().querySelector('[data-role="coming-back"]');
+            expect(line.textContent).toBe('Should come back, but you have none to queue: Star Gem');
         });
 
         test('no further round without a free slot, and one once a slot frees up', async () => {
@@ -1555,11 +1562,11 @@ describe('the walk', () => {
         test('the toggle folds the panel to the title and step line and unfolds it again; the choice is saved', async () => {
             await startWalk([CRYSTAL, GEM]);
             const toggle = () => walkPanel().querySelector('[data-role="collapse"]');
-            expect(text()).toContain('catalyst:');
+            expect(text()).toContain('· ∞ ·');
             toggle().click();
             await vi.advanceTimersByTimeAsync(0);
-            expect(text()).toContain('Step 1 of 2: Crystal Shard ×20');
-            expect(text()).not.toContain('catalyst:');
+            expect(text()).toContain('Step 1 of 2 · Crystal Shard ×20');
+            expect(text()).not.toContain('· ∞ ·');
             // Folded, only Stop is left, so a folded walk can still be stopped
             const role = (r) => walkPanel().querySelector(`[data-role="${r}"]`);
             expect(role('queue').hidden).toBe(true);
@@ -1568,7 +1575,7 @@ describe('the walk', () => {
             expect(state.geometry['transmute-queue-walk'].collapsed).toBe(true);
             toggle().click();
             await vi.advanceTimersByTimeAsync(0);
-            expect(text()).toContain('catalyst:');
+            expect(text()).toContain('· ∞ ·');
             expect(walkPanel().querySelector('[data-role="buttons"]').style.display).toBe('flex');
             expect(walkPanel().querySelector('[data-role="queue"]').hidden).toBe(false);
             expect(state.geometry['transmute-queue-walk'].collapsed).toBe(false);
@@ -1580,7 +1587,7 @@ describe('the walk', () => {
             walk.reset();
             await startWalk([CRYSTAL]);
             await vi.advanceTimersByTimeAsync(0);
-            expect(text()).not.toContain('catalyst:');
+            expect(text()).not.toContain('· ∞ ·');
             expect(text()).toContain('Step 1 of 1');
         });
     });
@@ -1893,7 +1900,7 @@ describe('the order of the walk', () => {
             'Floor Ore',
             'No Figure Ore',
         ]);
-        expect(text()).toContain('Step 1 of 7: Star Gem');
+        expect(text()).toContain('Step 1 of 7 · Star Gem');
         expect(walkPanel().querySelector('[data-role="order"]').value).toBe('profit');
     });
 
@@ -2076,7 +2083,7 @@ describe('the order of the walk', () => {
         expect(walk.buy).not.toBeNull();
         choose('tab');
         expect(walk.buy).toBeNull();
-        expect(text()).toContain('Step 1 of 2: Crystal Shard');
+        expect(text()).toContain('Step 1 of 2 · Crystal Shard');
         expect(clickThroughReact).not.toHaveBeenCalled();
     });
 
@@ -2232,7 +2239,7 @@ describe('a catalyst one step uses up and another needs', () => {
         ]);
         // Step 4 uses up the Transmutation catalyst only after both steps needing it are queued: no warning
         for (let i = 0; i < 5; i++) press('skip');
-        expect(text()).toContain('Step 6 of 6: Catalyst Of Coinification');
+        expect(text()).toContain('Step 6 of 6 · Catalyst Of Coinification');
         expect(movedLine()).toBe('Moved after Basic Ranged Charm, which needs this catalyst.');
         expect(needed()).toBeNull();
     });
@@ -2365,7 +2372,7 @@ describe('a catalyst one step uses up and another needs', () => {
         state.tabs = ['transmute'];
         holdInSlot('');
         await vi.advanceTimersByTimeAsync(600);
-        expect(text()).toContain('Step 2 of 2: Catalyst Of Coinification');
+        expect(text()).toContain('Step 2 of 2 · Catalyst Of Coinification');
         expect(needed()).toBeNull();
         clickThroughReact.mockClear();
         press('queue');

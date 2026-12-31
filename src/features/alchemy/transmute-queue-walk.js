@@ -317,6 +317,9 @@ const shortList = (names) =>
 /** The order the player chose @returns {'profit'|'tab'} */
 const chosenOrder = () => (config.getSettingValue(ORDER_SETTING, 'profit') === 'tab' ? 'tab' : 'profit');
 
+/** How many of the items expected back the line under the buttons names */
+const COMING_NAMES = 3;
+
 /** A step's name, with its round when it is not the item's first */
 const stepName = (step) => (step.round > 1 ? `${step.name}, round ${step.round}` : step.name);
 
@@ -1897,11 +1900,14 @@ class TransmuteQueueWalk {
         } else if (step) {
             const total = this.steps.length;
             const held = step.extra ? '' : ` ×${formatWithSeparator(step.held)}`;
-            line(`Step ${this.index + 1} of ${total}: ${stepName(step)}${held}`, 'step');
+            line(`Step ${this.index + 1} of ${total} · ${stepName(step)}${held}`, 'step');
             if (step.extra) {
                 line(`about ${formatWithSeparator(roundAbout(step.expected))} expected back by then`, 'expected');
             }
-            line(`${actionLabel(step.action)} · ∞ · catalyst: ${step.catalyst?.label || 'none'}`, 'setup');
+            const catalyst = (step.catalyst?.label || 'none')
+                .replace(/^none/, 'no catalyst')
+                .replace(' (no catalyst changes profit)', '');
+            line(`${actionLabel(step.action)} · ∞ · ${catalyst}`, 'setup');
             line(slotsText(this._slots()), 'slots');
             this._leftLine(line);
             if (step.movedAfter?.length) {
@@ -2060,7 +2066,16 @@ class TransmuteQueueWalk {
         const footer = panel.querySelector('[data-role="footer"]');
         const list = this.collapsed ? [] : this._leftOut();
         const missing = list.filter((item) => item.code === 'missing');
-        footer.style.display = list.length ? 'block' : 'none';
+        // Marked items with none held that are expected back, the most first
+        const back = this.collapsed ? [] : [...this.comingBack].sort((a, b) => b[1] - a[1]);
+        footer.style.display = list.length || back.length ? 'block' : 'none';
+        const coming = footer.querySelector('[data-role="coming-back"]');
+        coming.hidden = !back.length;
+        const shown = back.slice(0, COMING_NAMES).map(([hrid]) => this.marked.find((item) => item.hrid === hrid).name);
+        const more = back.length > COMING_NAMES ? ` +${back.length - COMING_NAMES} more` : '';
+        coming.textContent = back.length
+            ? `Should come back, but you have none to queue: ${shown.join(', ')}${more}`
+            : '';
         footer.querySelector('[data-role="skipped-lines"]').replaceChildren(
             ...list
                 .filter((item) => item.code !== 'missing')
@@ -2076,18 +2091,22 @@ class TransmuteQueueWalk {
         const names = footer.querySelector('[data-role="missing-names"]');
         const open = this.missingOpen && missing.length > 0;
         const items = missing.length === 1 ? '1 marked item' : `${missing.length} marked items`;
-        const back = missing.filter((item) => this.comingBack.has(item.hrid)).length;
-        const coming = back ? ` · ${back} should come back` : '';
         const nameOf = ({ hrid, name }) => {
             const count = this.comingBack.get(hrid);
             return count ? `${name} (about ${formatWithSeparator(roundAbout(count))} back)` : name;
         };
         fold.hidden = !missing.length;
-        fold.textContent = missing.length ? `${open ? '▾' : '▸'} ${items} not in your inventory${coming}` : '';
+        fold.textContent = missing.length ? `${open ? '▾' : '▸'} ${items} not in your inventory` : '';
         fold.setAttribute('aria-expanded', String(open));
         names.hidden = !open;
-        names.textContent = open ? missing.map(nameOf).join(', ') : '';
-        if (!list.length) return;
+        const expected = (item) => this.comingBack.get(item.hrid) || 0;
+        names.textContent = open
+            ? [...missing]
+                  .sort((a, b) => expected(b) - expected(a))
+                  .map(nameOf)
+                  .join(', ')
+            : '';
+        if (!list.length && !back.length) return;
         // A long list scrolls in the room left under the buttons instead of running off the screen
         const room = (window.innerHeight || 0) - footer.getBoundingClientRect().top - 16;
         footer.style.maxHeight = `${Math.max(64, Math.round(room))}px`;
@@ -2259,6 +2278,10 @@ class TransmuteQueueWalk {
         Object.assign(footer.style, { display: 'none', overflowY: 'auto' });
         const lines = document.createElement('div');
         lines.dataset.role = 'skipped-lines';
+        const coming = document.createElement('div');
+        coming.dataset.role = 'coming-back';
+        // Wraps at the panel's width without widening it, as the names below
+        Object.assign(coming.style, { width: '0', minWidth: '100%' });
         const fold = document.createElement('button');
         fold.type = 'button';
         fold.dataset.role = 'missing-toggle';
@@ -2272,7 +2295,7 @@ class TransmuteQueueWalk {
         names.dataset.role = 'missing-names';
         // Takes the panel's width without adding to it: a wider panel could unwrap lines above and move the buttons
         Object.assign(names.style, { width: '0', minWidth: '100%', marginTop: '4px', color: GAME_COLORS.textDim });
-        footer.append(lines, fold, names);
+        footer.append(coming, lines, fold, names);
         return footer;
     }
 
