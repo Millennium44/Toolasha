@@ -47,7 +47,7 @@ import { escapeHtml } from '../../utils/html-escape.js';
 import { parseItemCount } from '../../utils/number-parser.js';
 import { MARKET_TAX } from '../../utils/profit-constants.js';
 import { isIronCowCharacter } from '../../utils/ironcow-valuation.js';
-import { breakEvenBid, proSellLineText } from './pro-sell-rate.js';
+import { PRO_BENCH_SETTING_KEYS, breakEvenBid, proSellLineText } from './pro-sell-rate.js';
 // The pricing rules moved to utils so the sim's advisor and the inventory savings card — each
 // in a bundle that cannot reach this module — could stop carrying their own drifted copies.
 // Re-exported below because this module's own callers import them from here.
@@ -1745,7 +1745,11 @@ export function installEnhancementSourceToggle() {
 
     document.addEventListener('click', onClick, true);
     document.addEventListener('keydown', onKeyDown, true);
-    _sourceToggleHandlers = { onClick, onKeyDown };
+    // A change to the Pro kit redraws what is open
+    const unsubscribe = PRO_BENCH_SETTING_KEYS.map((key) =>
+        config.onSettingChange?.(key, rerenderOpenEnhancementSections)
+    );
+    _sourceToggleHandlers = { onClick, onKeyDown, unsubscribe };
 }
 
 /**
@@ -1756,6 +1760,7 @@ export function uninstallEnhancementSourceToggle() {
 
     document.removeEventListener('click', _sourceToggleHandlers.onClick, true);
     document.removeEventListener('keydown', _sourceToggleHandlers.onKeyDown, true);
+    _sourceToggleHandlers.unsubscribe.forEach((off) => off?.());
     _sourceToggleHandlers = null;
 }
 

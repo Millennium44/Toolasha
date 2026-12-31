@@ -15,7 +15,15 @@ import {
 } from './enhancement-gear-detector.js';
 import { getEnhancementMultiplier } from './enhancement-multipliers.js';
 import { resolveActionContext } from './action-context.js';
-import { SKILLING_SPECIAL_STATS, talismanStat } from './talisman-bonuses.js';
+import {
+    SKILLING_SPECIAL_STATS,
+    createLineAccumulator,
+    isSpecialModifierDetail,
+    scaleTalismanModifier,
+    talismanStat,
+    talismanStatName,
+} from './talisman-bonuses.js';
+import { hasTalismanData } from './patch-markers.js';
 import { BLESSED_TEA_BASE_CHANCE } from './enhancement-calculator.js';
 import { experienceBonusPercent, multipliesActionExperience } from './action-experience.js';
 import { parseBuffActionExperience } from './experience-parser.js';
@@ -942,9 +950,9 @@ function getManualParams({ useShippedDefaults = false, actionContext = null } = 
         });
     }
 
-    // Talismans are worn, not typed into the simulator: a manual bench takes the character's own, and the Pro kit takes
-    // none (it describes a professional's bench, not this character's belt)
-    const talismans = useShippedDefaults ? NO_TALISMANS : ownEnhancingTalismans(actionContext);
+    // Talismans are worn, not typed into the simulator: a manual bench takes the character's own, and the Pro kit only
+    // the ones its two ticks give it (it describes a professional's bench, not this character's belt)
+    const talismans = useShippedDefaults ? proKitTalismans() : ownEnhancingTalismans(actionContext);
     if (talismans.speed > 0 || talismans.rareFind > 0 || talismans.experience > 0) {
         equipmentSpeedBonus += talismans.speed;
         equipmentRareFind += talismans.rareFind;
@@ -1112,6 +1120,8 @@ function getManualParams({ useShippedDefaults = false, actionContext = null } = 
         // player told it about, not the one it found. Two surfaces used to print "Yours" for
         // two different benches because this said 'auto' whenever the override list was empty.
         paramsSource: useShippedDefaults ? 'pro' : 'manual',
+        // What the Pro kit is made of, for the surfaces that name it
+        ...(useShippedDefaults && { proBench: { talismans: talismans.tag ?? null } }),
         manualOverrides,
     };
 }
@@ -1161,15 +1171,63 @@ const NO_TALISMANS = Object.freeze({
 function ownEnhancingTalismans(actionContext = null) {
     try {
         const { equipment } = actionContext ?? resolveActionContext('/action_types/enhancing');
-        return {
-            speed: talismanStat(equipment, 'enhancingSpeed', 'skillingSpeed') * 100,
-            rareFind: talismanStat(equipment, 'enhancingRareFind', 'skillingRareFind') * 100,
-            experience: talismanStat(equipment, 'enhancingExperience', 'skillingExperience') * 100,
-            skillExperience: talismanStat(equipment, 'enhancingExperience') * 100,
-            conservation: talismanStat(equipment, SKILLING_SPECIAL_STATS.conservation),
-            epiphany: talismanStat(equipment, SKILLING_SPECIAL_STATS.epiphany),
-        };
+        return enhancingTalismanShare((...names) => talismanStat(equipment, ...names));
     } catch {
         return NO_TALISMANS;
     }
+}
+
+/**
+ * Talisman line totals as the bench reads them.
+ * @param {Function} stat - Sum of the named stats, as decimals
+ * @returns {{speed: number, rareFind: number, experience: number, skillExperience: number, conservation: number,
+ *   epiphany: number}} The gear-like lines in percent; the Specials' chances as decimals
+ */
+function enhancingTalismanShare(stat) {
+    return {
+        speed: stat('enhancingSpeed', 'skillingSpeed') * 100,
+        rareFind: stat('enhancingRareFind', 'skillingRareFind') * 100,
+        experience: stat('enhancingExperience', 'skillingExperience') * 100,
+        skillExperience: stat('enhancingExperience') * 100,
+        conservation: stat(SKILLING_SPECIAL_STATS.conservation),
+        epiphany: stat(SKILLING_SPECIAL_STATS.epiphany),
+    };
+}
+
+const PRO_TALISMAN_COUNT = 3;
+const PRO_TALISMAN_GRADE = 3;
+const PRO_TALISMAN_LINES = ['enhancing_speed', 'skilling_speed', 'enhancing_experience', 'skilling_rare_find'].map(
+    (name) => `/talisman_modifiers/${name}`
+);
+const CONSERVATION_LINE = '/talisman_modifiers/conservation';
+
+/**
+ * The talismans the Pro kit wears when its tick is on: three, four different lines each, all G3, at the values the
+ * game data gives and with no Talisman Belt bonus. With Conservation, one talisman carries it in place of rare find:
+ * a second copy of a Special line adds nothing, so more would only cost lines.
+ * @returns {Object} Like {@link ownEnhancingTalismans}, plus `tag` ('standard' | 'conservation') when it adds anything
+ */
+function proKitTalismans() {
+    if (config.getSettingValue('enhanceSim_proTalismans', false) !== true) return NO_TALISMANS;
+    const modifierMap = dataManager.getInitClientData()?.talismanModifierDetailMap;
+    if (!hasTalismanData(modifierMap)) return NO_TALISMANS;
+
+    const conserve =
+        config.getSettingValue('enhanceSim_proConservation', false) === true && Boolean(modifierMap[CONSERVATION_LINE]);
+    const totals = {};
+    const accumulator = createLineAccumulator();
+    for (let slot = 0; slot < PRO_TALISMAN_COUNT; slot++) {
+        const lines =
+            conserve && slot === 0 ? [...PRO_TALISMAN_LINES.slice(0, -1), CONSERVATION_LINE] : PRO_TALISMAN_LINES;
+        for (const hrid of lines) {
+            const scaled = scaleTalismanModifier({ hrid, grade: PRO_TALISMAN_GRADE }, modifierMap, 0);
+            if (!scaled) continue;
+            const names = (scaled.detail.keys || []).map(talismanStatName);
+            accumulator.add(totals, names, scaled.value, isSpecialModifierDetail(scaled.detail), hrid);
+        }
+    }
+    accumulator.finish();
+    if (Object.keys(totals).length === 0) return NO_TALISMANS;
+    const share = enhancingTalismanShare((...names) => names.reduce((sum, name) => sum + (totals[name] || 0), 0));
+    return { ...share, tag: share.conservation > 0 ? 'conservation' : 'standard' };
 }

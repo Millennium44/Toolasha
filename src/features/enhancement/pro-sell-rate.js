@@ -17,6 +17,9 @@ import { isIronCowCharacter } from '../../utils/ironcow-valuation.js';
 import { parseItemCount } from '../../utils/number-parser.js';
 import { MARKET_TAX, floorPriceAfterTax } from '../../utils/profit-constants.js';
 
+/** The settings that change the Pro bench itself, so whatever shows a Pro figure has to redraw on them */
+export const PRO_BENCH_SETTING_KEYS = Object.freeze(['enhanceSim_proTalismans', 'enhanceSim_proConservation']);
+
 /** The player's target hourly rate setting, the bar the buy-form verdict compares against. */
 const RATE_SETTING = 'itemTooltip_enhancingHourlyRate';
 

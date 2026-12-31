@@ -52,7 +52,7 @@ vi.mock('./game-server.js', () => ({ isTestServer: () => false, liveGameOrigin: 
 vi.mock('../core/data-manager.js', () => ({
     default: {
         getSkills: () => character.skills,
-        getInitClientData: () => ({ itemDetailMap: character.items }),
+        getInitClientData: () => ({ itemDetailMap: character.items, talismanModifierDetailMap: character.modifiers }),
         getHouseRoomLevel: () => character.observatoryLevel,
         getHouseRooms: () => character.houseRooms || new Map(),
         getCommunityBuffLevel: () => character.communityBuffLevel,
@@ -439,6 +439,47 @@ describe('the gloves type on the manual bench', () => {
         character.settings.enhanceSim_enhancingLevel = 140;
         expect(quoted()).toEqual({ gear: ["Explorer's Gloves"], overrides: [] });
         expect(getEnhancingParams().enhancingLevel).toBe(42);
+    });
+});
+
+describe('the Pro kit talisman ticks', () => {
+    // Live values 2026-12-24, fractions
+    const line = (name, key, group, grades) => ({
+        hrid: `/talisman_modifiers/${name}`,
+        groupHrid: `/talisman_modifier_groups/${group}`,
+        keys: [key],
+        gradeValues: grades,
+    });
+    const PLAIN = [0.02, 0.03, 0.04, 0.05, 0.06, 0.08];
+    const MODIFIERS = Object.fromEntries(
+        [
+            line('enhancing_speed', 'EnhancingSpeed', 'speed', PLAIN),
+            line('skilling_speed', 'SkillingSpeed', 'speed', [0.01, 0.015, 0.02, 0.025, 0.03, 0.04]),
+            line('enhancing_experience', 'EnhancingExperience', 'experience', PLAIN),
+            line('skilling_rare_find', 'SkillingRareFind', 'rare_find', [0.03, 0.045, 0.06, 0.075, 0.09, 0.12]),
+            line('conservation', 'Conservation', 'special', PLAIN),
+        ].map((detail) => [detail.hrid, detail])
+    );
+    afterEach(() => {
+        character.modifiers = undefined;
+    });
+
+    test.each([
+        ['off', false, false, { speed: 0, rareFind: 0, conservation: 0, tag: null }],
+        ['talismans', true, false, { speed: 18, rareFind: 18, conservation: 0, tag: 'standard' }],
+        ['with Conservation', true, true, { speed: 18, rareFind: 12, conservation: 0.04, tag: 'conservation' }],
+        ['Conservation alone does nothing', false, true, { speed: 0, rareFind: 0, conservation: 0, tag: null }],
+    ])('%s', (_name, talismans, conservation, expected) => {
+        character.settings = {};
+        character.modifiers = MODIFIERS;
+        const bare = getProRatesParams();
+        character.settings = { enhanceSim_proTalismans: talismans, enhanceSim_proConservation: conservation };
+        const params = getProRatesParams();
+        expect(params.speedBonus - bare.speedBonus).toBeCloseTo(expected.speed);
+        expect(params.rareFindBonus - bare.rareFindBonus).toBeCloseTo(expected.rareFind);
+        expect(params.conservation).toBeCloseTo(expected.conservation);
+        expect(params.epiphany).toBe(0);
+        expect(params.proBench.talismans).toBe(expected.tag);
     });
 });
 

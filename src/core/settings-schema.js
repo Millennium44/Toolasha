@@ -1812,6 +1812,21 @@ export const settingsGroups = {
                 default: false,
                 help: 'Most players should leave this off to see realistic professional enhancer costs',
             },
+            enhanceSim_proTalismans: {
+                id: 'enhanceSim_proTalismans',
+                label: 'Pro rates: Include G3 talismans',
+                type: 'checkbox',
+                default: false,
+                help: 'Pro rates wear 3 talismans, each with Enhancing Speed, Skilling Speed, Enhancing Experience and Skilling Rare Find at G3. No Talisman Belt bonus is assumed. Adds nothing on a server without talismans. Your own figures do not change.',
+            },
+            enhanceSim_proConservation: {
+                id: 'enhanceSim_proConservation',
+                label: 'Pro rates: G3 talismans with Conservation',
+                type: 'checkbox',
+                default: false,
+                help: 'One of the Pro talismans has Conservation G3 (a chance to keep a protection item) in place of Skilling Rare Find. Only one, because the game counts a repeated Special line once.',
+                requires: 'enhanceSim_proTalismans',
+            },
             enhanceSim_resetProDefaults: {
                 id: 'enhanceSim_resetProDefaults',
                 label: 'Reset the bench below to the pro defaults',

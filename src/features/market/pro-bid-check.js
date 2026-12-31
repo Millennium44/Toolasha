@@ -130,11 +130,13 @@ class ProBidCheck {
      *   route could be fully priced
      */
     routesFor(state, itemHrid, level) {
-        const key = `${itemHrid}|${level}|${marketAPI.priceVersion}|${pricingStamp()}`;
+        const params = getProRatesParams();
+        // The Pro kit's own settings and the house rooms behind it change the routes too
+        const key = `${itemHrid}|${level}|${marketAPI.priceVersion}|${pricingStamp()}|${JSON.stringify(params)}`;
         if (state.key === key) return state.routes;
         let routes = null;
         try {
-            const found = enhancementRouteCandidates(itemHrid, level, getProRatesParams());
+            const found = enhancementRouteCandidates(itemHrid, level, params);
             if (found) {
                 const candidates = found.candidates || [];
                 routes = { candidates, partial: found.pricesPartial === true || candidates.length === 0 };
