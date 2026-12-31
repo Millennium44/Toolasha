@@ -1834,6 +1834,13 @@ export const settingsGroups = {
                 help: 'One of the Pro talismans has Conservation G3 (a chance to keep a protection item) in place of Skilling Rare Find. Only one, because the game counts a repeated Special line once.',
                 requires: 'enhanceSim_proTalismans',
             },
+            enhanceSim_proHourlyRate: {
+                id: 'enhanceSim_proHourlyRate',
+                label: 'Pro rates: Pro hourly rate (e.g. 60m)',
+                type: 'text',
+                default: '',
+                help: 'With Pro rates on, the tooltip shows what a pro would sell at to earn this an hour, seller tax included. The New Buy Listing check compares with this rate instead of your own target. Leave blank to disable.',
+            },
             enhanceSim_resetProDefaults: {
                 id: 'enhanceSim_resetProDefaults',
                 label: 'Reset the bench below to the pro defaults',

@@ -180,6 +180,7 @@ class ProBidCheck {
             cheapestCost: route ? Math.min(...routes.candidates.map((each) => each.totalCost)) : null,
             side: getPricingMode('profit', 'buy') === 'bid' ? 'bid' : 'ask',
             partial: routes.partial,
+            routes: routes.candidates,
         });
 
         const el = existing || document.createElement('div');
