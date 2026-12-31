@@ -1040,6 +1040,23 @@ describe('keeping stock from outside', () => {
         expect(saved()).toEqual([expect.objectContaining({ id, pos, mode: elsewhere?.mode || 'have', count })]);
     });
 
+    it("shows a caller's line as text until the window is closed or the character changes", async () => {
+        const shown = () => document.body.textContent.includes('<b>2 left out</b>');
+        craftPlanner.initialize();
+        hook.open('<b>2 left out</b>');
+        await settle();
+        expect(shown()).toBe(true);
+
+        craftPlanner.panel.hide();
+        craftPlanner.panel.show();
+        expect(shown()).toBe(false);
+
+        hook.open('<b>2 left out</b>');
+        game.character = 'c2';
+        hook.open();
+        expect(shown()).toBe(false);
+    });
+
     it('saves nothing for an item nothing makes, and nothing for a character that left', async () => {
         game.stored.clear();
         craftPlanner.initialize();

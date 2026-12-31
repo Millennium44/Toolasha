@@ -320,6 +320,7 @@ const craftPlanner = {
             // Closed by the player: a walk's end does not bring it back
             if (options?.remember !== false) this.hidForWalk = null;
             this._flushLows();
+            this.openLine = null;
             hide(options);
         };
         registerCommand({
@@ -430,6 +431,7 @@ const craftPlanner = {
         this.record = null;
         this.loadState = 'none';
         this.message = null;
+        this.openLine = null;
         this.form = emptyForm();
         this.addOpen = false;
         this.targetsOpen = false;
@@ -818,10 +820,14 @@ const craftPlanner = {
         return { added, raised, covers: added || raised || enough, paused: Boolean(entry.pause?.on) };
     },
 
-    /** Bring up the window with its targets listed */
-    open() {
+    /**
+     * Bring up the window with its targets listed
+     * @param {string} [line] - The caller's result, shown at the top until the window closes
+     */
+    open(line = null) {
         if (!this.panel) return;
         this._ready();
+        this.openLine = line;
         this.targetsOpen = true;
         this.panel.show();
         this.panel.expand();
@@ -1221,6 +1227,7 @@ const craftPlanner = {
             this._reset();
             this.owner = who;
         }
+        if (this.openLine) body.appendChild(panelNote(this.openLine));
         if (this.loadState === 'none') this.loading = this._load();
         if (this.loadState === 'loading') {
             body.appendChild(panelNote('Loading your targets...'));
@@ -2360,7 +2367,7 @@ export const craftPlannerHandoff = {
     plan: (buffHrid, targetLevel) => craftPlanner.planTarget({ type: 'shrine', buffHrid, targetLevel }),
     planItem: (itemHrid, count) => craftPlanner.planItem(itemHrid, count),
     planStock: (itemHrid, short) => craftPlanner.planStock(itemHrid, short),
-    open: () => craftPlanner.open(),
+    open: (line) => craftPlanner.open(line),
     targetsState: (ids) => craftPlanner.targetsState(ids),
     walkTargets: (ids, options) => craftPlanner.walkTargets(ids, options),
     walkItem: (itemHrid, count, options) => craftPlanner.walkItem(itemHrid, count, options),

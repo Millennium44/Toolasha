@@ -2915,6 +2915,7 @@ describe('"Plan these" on an Iron Cow', () => {
     const note = () => consumablesPanel.panel.querySelector('[data-plan-note]')?.textContent;
     let calls;
     let opened;
+    let handed;
     let answer;
     let available;
 
@@ -2937,7 +2938,10 @@ describe('"Plan these" on an Iron Cow', () => {
                         calls.push([hrid, count]);
                         return answer(hrid);
                     },
-                    open: () => (opened += 1),
+                    open: (line) => {
+                        opened += 1;
+                        handed = line;
+                    },
                 },
             },
         };
@@ -2957,7 +2961,7 @@ describe('"Plan these" on an Iron Cow', () => {
             [tea, ['pie', 0, null]],
             {},
             () => [['/items/tea', short()]],
-            'Added 1 to the Craft Planner. 1 left out: rate unknown.',
+            'Added 1 to the Craft Planner. 1 left out: no use rate yet.',
         ],
         ['no recipe', [tea], { reply: () => ({ unmade: true }) }, () => [['/items/tea', short()]], 'No recipe: tea.'],
         ['two rows of one item', [tea, tea], {}, () => [['/items/tea', 2 * short()]], 'Added 1 to the Craft Planner.'],
@@ -3009,6 +3013,18 @@ describe('"Plan these" on an Iron Cow', () => {
         consumablesPanel.show();
 
         expect(button()).toBe(null);
+    });
+
+    test('the planner is handed the result line, which names the planner once', async () => {
+        eat([tea, ['jam', 10, 0.001], ['pie', 0, null]]);
+        answer = (hrid) => ({ added: hrid === '/items/tea', raised: hrid === '/items/jam', covers: true });
+        consumablesPanel.show();
+
+        button().click();
+        await settled();
+
+        expect(handed).toBe('Added 1 to the Craft Planner. Raised 1 there. 1 left out: no use rate yet.');
+        expect(note()).toBe(handed);
     });
 
     test('a press counts the stock as it is now, and its line shows with a dropdown focused', async () => {
