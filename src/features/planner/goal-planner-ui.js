@@ -1294,6 +1294,12 @@ class GoalPlannerPanel {
     _draw() {
         this.bodyEl.replaceChildren();
 
+        if (this.refreshEl) {
+            this.refreshEl.title = cannotBuy()
+                ? 'Plan every goal again from your levels and what you hold now.'
+                : 'Re-price every plan against the market data loaded now.';
+        }
+
         // With nothing bought there is no price time to show
         const priced = this.pricedAt
             ? `priced ${new Date(this.pricedAt).toLocaleTimeString()}${pricedAgo(this.pricedAt)}`
