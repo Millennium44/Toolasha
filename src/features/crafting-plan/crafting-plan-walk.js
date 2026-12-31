@@ -561,8 +561,9 @@ class CraftingPlanWalk {
      * navigates anywhere for it — early enough that a caller can reserve the
      * step's materials against the inventory ledger before the player is put in
      * front of the button that spends them. Set it to a function immediately
-     * before {@link start}; it is never called twice for the same visit to a
-     * step, and a throw from it is logged and does not stop the walk.
+     * before {@link start}; it is called once each time a step is shown (again
+     * when an arrow goes back to it), so it has to be safe to repeat, and a
+     * throw from it is logged and does not stop the walk.
      *
      * Owned by ONE walk. The walk is a singleton three surfaces share and the
      * third of them — the ironcow queue walk — installs no hook at all, so a
@@ -833,9 +834,10 @@ class CraftingPlanWalk {
             step.queuedCount = undefined;
             step.getVerb = undefined;
             step.sourceActionHrid = null;
-        } else if (!step.done) {
-            this._recount(step);
         }
+        // A step's count may rest on one left open behind it, so it is asked for again then, as on a second showing
+        const leftOpen = this.steps.some((other) => other !== step && other.visited && isOpen(other));
+        if (!step.done && (!first || leftOpen)) this._recount(step);
         step.waiting = false;
         step.ready = false;
 
@@ -877,7 +879,8 @@ class CraftingPlanWalk {
     }
 
     /**
-     * An open step shown again takes its count from the plan as it is now, when the walk has one to ask.
+     * An open step takes its count from the plan as it is now, when the walk has one to ask: shown again, or first
+     * shown with another left open.
      * @param {Object} step
      * @private
      */

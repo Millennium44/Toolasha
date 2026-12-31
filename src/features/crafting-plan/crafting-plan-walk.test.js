@@ -1450,9 +1450,9 @@ describe('back and forward between steps', () => {
     const press = (role) => strip().querySelector(`[data-role="${role}"]`).click();
     const arrow = (role) => strip().querySelector(`[data-role="${role}"]`);
     let rowId = 0;
-    const queue = (actionHrid) =>
+    const queue = (actionHrid, maxCount = 5) =>
         mocks.wsHandlers.get('actions_updated')({
-            endCharacterActions: [{ id: ++rowId, actionHrid, hasMaxCount: true, maxCount: 1 }],
+            endCharacterActions: [{ id: ++rowId, actionHrid, hasMaxCount: true, maxCount }],
         });
     /** The game redraws its panel for the opened action */
     const panel = (actionHrid) => {
@@ -1468,8 +1468,8 @@ describe('back and forward between steps', () => {
     const three = () => ['/a', '/b', '/c'].map((hrid, at) => ({ ...step(hrid), count: at + 5, actions: at + 5 }));
 
     test.each([
-        ['skipped', () => press('skip'), 'Step 1 of 3: craft 5 X', '5', 'Queued ✓'],
-        ['queued', () => [queue('/a'), press('next')], 'Step 1 of 3: Queued ✓ craft 5 X', '1', 'Queued ✓'],
+        ['skipped', () => press('skip'), 'Step 1 of 3: craft 5 X', '5', 'Queued ✓ craft 5 X'],
+        ['queued', () => [queue('/a'), press('next')], 'Step 1 of 3: Queued ✓ craft 5 X', '1', 'Queued ✓ 10 × X'],
     ])('back to a %s step opens it again', (_case, leave, line, typed, afterPress) => {
         craftingPlanWalk.start(three());
         expect(arrow('back').disabled).toBe(true);
@@ -1488,8 +1488,15 @@ describe('back and forward between steps', () => {
         const [first, second] = three();
         craftingPlanWalk.start([{ ...first, upgradeItemHrid: '/items/boot' }, second]);
         press('forward');
+        press('back');
+        expect(stripText()).toContain('Missing 1 boot');
+        press('forward');
+        mocks.navigatedActions = [];
+        mocks.bag = [{ itemHrid: '/items/boot', itemLocationHrid: '/item_locations/inventory', count: 1 }];
         mocks.dmHandlers.get('items_updated')();
         expect(stripText()).toBe('Step 2 of 2: craft 6 X');
+        expect(arrow('next').hidden).toBe(true);
+        expect(mocks.navigatedActions).toEqual([]);
 
         queue('/a');
         expect(stripText()).toBe('Step 2 of 2: craft 6 X');
@@ -1526,6 +1533,18 @@ describe('back and forward between steps', () => {
         expect(panel('/a')).toBe('1');
         expect(panel('/b')).toBe('6');
         expect(mocks.filled).toHaveLength(1);
+    });
+
+    test('forward in a walk that plans again does not type a count that rests on the step left open', () => {
+        const [first, second] = three();
+        // The second craft uses what the first makes
+        const replan = (visited) => [first, second].filter((s) => s === first && !visited.some((v) => v.key === s.key));
+        craftingPlanWalk.start([first, second], CRAFTING_PLAN_STARTER, { replan });
+
+        press('forward');
+
+        expect(stripText()).toBe('Step 2 of 2: craft X: nothing more of it can be queued now');
+        expect(panel('/b')).toBe('1');
     });
 
     test('a walk that plans again keeps what became of earlier steps and recounts an open one', () => {
