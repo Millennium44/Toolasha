@@ -106,7 +106,7 @@ function fingerprint(values) {
  * The one key of a copy's values that is not a setting id: the ids whose value the player typed (`entry.typed`), so
  * returning to a copy brings the mark back with the value. Absent when there are none, as in every older copy.
  */
-export const TYPED_KEY = '_typed';
+const TYPED_KEY = '_typed';
 
 /**
  * Every setting's value, id to value, without credentials and without rows that hold no value.
@@ -667,5 +667,8 @@ class SettingsHistory {
 }
 
 const settingsHistory = new SettingsHistory();
+
+// The settings dialog ships in another bundle, which sees only this object
+settingsHistory.typedKey = TYPED_KEY;
 
 export default settingsHistory;

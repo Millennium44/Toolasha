@@ -8,7 +8,7 @@
 
 import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
-import settingsHistory, { TYPED_KEY } from '../../core/settings-history.js';
+import settingsHistory from '../../core/settings-history.js';
 import settingsStorage from '../../core/settings-storage.js';
 import storage from '../../core/storage.js';
 import { settingsGroups } from '../../core/settings-schema.js';
@@ -237,7 +237,7 @@ export function planReturn(copy) {
                 nowValue: now[id],
                 value: usable.value,
                 // Undefined for a copy that records no marks: the setting's own then stays as it is
-                typed: copy.values[TYPED_KEY]?.includes(id),
+                typed: copy.values[settingsHistory.typedKey]?.includes(id),
                 shared: shared.has(id),
             });
         }
@@ -335,14 +335,14 @@ async function returnTo(characterId, copy, shownKey, isClosed) {
     const stored = await config.setSettings(plan.changes.map(({ id, value, typed }) => [id, value, { typed }]));
     if (stored) {
         const after = { ...before };
-        const marked = new Set(before[TYPED_KEY]);
+        const marked = new Set(before[settingsHistory.typedKey]);
         for (const { id, value, typed } of plan.changes) {
             after[id] = value;
             if (typed === true) marked.add(id);
             else if (typed === false) marked.delete(id);
         }
-        if (marked.size > 0) after[TYPED_KEY] = [...marked].sort();
-        else delete after[TYPED_KEY];
+        if (marked.size > 0) after[settingsHistory.typedKey] = [...marked].sort();
+        else delete after[settingsHistory.typedKey];
         await settingsHistory.commitBefore(characterId, token, { after, returnedTo: copy.at });
     }
     return { status: 'done', changes: plan.changes, stored };
