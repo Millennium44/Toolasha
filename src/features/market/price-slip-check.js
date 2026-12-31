@@ -437,6 +437,8 @@ class PriceSlipCheck {
             const verdict = this.assess(modal);
             const waiting = this.asked.get(modal);
             if (!waiting || waiting.key !== verdict?.key || Date.now() - waiting.at > CONFIRM_MS) {
+                // The answer goes with the question, so going back to the old figures asks again
+                this.asked.delete(modal);
                 modal.querySelector(`.${QUESTION_CLASS}`)?.remove();
             }
             if (verdict?.note) this._line(modal, NOTE_CLASS, verdict.note, config.COLOR_INFO);

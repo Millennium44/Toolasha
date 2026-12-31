@@ -260,6 +260,13 @@ describe('price slip check', () => {
         vi.advanceTimersByTime(500);
         expect(sell.question()).toBe('');
         expect(sell.modal.querySelector('.mwi-price-slip-note')).toBeNull();
+
+        // Back at the old price within the 15 seconds: the question was taken down, so it is asked again
+        sell.setPrice(100);
+        vi.advanceTimersByTime(500);
+        sell.press();
+        expect(sell.posted).not.toHaveBeenCalled();
+        expect(sell.question()).not.toBe('');
     });
 
     it('holds a walk’s press only for a price the player typed', () => {
