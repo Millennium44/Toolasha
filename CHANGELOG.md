@@ -30,6 +30,14 @@ Add a shrine level as a Craft Planner target, from the planner or the shrine pla
 
 On Iron Cow characters the Consumables panel has a "Plan these" button. It adds the food, drinks and labyrinth supplies you are short of to the Craft Planner, ready to walk, and raises the numbers when you press it again later.
 
+### Best zone for combat drops
+
+Items that drop in combat now have a "Best zone" button in the item menu and on materials the Craft Planner is short of. It lists the three fastest zones for your combat loadout, and Fight opens the combat window with the count filled in.
+
+### Combat Sim opens in your default loadout
+
+Until you pick a loadout in the Combat Sim, it now opens in the one set in "Combat Simulator: Default loadout".
+
 ### Go back and forward in a guided walk
 
 Two arrows on the walk bar move between steps, in every guided walk. A skipped step can still be queued, one already queued is marked, and the walk ends only when no step is left open.
