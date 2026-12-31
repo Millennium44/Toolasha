@@ -15686,6 +15686,8 @@ class CombatSimUI {
      * @private
      */
     _onUpgradeModesChanged() {
+        // A restore can finish after the panel was taken down
+        if (!this.panel) return;
         // The ceiling the game reports, once its data has loaded; the template carries the fallback
         const shrineBox = this.panel.querySelector('#mwi-csim-shrine-target-level');
         if (shrineBox) shrineBox.max = String(getGuildShrineMaxLevel());

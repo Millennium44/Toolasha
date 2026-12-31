@@ -1645,6 +1645,16 @@ describe('the panel', () => {
             expect(typeSelect().value).toBe('increment');
         });
 
+        test('a restore that finishes after the panel was taken down is left alone', () => {
+            const panel = ui.panel;
+            ui.panel = null;
+            try {
+                expect(() => ui._onUpgradeModesChanged()).not.toThrow();
+            } finally {
+                ui.panel = panel;
+            }
+        });
+
         test('an ability at the max is prefilled at the max, so the row skips it', () => {
             mocks.editedDTOs.player1.abilities = [{ hrid: '/abilities/frenzy', level: 200 }];
             pick('next_multiple');
