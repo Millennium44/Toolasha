@@ -468,12 +468,23 @@ function plan(targets, state) {
     // What targets take for themselves, which no craft below them may be offered
     const drawnHeld = new Map();
     const drawnLater = new Map();
+    // Of what is on its way now, the units targets take, for the craft rows to show; step surplus is added later
+    const queuedLeft = new Map(coming);
+    const taken = new Map();
+    const noteTaken = (itemHrid, units) => {
+        const queued = Math.min(queuedLeft.get(itemHrid) || 0, units);
+        queuedLeft.set(itemHrid, (queuedLeft.get(itemHrid) || 0) - queued);
+        taken.set(itemHrid, (taken.get(itemHrid) || 0) + queued);
+    };
+    // Crafted items a target asks for itself: listed even when no craft is left to do
+    const asks = new Map();
     /** Take up to `units` from the bag, then from what the queue will bring */
     const take = (itemHrid, units) => {
         const held = Math.min(bag.get(itemHrid) || 0, units);
         const later = Math.min(coming.get(itemHrid) || 0, units - held);
         bag.set(itemHrid, (bag.get(itemHrid) || 0) - held);
         coming.set(itemHrid, (coming.get(itemHrid) || 0) - later);
+        noteTaken(itemHrid, later);
         return [held, later];
     };
 
@@ -565,6 +576,7 @@ function plan(targets, state) {
             const queued = Math.min(coming.get(itemHrid) || 0, count);
             if (queued > 0) {
                 coming.set(itemHrid, coming.get(itemHrid) - queued);
+                noteTaken(itemHrid, queued);
                 onWay.set(itemHrid, Math.max(0, (onWay.get(itemHrid) || 0) - queued));
                 if (!craftOf(itemHrid)) {
                     const row = rowOf(itemHrid);
@@ -589,6 +601,20 @@ function plan(targets, state) {
                 (action.inputItems || []).map((input) => [input.itemHrid, inputUnits(action, input, crafts)]),
             stockOf: (key) => (key.startsWith(MORE) ? 0 : (bag.get(key) || 0) + (coming.get(key) || 0)),
         });
+
+        // The house's cost list, or the parts of an item target's own recipe
+        const own = expanded.nodes.filter((node) => node.itemHrid.startsWith(MORE)).flatMap((node) => node.children);
+        for (const [itemHrid, units] of [...asked.roots, ...own.map((node) => [node.itemHrid, node.quantity])]) {
+            if (!(units > 0) || !craftOf(itemHrid)) continue;
+            const ask = asks.get(itemHrid) || { itemHrid, need: 0, have: 0, coming: 0, collect: 0, short: 0 };
+            const held = Math.min(bag.get(itemHrid) || 0, units);
+            const later = Math.min(coming.get(itemHrid) || 0, units - held);
+            ask.need += units;
+            ask.have += held;
+            ask.coming += later;
+            ask.collect += collecting(itemHrid, later);
+            asks.set(itemHrid, ask);
+        }
 
         const walk = (node) => {
             if (node.actionHrid) return node.children.forEach(walk);
@@ -681,6 +707,8 @@ function plan(targets, state) {
             actionHrid: step.actionHrid,
             crafts: step.crafts,
             output: step.output,
+            coming: taken.get(step.itemHrid) || 0,
+            collect: Math.min(state.bought?.get(step.itemHrid) || 0, taken.get(step.itemHrid) || 0),
             startable,
             queueable,
             level: blocked ? levelNeeded(action, check) : null,
@@ -705,6 +733,11 @@ function plan(targets, state) {
         const forProcessing = made ? Math.min(row.short, usedBy.get(row.itemHrid)?.[made.actionHrid] || 0) : 0;
         const perCraftRaw = forProcessing > 0 ? inputUnits(made.action, made.action.inputItems[0], 1) : 0;
         result.gather.push(gatherRow(state, row, spot, forProcessing, perCraftRaw));
+    }
+    // With no craft step and no row of its own, an asked item is covered in full
+    for (const ask of asks.values()) {
+        if (steps.has(ask.itemHrid) || rows.has(ask.itemHrid)) continue;
+        result.other.push({ ...ask, sources: [], sourceUnknown: false });
     }
     return result;
 }
