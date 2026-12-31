@@ -9,6 +9,7 @@ const game = vi.hoisted(() => ({
     handlers: new Map(),
     plan: null,
     opened: [],
+    onWrite: null,
 }));
 
 vi.mock('../../core/data-manager.js', () => {
@@ -54,7 +55,10 @@ vi.mock('../../core/storage.js', () => ({
             if (next !== undefined) game.stored.set(key, structuredClone(next));
             return { written: next !== undefined };
         },
-        onWrite: () => () => {},
+        onWrite: (listener) => {
+            game.onWrite = listener;
+            return () => (game.onWrite = null);
+        },
         onBeforeTeardown: () => () => {},
     },
 }));
@@ -238,6 +242,16 @@ describe('the window', () => {
         game.handlers.get('actions_updated')();
         await vi.advanceTimersByTimeAsync(5000);
         expect(build).toHaveBeenCalledTimes(1);
+    });
+
+    it('shows a target another tab or a pull wrote', async () => {
+        await open();
+        save(target('a'));
+
+        game.onWrite({ storeName: 'settings', keys: ['craftPlannerTargets_c1'], origin: 'remote' });
+        await settle();
+
+        expect(body()).toContain('1 Log x5');
     });
 
     it('never shows one character the targets of another', async () => {

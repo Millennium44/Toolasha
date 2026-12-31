@@ -21,6 +21,7 @@ import { getActionEfficiencyContext } from '../../utils/efficiency.js';
 import { isBetterGatheringSource } from '../../utils/gathering-source.js';
 import { expectedProcessedItemsWithAbundance, processingConversions } from '../../utils/gathering-processing.js';
 import { INVENTORY_LOCATION, reservedElsewhere } from '../../utils/inventory-reservations.js';
+import { parseItemHash } from '../../utils/item-hash.js';
 import {
     calculateQueuedMaterialsForAction,
     unclaimedBoughtCount,
@@ -224,8 +225,8 @@ function runQueue(gameData, actions, held) {
             move(perCraft, input.itemHrid, units);
         }
         // The row carries the upgrade item's hash from the moment it was queued; an enhanced one is not in this stock
-        const [, , hashItem, level] = String(queued.primaryItemHash || '').split('::');
-        if (upgrade && hashItem && !(Number(level) > 0)) move(perCraft, upgrade, 1);
+        const { itemHrid: hashItem, level } = parseItemHash(queued.primaryItemHash);
+        if (upgrade && hashItem && !(level > 0)) move(perCraft, upgrade, 1);
         let count = upgrade && !hashItem ? 0 : left;
         for (const [itemHrid, units] of perCraft) {
             if (units > 0) count = Math.min(count, Math.floor((stock.get(itemHrid) || 0) / units));
