@@ -60,7 +60,7 @@ vi.mock('../../core/data-manager.js', () => ({
         getCurrentActions: () => game.actions,
         getActionDetails: (hrid) => GAME.actionDetailMap[hrid],
         getItemDetails: (hrid) => GAME.itemDetailMap[hrid],
-        getMarketListings: () => [],
+        getMarketListings: () => game.listings,
         getHouseRoomLevel: () => 0,
         getBuffStateVersion: () => 1,
         getEquipment: () => new Map(),
@@ -110,6 +110,7 @@ vi.mock('../../core/storage.js', () => ({
         tryGet: async (key) => ({ found: game.stored.has(key), value: structuredClone(game.stored.get(key)) }),
         update: async (key, mutate) => {
             if (game.writeFails) return { written: false };
+            game.beforeWrite?.(key);
             const next = mutate(structuredClone(game.stored.get(key)));
             if (next !== undefined) game.stored.set(key, next);
             return { written: true };
@@ -334,6 +335,60 @@ describe('the hook for another script', () => {
         expect(saved()[0].doneAt).toBeDefined();
         expect(hook.targetsState([id])[0].done).toBe(true);
         expect(hook.walkTargets([id])).toEqual({ started: false, why: 'nothing' });
+    });
+
+    it.each([
+        ['closed', (window) => window.hide()],
+        ['open', () => {}],
+    ])('takes nothing as used between the two messages of a listing, the window %s', async (_case, put) => {
+        game.stored.set('craftPlannerTargets_c1', undefined);
+        game.lumber = 10;
+        craftPlanner.initialize();
+        craftPlanner.panel.show();
+        await settle();
+        put(craftPlanner.panel);
+        await hook.planItem(lumber, 4);
+        await vi.advanceTimersByTimeAsync(10_000);
+        const listed = {
+            isSell: true,
+            itemHrid: lumber,
+            orderQuantity: 10,
+            status: '/market_listing_status/active',
+        };
+
+        // An earlier change is being waited out when the listing's bag message arrives
+        emit('items_updated', {});
+        await vi.advanceTimersByTimeAsync(200);
+        game.lumber = 0;
+        emit('items_updated', {});
+        await vi.advanceTimersByTimeAsync(100);
+        game.listings = [listed];
+        emit('market_listings_updated', {});
+        await vi.advanceTimersByTimeAsync(5000);
+        // Taken back
+        Object.assign(game, { lumber: 10, listings: [] });
+        emit('items_updated', {});
+        emit('market_listings_updated', {});
+        await vi.advanceTimersByTimeAsync(5000);
+
+        expect(saved()[0].doneAt).toBeUndefined();
+    });
+
+    it('answers the target another tab saved meanwhile, after a character switch too', async () => {
+        game.stored.set('craftPlannerTargets_c1', undefined);
+        craftPlanner.initialize();
+        await settle();
+        const theirs = { id: 'theirs', type: 'item', itemHrid: lumber, count: 9, mode: 'more', start: 0, addedAt: 5 };
+        game.beforeWrite = (key) => {
+            if (key !== 'craftPlannerTargets_c1') return;
+            game.beforeWrite = null;
+            const next = mergeCraftTargets(null, null);
+            addTarget(theirs)(next);
+            game.stored.set(key, next);
+            game.character = 'c2';
+        };
+
+        expect(await hook.planItem(lumber, 4)).toEqual({ id: 'theirs', added: false, count: 9 });
     });
 
     it('saves on the next call after a write that failed, and keeps nothing for later meanwhile', async () => {

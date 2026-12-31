@@ -92,6 +92,9 @@ const LOOK_MS = 300;
 const WINDOW_WAIT_MS = 2000;
 /** A move between the bag and a listing arrives as two messages: read them once both are in */
 const SETTLE_MS = 250;
+/** After changes that have not paused for this long, a shorter pause will do to take them in */
+const SETTLE_LONGEST_MS = 5000;
+const SETTLE_BUSY_MS = 50;
 /** How often a falling start is saved, so a steadily used stock does not write every build */
 const LOW_SAVE_MS = 60000;
 /** Changes that move the plan at once: the queue, levels, house rooms, gear and teas */
@@ -346,7 +349,10 @@ const craftPlanner = {
             this._touch(gear ? 0 : BAG_INTERVAL_MS, SETTLE_MS);
             this._settleSoon();
         });
-        listen('market_listings_updated', () => this._touch(BAG_INTERVAL_MS, SETTLE_MS));
+        listen('market_listings_updated', () => {
+            this._touch(BAG_INTERVAL_MS, SETTLE_MS);
+            this._settleSoon();
+        });
         listen('character_switching', () => {
             this.hidForWalk = null;
             this._flushLows();
@@ -417,6 +423,7 @@ const craftPlanner = {
         this.timer = null;
         clearTimeout(this.settleTimer);
         this.settleTimer = null;
+        this.settleSince = 0;
         this.lastSettled = 0;
         this.owner = null;
         this.record = null;
@@ -747,6 +754,12 @@ const craftPlanner = {
         const met = this._metIds(fields);
         const saved = () => this._targets().find((target) => asksSame(target, fields, met));
         const answer = (target, added) => ({ id: target.id, added, count: target.count });
+        // Read in the write itself: another tab may have saved the same meanwhile, and whoever is shown may change
+        let kept = null;
+        const addOnce = (record) => {
+            addTargetOnce(target, met)(record);
+            kept = Object.values(record.targets).find((entry) => asksSame(entry, target, met));
+        };
         const found = saved();
         if (found && !found.unsaved) return answer(found, false);
         // One a "Plan" press could not write is on screen only: written now, if storage takes it
@@ -757,7 +770,7 @@ const craftPlanner = {
         const target = newTarget(fields);
         const release = this._claim(key);
         try {
-            await this._change(addTargetOnce(target, met), target);
+            await this._change(addOnce, target);
         } finally {
             release();
         }
@@ -768,9 +781,7 @@ const craftPlanner = {
             return null;
         }
         // Saved for the character who pressed, whoever is shown by now
-        if (stale()) return answer(target, true);
-        const kept = saved();
-        return kept && kept.id !== target.id ? answer(kept, false) : answer(target, true);
+        return kept ? answer(kept, kept.id === target.id) : null;
     },
 
     /**
@@ -1412,12 +1423,13 @@ const craftPlanner = {
         else if (!plan.ready) box.appendChild(panelNote('Waiting for game data...'));
         else if (targets.every((target) => target.pause?.on)) {
             box.appendChild(panelNote('All targets are paused.'));
-            this._settle(targets, plan);
+            if (!this.settleTimer) this._settle(targets, plan);
         } else {
             if (!cannotBuy()) box.appendChild(this._buildBuyBar(targets));
             this._buildLists(box, plan, this._judge(targets, state, plan, buys));
             box.appendChild(this._buildWalkBar(plan, targets, buys));
-            this._settle(targets, plan);
+            // Not between two messages of one change: the wait for them to pause settles it
+            if (!this.settleTimer) this._settle(targets, plan);
         }
         return box;
     },
@@ -1688,24 +1700,30 @@ const craftPlanner = {
         };
     },
 
-    /** A bag change: look at the "more" targets soon, at most every few seconds */
+    /**
+     * A bag or listing change: look at the "more" targets once the changes pause, at most every few seconds. A listing
+     * arrives as two messages, the bag's first, and between them the items are gone: each change starts the wait again.
+     * A stream of changes that never pauses that long is given a shorter pause after a while.
+     */
     _settleSoon() {
-        if (this.settleTimer) return;
-        const wait = Math.max(SETTLE_MS, this.lastSettled + BAG_INTERVAL_MS - Date.now());
+        const now = Date.now();
+        if (!this.settleTimer) this.settleSince = now;
+        clearTimeout(this.settleTimer);
+        const quiet = now - this.settleSince < SETTLE_LONGEST_MS ? SETTLE_MS : SETTLE_BUSY_MS;
+        const wait = Math.max(quiet, this.lastSettled + BAG_INTERVAL_MS - now);
         this.settleTimer = setTimeout(() => {
             this.settleTimer = null;
-            this._settleUnseen();
+            this._settleFromBag();
         }, wait);
     },
 
     /**
-     * With no window on screen to do it, remember what the bag now says about the "more" targets: one met and then
-     * used up would otherwise read as never made. Draws nothing. The targets are read once if they are not held yet.
+     * Remember what the bag now says about the "more" targets, window or none: one met and then used up would
+     * otherwise read as never made. Draws nothing. The targets are read once if they are not held yet.
      */
-    async _settleUnseen() {
+    async _settleFromBag() {
         const who = dataManager.getCurrentCharacterId();
         if (!this.panel || !who || !dataManager.getInitClientData()) return;
-        if (this._visible() && !document.hidden) return;
         try {
             if (who !== this.owner) {
                 this._reset();
@@ -1730,7 +1748,8 @@ const craftPlanner = {
 
     /**
      * Take what a plan found about the "more" targets. A met one is saved at once; a lower start is kept here and
-     * saved at most once a minute. A window being drawn does this, and {@link _settleUnseen} when none is.
+     * saved at most once a minute. A window being drawn does this, and {@link _settleFromBag} after a bag change,
+     * which the drawing leaves it to.
      */
     _settle(targets, plan) {
         const who = this.owner;
