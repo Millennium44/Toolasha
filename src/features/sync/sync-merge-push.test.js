@@ -334,6 +334,17 @@ registerSyncMerge({
     label: 'Flaky log',
 });
 
+// A fold that takes a proven-wrong entry out of the gist only when told every device writing it will keep it out
+registerSyncMerge({
+    store: 'xpHistory',
+    base: 'cleanedLog',
+    wantsContext: true,
+    companions: () => [],
+    merge: (local, incoming, context) =>
+        [...new Set([...(local || []), ...(incoming || [])])].filter((row) => !(context?.cleanGist && row === 'wrong')),
+    label: 'Cleaned log',
+});
+
 const MAP = 'script_settingsMap_c1';
 const STAMPS = `settings_changedAt_${MAP}`;
 const BASE_MS = Date.parse('2026-05-01T00:00:00.000Z');
@@ -487,6 +498,33 @@ beforeEach(() => {
 
 afterEach(() => {
     vi.useRealTimers();
+});
+
+describe('a fold that cleans the gist', () => {
+    test.each([
+        ['every device in the record is new enough', '3.110.1', ['right']],
+        ['one is on the last release that puts it back', '3.110.0', ['right', 'wrong']],
+    ])('a merged push where %s', async (_name, otherBuild, expected) => {
+        const { a, b } = await syncedPair();
+        await as(b, async () => {
+            b.db.xpHistory.cleanedLog_c1 = ['right', 'wrong'];
+            expect((await auto.push()).ok).toBe(true);
+        });
+        const at = (days) => new Date(BASE_MS + days * 86400e3).toISOString();
+        gist.state.manifest = {
+            ...gist.state.manifest,
+            devices: { a: { build: '3.110.1', seenAt: at(9) }, b: { build: otherBuild, seenAt: at(9) } },
+            devicesSince: at(0),
+            devicesBasedOn: gist.state.manifest.basedOn ?? null,
+        };
+        a.db.xpHistory.testHistory_c1 = ['s1', 'a-sample'];
+        a.db.xpHistory.cleanedLog_c1 = ['right'];
+
+        await as(a, auto.push);
+
+        expect(gistStores().xpHistory.testHistory_c1).toEqual(['s1', 'a-sample']);
+        expect([...gistStores().xpHistory.cleanedLog_c1].sort()).toEqual(expected);
+    });
 });
 
 describe('an upload merge whose fold fails is not remembered as synced', () => {

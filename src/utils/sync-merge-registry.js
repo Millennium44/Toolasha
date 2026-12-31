@@ -64,6 +64,9 @@
  * `context.download`, handed to a registration's own `pull` (see `foldPull`), is every key the download
  * holds in the record's store, as it came. A merged upload hands it too, beside `forUpload`, to a merge that
  * asked for the context: the gist's keys in that store.
+ * `context.cleanGist` is set beside it when every device writing the gist runs a build whose uploads keep out what a
+ * fold takes out of it (`sync-devices.js` `gistCleanable`). Without it a fold must leave the gist's own entries in: a
+ * device on an older build would put them back, and the two would upload to each other for ever.
  * `context.forUpload` is set when the fold builds an automatic upload rather
  * than a local apply. A merge that caps or prunes by this device's live
  * settings must keep everything then — the gist is every device's copy, and
@@ -89,6 +92,8 @@
  *   that replaces the gist can cut entries the gist holds. Only such a registration can report a trim
  * @property {boolean} liveSafe - The record's readers and writers re-read storage and fold it under what they
  *   hold, so a pulled copy is adopted without a reload and the write latch leaves its keys open
+ * @property {((key: string) => boolean)|null} livePullSafe - Whether a pull may write this key now without latching it,
+ *   for a record only some of whose keys a page holds in memory (see `registerSyncMerge`)
  * @property {((local: *, folded: *) => boolean)|null} sameAs - Whether a fold that differs from the local copy
  *   in text changes nothing the player holds (see `registerSyncMerge`)
  * @property {((key: string) => Array<string>)|null} companions - The other keys of the store a fold of this key reads
@@ -148,6 +153,10 @@ export function scopedKeyMatcher(base) {
  *   what it holds in memory (a persisted record with the same `merge`), so a pull may replace the stored copy
  *   under a running page: the keys are not latched and the pull asks for no reload on their account. Opt-in,
  *   and only for a record whose in-memory copy is never written back over storage unfolded
+ * @param {(key: string) => boolean} [options.livePullSafe] - Asked per key as a pull writes it, and again once it has
+ *   landed: whether this page holds nothing of that key (another character's record) and every later write of it folds
+ *   what is stored, so it needs no latch and no reload. Only a pull asks; a backup restore and a repair are rollbacks
+ *   and latch the key whatever this says
  * @param {(key: string, value: *) => Record<string, *>|null} [options.split] - A retired key its owner migrates
  *   into other keys and then deletes: given the key and a value, the keys (each owned by a registered merge) and
  *   values the migration would write, or null when it cannot say. Sync then carries those instead of the retired
@@ -175,6 +184,7 @@ export function registerSyncMerge({
     label,
     capsLocally = false,
     liveSafe = false,
+    livePullSafe,
     split,
     sameAs,
     companions,
@@ -223,6 +233,7 @@ export function registerSyncMerge({
         label: label || key || base || prefix || store,
         capsLocally: capsLocally === true,
         liveSafe: liveSafe === true,
+        livePullSafe: typeof livePullSafe === 'function' ? livePullSafe : null,
         split: typeof split === 'function' ? split : null,
         sameAs: typeof sameAs === 'function' ? sameAs : null,
         companions: typeof companions === 'function' ? companions : null,
@@ -329,7 +340,7 @@ function isSettingsMapKey(store, key) {
 
 /**
  * Whether a sync PULL may replace a key under a running page without latching it: a registered `liveSafe`
- * record, or a settings map or its stamps.
+ * record, a key its registration answers for (`livePullSafe`), or a settings map or its stamps.
  *
  * The settings maps have no registered merge (a pull folds them per setting before any registry lookup, in
  * `foldSettingsMap`), so they cannot be `liveSafe` registrations. They are safe for a pull anyway: every save
@@ -343,7 +354,8 @@ function isSettingsMapKey(store, key) {
  * @returns {boolean} True when a pull may write the key without latching it
  */
 export function isLivePullSafeKey(store, key) {
-    return isLiveSafeKey(store, key) || isSettingsMapKey(store, key);
+    if (isLiveSafeKey(store, key) || isSettingsMapKey(store, key)) return true;
+    return mergeForKey(store, key)?.livePullSafe?.(key) === true;
 }
 
 /** @type {Set<(written: Record<string, Array<string>>, deleted?: Record<string, Array<string>>) => (void|Promise<void>)>} */

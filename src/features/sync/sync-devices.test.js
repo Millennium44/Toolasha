@@ -9,6 +9,7 @@ import {
     MAX_DEVICES,
     allDevicesAtLeast,
     compareVersions,
+    gistCleanable,
     stampDevices,
     withoutDevices,
 } from './sync-devices.js';
@@ -134,6 +135,27 @@ describe('compareVersions', () => {
         expect(compareVersions('3.96.9', '3.97.0')).toBeLessThan(0);
         expect(compareVersions(null, '3.97.0')).toBeNull();
         expect(compareVersions('3.97.0-beta', '3.97.0')).toBeNull();
+    });
+});
+
+describe('gistCleanable', () => {
+    const NEW = '3.110.1';
+    const record = (builds, days = 8, extra = {}) => ({
+        devices: Object.fromEntries(builds.map((build, i) => [`d${i}`, { build, seenAt: iso(T0 + days * DAY - i) }])),
+        devicesSince: iso(T0),
+        ...extra,
+    });
+
+    test.each([
+        ['every device new for a week', record([NEW, '3.111.0', '4.0.0']), true],
+        ['one device on 3.110.0', record([NEW, '3.110.0', NEW]), false],
+        ['a build it cannot read', record([NEW, null]), false],
+        ['a record younger than a week', record([NEW, NEW], 6), false],
+        ['no record: an older build wrote last', { toolashaSync: 1 }, false],
+        ['a record put back by an older build', record([NEW], 8, { basedOn: 'v3', devicesBasedOn: 'v1' }), false],
+        ['no manifest', null, false],
+    ])('%s', (_name, manifest, expected) => {
+        expect(gistCleanable(manifest)).toBe(expected);
     });
 });
 

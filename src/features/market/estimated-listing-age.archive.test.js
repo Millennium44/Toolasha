@@ -757,6 +757,25 @@ describe('the sync fold no longer drops a row this device has not archived', () 
         expect(ids(registration.merge(gist, local, { forUpload: true }))).toEqual([RECENT.id]);
     });
 
+    test('an upload keeps the higher fill count, whichever side holds it: the gist cleans the trade ledger by it', () => {
+        const registration = mergeForKey('marketListings', LOG_KEY);
+        const low = { ...RECENT, status: 'filled', orderQuantity: 12, filledQuantity: 4 };
+        const high = { ...low, filledQuantity: 12 };
+
+        for (const [base, incoming] of [
+            [low, high],
+            [high, low],
+        ]) {
+            const merged = registration.merge(stored([base]), stored([incoming]), { forUpload: true });
+            expect(merged.map((row) => row.filledQuantity)).toEqual([12]);
+        }
+        // This device's newer listing puts the high row outside its own window; the gist still holds the low one
+        const oldLow = { ...low, id: SAMPLE[0].id, timestamp: SAMPLE[0].timestamp };
+        const oldHigh = { ...oldLow, filledQuantity: 12 };
+        const merged = registration.merge(stored([oldHigh, RECENT]), stored([oldLow]), { forUpload: true });
+        expect(merged.find((row) => row.id === oldLow.id).filledQuantity).toBe(12);
+    });
+
     test('an old but active row is carried both ways', () => {
         const active = { ...SAMPLE[3], status: 'active' };
         expect(ids(mergeListingLogsForSync([active, RECENT], [RECENT], { forUpload: true }))).toEqual([

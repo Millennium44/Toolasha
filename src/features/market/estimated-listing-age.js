@@ -648,14 +648,25 @@ function retainedSide(log) {
  * upload sheds from both sides, because it builds the gist's copy and leaves this
  * device's stored log alone. The gist still sheds what every device has retired,
  * as before, and a pull of a log the gist has already shed from changes nothing.
+ *
+ * An upload keeps, of an id both sides hold, the copy that is further along, as a pull does: the gist's log is the
+ * evidence the trade ledger is cleaned by, so a higher count any device holds must reach it (`trade-ledger-store.js`).
+ * A row this device's own window lets go of still goes up while the gist holds that listing, for the same reason.
  * @param {Array<Object>} local - This device's log
  * @param {Array<Object>} incoming - The other side's log
  * @param {{forUpload?: boolean}} [context] - Set when the fold builds an upload
  * @returns {Array<Object>} Merged, sorted by id
  */
 function mergeListingLogsForSync(local, incoming, context) {
-    const forUpload = context?.forUpload === true;
-    return mergeListingLogs(forUpload ? retainedSide(local) : local, retainedSide(incoming));
+    if (context?.forUpload === true && Array.isArray(local) && Array.isArray(incoming)) {
+        const sent = new Set(retainedSide(local));
+        const inGist = new Set(retainedSide(incoming).map((entry) => entry?.id));
+        return mergeListingLogsForPull(
+            local.filter((entry) => sent.has(entry) || inGist.has(entry?.id)),
+            incoming
+        );
+    }
+    return mergeListingLogs(local, retainedSide(incoming));
 }
 
 /**

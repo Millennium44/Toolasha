@@ -1410,6 +1410,11 @@ async function importStores(payload, options, mark = { id: null }) {
                 writtenValues[storeName] = count === want ? writeReport.values : {};
                 for (const key of writeReport.failedFolds) foldFailed.push({ store: storeName, key });
             }
+            // A key left open because this page held nothing of it may be one it holds by now: a character switch
+            // during the write can have read that character's records before it landed
+            if (options.liveSafeMerge) {
+                for (const key of Object.keys(writes)) if (!isLivePullSafeKey(storeName, key)) latch.add(key);
+            }
 
             // One key the store refuses aborts the whole transaction and takes
             // every healthy key with it, so a shortfall is not "most of it

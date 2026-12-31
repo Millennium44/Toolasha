@@ -766,6 +766,40 @@ describe('importEverything reports what did not land', () => {
         }
     });
 
+    test('a key this page holds nothing of is unlatched on a pull only, and latched if a switch loads it mid-write', async () => {
+        const { registerSyncMerge } = await import('./sync-merge-registry.js');
+        const storage = (await import('../core/storage.js')).default;
+        let onScreen = 'c1';
+        const unregister = registerSyncMerge({
+            store: 'perChar',
+            prefix: 'dayRec_',
+            merge: (a) => a,
+            label: 'Per character',
+            livePullSafe: (key) => !key.startsWith(`dayRec_${onScreen}_`),
+        });
+        const keysOf = (result) => (result.latchedKeys || []).map((entry) => entry.key).sort();
+        const putAll = storage.putAll.getMockImplementation();
+        try {
+            const payload = await exportEverything();
+            payload.stores = { perChar: { dayRec_c1_1: [1], dayRec_c2_1: [2] } };
+            db.set('perChar', new Map());
+
+            expect(keysOf(await importEverything(payload, { liveSafeMerge: true }))).toEqual(['dayRec_c1_1']);
+            expect(keysOf(await importEverything(payload))).toEqual(['dayRec_c1_1', 'dayRec_c2_1']);
+
+            storage.putAll.mockImplementationOnce(async (...args) => {
+                onScreen = 'c2';
+                return putAll(...args);
+            });
+            expect(keysOf(await importEverything(payload, { liveSafeMerge: true }))).toEqual([
+                'dayRec_c1_1',
+                'dayRec_c2_1',
+            ]);
+        } finally {
+            unregister();
+        }
+    });
+
     test('a pull leaves the settings maps and their stamps unlatched; a restore and other keys still latch', async () => {
         const storage = (await import('../core/storage.js')).default;
         const payload = await exportEverything();

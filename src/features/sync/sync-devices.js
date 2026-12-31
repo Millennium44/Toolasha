@@ -40,6 +40,19 @@ export const SPLIT_READABLE_FROM = '3.97.0';
  */
 export const DEVICE_SEEN_WINDOW_MS = 60 * 24 * 60 * 60 * 1000;
 
+/**
+ * The first build whose uploads leave a trade-ledger row out when the gist's own listing log proves it was recorded
+ * twice. 3.110.0 uploads the plain union, so it would put back every row a newer build took out
+ */
+export const LEDGER_CLEAN_FROM = '3.110.1';
+
+/**
+ * How long the record must have run before {@link gistCleanable} answers yes. Short, unlike the layout's window: a
+ * build that stamps (3.98.0 on) shows itself with its first write and closes the gate again, so an old device that was
+ * quiet for longer costs one round of uploads, not a gist it cannot read
+ */
+export const LEDGER_CLEAN_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+
 /** At most this many devices are kept; past it the oldest go and the record starts its window again */
 export const MAX_DEVICES = 16;
 
@@ -193,7 +206,31 @@ export function allDevicesAtLeast(manifest, version, { now = null, windowMs = DE
     });
 }
 
+/**
+ * Whether an upload may take rows out of the gist that its own evidence proves were recorded twice: every device in
+ * the record is on {@link LEDGER_CLEAN_FROM} or newer, over an unbroken {@link LEDGER_CLEAN_WINDOW_MS}.
+ *
+ * Judged at the newest write the record names, which is GitHub's time too and never later than now, so a gist nobody
+ * wrote for a while only reads younger than it is.
+ * @param {Object|null|undefined} manifest - The gist's manifest
+ * @returns {boolean} True when no device known to write it would put the rows back
+ */
+export function gistCleanable(manifest) {
+    if (!recordIntact(manifest)) return false;
+    const seen = Object.values(manifest.devices)
+        .map((entry) => timeOf(entry?.seenAt))
+        .filter(Number.isFinite);
+    if (seen.length === 0) return false;
+    return allDevicesAtLeast(manifest, LEDGER_CLEAN_FROM, {
+        now: Math.max(...seen),
+        windowMs: LEDGER_CLEAN_WINDOW_MS,
+    });
+}
+
 export default {
+    LEDGER_CLEAN_FROM,
+    LEDGER_CLEAN_WINDOW_MS,
+    gistCleanable,
     DEVICE_SEEN_WINDOW_MS,
     MAX_DEVICES,
     SPLIT_READABLE_FROM,

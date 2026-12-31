@@ -465,18 +465,139 @@ registerSyncMerge({
     label: 'Trade ledger fills',
     split: splitSingleKey,
 });
+/**
+ * What one upload works out about each character's doubled rows, by the upload's own pair of sides: every day record
+ * of a character is folded with the same pair, and a listing's fills can span days.
+ * @type {WeakMap<Array<Object>, Map<string, Set<string>>>}
+ */
+const uploadDoubles = new WeakMap();
+
+/**
+ * The rows of one character that the gist proves were recorded twice, by {@link fillKey}.
+ *
+ * The proof is a finished listing's own fill count, and it has to be in the gist: a log or archive row there that the
+ * game stamped `filled` (never one an import stamped). A device judging by a count only it holds would take out rows
+ * the next device puts back, for ever. The count is raised to the highest one either side holds for the listing,
+ * whatever its status, so a stale copy cannot cut a fill another device saw; the log, the archive and the baselines
+ * all keep the higher copy on an upload, so that count is in the gist from then on.
+ *
+ * Judged over both sides' days together, and only whole rows are named: the repair's earliest fills up to the count
+ * stand, and so does a row the count falls inside. A listing with one row, or at or under its count, names nothing.
+ * @param {[Object<string, *>, Object<string, *>]} sides - This device's keys in the store, then the gist's
+ * @param {string} charId - Whose rows
+ * @returns {Set<string>} The rows' keys
+ */
+function doubledRows(sides, charId) {
+    const dayRecords = `${RECORD_PREFIX}_${charId}_`;
+    const byListing = new Map();
+    const seen = new Set();
+    for (const side of sides) {
+        for (const [key, value] of Object.entries(side || {})) {
+            if (!key.startsWith(dayRecords) || !Array.isArray(value)) continue;
+            for (const row of value) {
+                if (!row?.itemHrid || !Number.isFinite(row.listingId) || seen.has(fillKey(row))) continue;
+                seen.add(fillKey(row));
+                if (byListing.has(row.listingId)) byListing.get(row.listingId).push(row);
+                else byListing.set(row.listingId, [row]);
+            }
+        }
+    }
+    for (const [id, rows] of byListing) if (rows.length < 2) byListing.delete(id);
+    const doubled = new Set();
+    if (byListing.size === 0) return doubled;
+
+    const proven = new Map();
+    const highest = new Map();
+    const raise = (into, id, filled) => {
+        const count = Number(filled);
+        if (byListing.has(id) && count > 0 && !(into.get(id) >= count)) into.set(id, count);
+    };
+    const logKey = charKey(LISTING_LOG_BASE, charId);
+    const statesKey = charKey(STATE_BASE, charId);
+    const archiveMonths = `${ARCHIVE_PREFIX}_${charId}_`;
+    sides.forEach((side, index) => {
+        for (const [key, value] of Object.entries(side || {})) {
+            if (key === statesKey) {
+                for (const [id, entry] of Object.entries(value || {})) {
+                    raise(highest, Number(id), entry?.filledQuantity);
+                }
+            } else if ((key === logKey || key.startsWith(archiveMonths)) && Array.isArray(value)) {
+                for (const row of value) {
+                    const id = Number(row?.id);
+                    raise(highest, id, row?.filledQuantity);
+                    const imported = row?.importedAt !== undefined && row?.importedAt !== null;
+                    if (index === 1 && row?.status === TRUSTED_LOG_STATUS && !imported) {
+                        raise(proven, id, row.filledQuantity);
+                    }
+                }
+            }
+        }
+    });
+
+    const caps = new Map([...proven.keys()].map((id) => [id, highest.get(id)]));
+    const judged = [...caps.keys()].flatMap((id) => byListing.get(id));
+    const { records, repairedIds } = repairOverRecorded(judged, caps);
+    const kept = new Set(records.map(fillKey));
+    const trimmedAt = new Set(records.filter((row) => row.trimmed).map(trimStamp));
+    const trimmedBefore = new Set(judged.filter((row) => row.trimmed).map(trimStamp));
+    for (const row of judged) {
+        if (!repairedIds.has(row.listingId) || kept.has(fillKey(row))) continue;
+        // The count falls inside this row and no device has cut it yet: a cut row is the load repair's to make
+        if (trimmedAt.has(trimStamp(row)) && !trimmedBefore.has(trimStamp(row))) continue;
+        doubled.add(fillKey(row));
+    }
+    return doubled;
+}
+
+/**
+ * The fold an upload applies to one day record: the union, less rows the gist proves doubled (see {@link doubledRows}).
+ *
+ * This device's own such rows are never sent. Those the gist already holds leave it only with `context.cleanGist`:
+ * 3.110.0 and older upload the plain union and would put them back, and this device would take them out again, for
+ * ever. A day only one side holds is not folded at all: it goes up whole, and a later upload judges it. Without the
+ * upload's sides (a write-time or legacy fold) it is the plain union.
+ * @param {Array<Object>} base - One copy
+ * @param {Array<Object>} fresh - The other
+ * @param {{key?: string, sides?: [Object, Object], cleanGist?: boolean}} [context] - The upload's fold context
+ * @returns {Array<Object>} The day record the gist should hold
+ */
+function mergeDayForSync(base, fresh, context) {
+    const union = mergeRecords(base, fresh);
+    const charId = DAY_RECORD_RE.exec(context?.key ?? '')?.[1];
+    if (!charId || context.forUpload !== true || !Array.isArray(context.sides)) return union;
+    try {
+        let byChar = uploadDoubles.get(context.sides);
+        if (!byChar) uploadDoubles.set(context.sides, (byChar = new Map()));
+        if (!byChar.has(charId)) byChar.set(charId, doubledRows(context.sides, charId));
+        const doubled = byChar.get(charId);
+        if (doubled.size === 0) return union;
+        const inGist = context.sides[1]?.[context.key];
+        const stays = new Set(context.cleanGist || !Array.isArray(inGist) ? [] : inGist.filter(Boolean).map(fillKey));
+        return union.filter((row) => !doubled.has(fillKey(row)) || stays.has(fillKey(row)));
+    } catch (error) {
+        console.error('[TradeLedger] Could not judge a day for upload; keeping the union:', error);
+        return union;
+    }
+}
+
 /*
  * A pull folds a day record through the store's `_foldPulledDay`, not the plain union: the over-recorded repair
  * cuts doubled fills on load and leaves no tombstone, so the union with a gist that still holds them brought the
- * cut rows back on every pull, wrote the day, latched it and asked for a reload that cut them again. Uploads keep
- * the plain union (`merge`): the gist is every device's copy, and this device's cut is not another device's to
- * inherit.
+ * cut rows back on every pull, wrote the day, latched it and asked for a reload that cut them again. An upload folds
+ * through `mergeDayForSync`, which judges by what the gist itself proves rather than by this device's cut.
+ *
+ * A pull does not latch another character's day: this page holds none of its rows, every write of a day record folds
+ * what is stored inside its own transaction, and that character's page reads storage when it opens.
  */
 registerSyncMerge({
     store: LEDGER_STORE,
     prefix: `${RECORD_PREFIX}_`,
-    merge: mergeRecords,
+    merge: (base, fresh, context) => mergeDayForSync(base, fresh, context),
+    wantsContext: true,
+    // Nothing beside the key has to be read on a pull; naming none is what asks for `key` and `sides`
+    companions: () => [],
     pull: (local, incoming, context) => tradeLedgerStore._foldPulledDay(local, incoming, context),
+    livePullSafe: (key) => tradeLedgerStore._holdsNothingOf(key),
     label: 'Trade ledger fills (daily)',
 });
 registerSyncMerge({
@@ -650,6 +771,22 @@ class TradeLedgerStore {
         const owner = this.isLoaded ? this._loadedFor : null;
         if (!owner || owner === 'default') return null;
         return owner === ledgerCharId() ? null : owner;
+    }
+
+    /**
+     * Whether a day record belongs to a character this page neither shows nor holds in memory.
+     *
+     * Rows still waiting for storage (`_unsavedFills`) do not count: their write folds into whatever is stored when it
+     * lands, and never waited for a latch. Before a login names a character every day might be the one about to load.
+     * @param {string} key - Storage key
+     * @returns {boolean} True when nothing here could be behind the stored copy
+     * @private
+     */
+    _holdsNothingOf(key) {
+        const charId = DAY_RECORD_RE.exec(key)?.[1];
+        const current = dataManager.getCurrentCharacterId();
+        if (!charId || !current) return false;
+        return charId !== String(current) && charId !== String(this._loadedFor);
     }
 
     /**
