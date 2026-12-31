@@ -131,6 +131,10 @@ export function walkStepFor(node) {
     if (isCraft && !(node.actionsNeeded > 0)) return null;
 
     return {
+        // The item this craft upgrades: the game drops a press for it unless it is in the bag
+        upgradeItemHrid: isCraft
+            ? dataManager.getInitClientData?.()?.actionDetailMap?.[node.actionHrid]?.upgradeItemHrid || null
+            : null,
         key: isCraft ? `craft:${node.actionHrid}` : `buy:${node.itemHrid}`,
         kind: isCraft ? 'craft' : 'buy',
         itemHrid: node.itemHrid,
@@ -319,6 +323,36 @@ async function forgetStripPosition() {
     } catch (error) {
         console.error('[CraftingPlanWalk] Forgetting the bar position failed:', error);
     }
+}
+
+/**
+ * How many of a craft step's upgrade item the bag is still missing: one per action.
+ * @param {Object} step
+ * @returns {number} 0 when nothing is missing
+ */
+function upgradeShort(step) {
+    if (step.kind !== 'craft' || !step.upgradeItemHrid) return 0;
+    return Math.max(0, step.actions - getInventoryCount(step.upgradeItemHrid));
+}
+
+/**
+ * The line a craft step shows while its upgrade item is not all in the bag.
+ * @param {Object} step
+ * @returns {string}
+ */
+function waitingLine(step) {
+    const short = upgradeShort(step);
+    const name = dataManager.getItemDetails?.(step.upgradeItemHrid)?.name || step.upgradeItemHrid.split('/').pop();
+    const actions = dataManager.getInitClientData?.()?.actionDetailMap;
+    const coming = (dataManager.getCurrentActions?.() || []).some((row) =>
+        actions?.[row.actionHrid]?.outputItems?.some((output) => output.itemHrid === step.upgradeItemHrid)
+    );
+    const held = step.actions - short;
+    const amount = `${formatWithSeparator(short)} ${held > 0 ? 'more ' : ''}${name}`;
+    const have = held > 0 ? ` (${formatWithSeparator(held)} of ${formatWithSeparator(step.actions)} held)` : '';
+    return coming
+        ? `Waiting for ${amount}${have}, still being made`
+        : `Missing ${amount}${have}: nothing queued makes it. Skip to go on`;
 }
 
 /** Human wording for one step, e.g. `craft 40 Rough Leather`. */
@@ -619,6 +653,7 @@ class CraftingPlanWalk {
         // A step starts unfinished and unwarned, whatever a previous walk of the same object left behind
         step.done = false;
         step.warn = '';
+        step.waiting = false;
         step.getVerb = undefined;
         step.sourceActionHrid = null;
 
@@ -642,32 +677,45 @@ class CraftingPlanWalk {
             // Snapshotted before the player can press anything: only an action
             // id this step did not start with is their press on this step
             this.queuedBefore = this._queuedIdsFor(step.actionHrid, step.requiresItemHrid);
-            let opened = false;
-            if (step.requiresItemHrid && step.alchemyType) {
-                // Alchemy is one action for every item: the game's own item-menu handler opens it with the item
-                // already in the slot (when it is in the bag), and the tab is then chosen by position. Both are
-                // navigation; the press that queues the row stays the player's.
-                step.itemSelected = false;
-                step.itemAbsent = getInventoryCount(step.requiresItemHrid) <= 0;
-                step.slotNote = '';
-                step.warn = '';
-                // An item that is not in the bag cannot be offered by the game: only the action is opened, and
-                // the item is chosen as soon as it arrives
-                if (!step.itemAbsent) {
-                    opened = navigateToAlchemyItem(step.requiresItemHrid, step.alchemyType).opened;
-                    if (opened) this._selectTab(step);
-                }
-                this._watchAlchemyItem(step, opened);
-            }
-            if (!opened && !navigateToAction(step.actionHrid)) {
-                this.stop('The game could not be opened on the next step.');
-                return;
-            }
-            this._prefillSoon(step);
+            // Nothing is opened or typed while the upgrade item is not in the bag: a press then queues nothing
+            if (upgradeShort(step) > 0) step.waiting = true;
+            else if (!this._openCraft(step)) return;
         }
 
         this._armIdleTimeout();
         this._render();
+    }
+
+    /**
+     * Open a craft step's action and type its count.
+     * @param {Object} step
+     * @returns {boolean} False when the game could not be opened and the walk ended
+     * @private
+     */
+    _openCraft(step) {
+        let opened = false;
+        if (step.requiresItemHrid && step.alchemyType) {
+            // Alchemy is one action for every item: the game's own item-menu handler opens it with the item
+            // already in the slot (when it is in the bag), and the tab is then chosen by position. Both are
+            // navigation; the press that queues the row stays the player's.
+            step.itemSelected = false;
+            step.itemAbsent = getInventoryCount(step.requiresItemHrid) <= 0;
+            step.slotNote = '';
+            step.warn = '';
+            // An item that is not in the bag cannot be offered by the game: only the action is opened, and
+            // the item is chosen as soon as it arrives
+            if (!step.itemAbsent) {
+                opened = navigateToAlchemyItem(step.requiresItemHrid, step.alchemyType).opened;
+                if (opened) this._selectTab(step);
+            }
+            this._watchAlchemyItem(step, opened);
+        }
+        if (!opened && !navigateToAction(step.actionHrid)) {
+            this.stop('The game could not be opened on the next step.');
+            return false;
+        }
+        this._prefillSoon(step);
+        return true;
     }
 
     /**
@@ -930,6 +978,8 @@ class CraftingPlanWalk {
             (!step.requiresItemHrid || parseItemHash(row.primaryItemHash).itemHrid === step.requiresItemHrid);
         const added = rows.find(isThisStep);
         if (!added) {
+            // What the queue will make may have changed
+            if (step.waiting) this._render();
             // A row for this action but another item is not this step's press; say what happened
             const other = rows.find(
                 (row) =>
@@ -1008,6 +1058,16 @@ class CraftingPlanWalk {
     _onItemsUpdated() {
         const step = this.currentStep();
         if (step?.alchemyType && step.itemAbsent) this._alchemyTickNow?.();
+        // The upgrade item has arrived (or more of it): a waiting craft opens by itself
+        if (step?.waiting && !step.done) {
+            if (upgradeShort(step) === 0) {
+                step.waiting = false;
+                if (!this._openCraft(step)) return;
+                this._armIdleTimeout();
+            }
+            this._render();
+            return;
+        }
         if (!step || step.kind !== 'buy' || step.done) return;
         if (getInventoryCount(step.itemHrid) < this.buyTarget) return;
         this._finishStep(step);
@@ -1033,7 +1093,9 @@ class CraftingPlanWalk {
     _armIdleTimeout() {
         this.timerRegistry.scheduleTimeout(() => {
             // A long craft is not a player who walked away: the walk waits for the queue before counting again
-            if (this._hasStepQueued()) this._armIdleTimeout();
+            const current = this.steps[this.index];
+            const waitingOnQueue = current?.waiting && waitingLine(current).startsWith('Waiting');
+            if (waitingOnQueue || this._hasStepQueued()) this._armIdleTimeout();
             else this.stop('The walk ended after a long wait on one step.');
         }, IDLE_TIMEOUT_MS);
     }
@@ -1232,7 +1294,10 @@ class CraftingPlanWalk {
         const step = this.steps[this.index];
         const strip = this._strip();
         strip.querySelector('[data-role="label"]').textContent =
-            `${step.lead ? `${step.lead} ` : ''}Step ${this.index + 1} of ${this.steps.length}: ${stepLabel(step)}`;
+            `${step.lead ? `${step.lead} ` : ''}Step ${this.index + 1} of ${this.steps.length}: ` +
+            (step.waiting && !step.done
+                ? `${waitingLine(step)} (then craft ${formatWithSeparator(step.count)} ${step.itemName})`
+                : stepLabel(step));
         strip.querySelector('[data-role="skip"]').hidden = false;
         strip.querySelector('[data-role="next"]').hidden = !step.done;
         strip.querySelector('[data-role="stop"]').textContent = 'Stop';
