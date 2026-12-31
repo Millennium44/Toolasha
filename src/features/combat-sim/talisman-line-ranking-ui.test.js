@@ -575,7 +575,7 @@ describe('Improve mine', () => {
     test('options by value per orb, and Aim for this hands the target to the reroll advisor', async () => {
         mocks.owned = [armorTalisman(42, { slotIndex: 2 })];
         const aimAt = vi.fn(() => true);
-        globalThis.window.Toolasha = { UI: { talismanRerollAdvisor: { aimAt } } };
+        globalThis.window.Toolasha = { Guild: { talismanRerollAdvisor: { aimAt } } };
         await run();
         await improve();
         const box = q('improve').textContent;
@@ -594,7 +594,7 @@ describe('Improve mine', () => {
     test('Aim for any K hands a pool with K and required marks, and says what it sent', async () => {
         mocks.owned = [armorTalisman(42, { slotIndex: 2 })];
         const aimAt = vi.fn(() => true);
-        globalThis.window.Toolasha = { UI: { talismanRerollAdvisor: { aimAt } } };
+        globalThis.window.Toolasha = { Guild: { talismanRerollAdvisor: { aimAt } } };
         await run();
         await improve();
         const button = q('improve').querySelector('[data-role="aim-any"]');
@@ -617,7 +617,7 @@ describe('Improve mine', () => {
         await improve();
         q('improve').querySelector('[data-role="aim-any"]').click();
         expect(q('improve').textContent).toContain('reroll advisor is not running');
-        globalThis.window.Toolasha = { UI: { talismanRerollAdvisor: { initialized: true, aimAt: () => false } } };
+        globalThis.window.Toolasha = { Guild: { talismanRerollAdvisor: { initialized: true, aimAt: () => false } } };
         q('improve').querySelector('[data-role="aim-any"]').click();
         expect(q('improve').textContent).toContain('did not take it');
     });
@@ -706,7 +706,7 @@ describe('Improve mine: progress, a second press, the window', () => {
     test('Aim for this opens that talisman in the game window when the Talismans panel is on the page', async () => {
         mocks.owned = [armorTalisman(42)];
         const aimAt = vi.fn(() => true);
-        globalThis.window.Toolasha = { UI: { talismanRerollAdvisor: { aimAt } } };
+        globalThis.window.Toolasha = { Guild: { talismanRerollAdvisor: { aimAt } } };
         const panelEl = document.createElement('div');
         panelEl.className = 'TalismansPanel_talismansPanel__gLgnr';
         document.body.appendChild(panelEl);
@@ -755,7 +755,7 @@ describe('review round', () => {
     test('options from before a character switch are never aimed', async () => {
         mocks.owned = [armorTalisman(42)];
         const aimAt = vi.fn(() => true);
-        globalThis.window.Toolasha = { UI: { talismanRerollAdvisor: { aimAt } } };
+        globalThis.window.Toolasha = { Guild: { talismanRerollAdvisor: { aimAt } } };
         await run();
         await section._onImprove();
         mocks.characterId = 'c2';
@@ -766,7 +766,7 @@ describe('review round', () => {
 
     test('the advisor refusing a talisman is said as such', async () => {
         mocks.owned = [armorTalisman(42)];
-        globalThis.window.Toolasha = { UI: { talismanRerollAdvisor: { initialized: true, aimAt: () => false } } };
+        globalThis.window.Toolasha = { Guild: { talismanRerollAdvisor: { initialized: true, aimAt: () => false } } };
         await run();
         await section._onImprove();
         q('improve').querySelector('[data-role="aim"]').click();
@@ -775,7 +775,7 @@ describe('review round', () => {
 
     test("a Talismans panel listing another character's talismans is never steered", async () => {
         mocks.owned = [armorTalisman(42)];
-        globalThis.window.Toolasha = { UI: { talismanRerollAdvisor: { aimAt: () => true } } };
+        globalThis.window.Toolasha = { Guild: { talismanRerollAdvisor: { aimAt: () => true } } };
         const panelEl = document.createElement('div');
         panelEl.className = 'TalismansPanel_talismansPanel__x';
         document.body.appendChild(panelEl);
