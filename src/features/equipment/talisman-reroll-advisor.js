@@ -109,8 +109,10 @@ export const ADVISOR_HELP = [
         'line stays locked through an add (checked live), and Do ' +
         'next step never presses the add: do it in the game window. ' +
         'The Core advisor (Combat Sim Upgrade tab, Skilling Optimizer Talismans) values the next line of a worn talisman against its cores.',
-    'Each orb is weighed at the cheaper of buying and crafting it (crafting beats a listing only when you have the ' +
-        'level; your own price always wins), or by the game item value when some orb has neither; a coin ' +
+    'Each orb and core is weighed at the cheaper of buying and crafting it (crafting beats a listing only when you ' +
+        'have the level; your own price always wins). Buying follows your Buy price setting, but a buy offer under ' +
+        'half of what buying or crafting costs right away is not used: the sell offer is. An ingredient nobody sells ' +
+        'counts at its usual price. Orbs are weighed by the game item value when some orb has no price at all; a coin ' +
         'cost is shown only when every orb (and core) the strategy uses has a price. Cores are weighed only ' +
         'on the market scale.',
     'Do next step does one game action per click (choosing the orb in the picker first when needed) and then waits ' +
@@ -170,8 +172,34 @@ function formatHeld(value) {
 }
 
 /**
+ * Which side of the market the coin figure stands on, and what in it is an estimate.
+ * @param {Object} result - {crafted, estimated, belowAsk}
+ * @param {Object<string, number>} counts - Expected orbs and cores by hrid
+ * @param {Function} item - (hrid) => name
+ * @returns {string[]}
+ */
+function priceNotes(result, counts, item) {
+    const used = (list) => (list || []).filter((hrid) => counts[hrid] > 0);
+    const notes = [];
+    const below = used(result.belowAsk);
+    const bought = Object.keys(counts).some((hrid) => counts[hrid] > 0 && !(result.crafted || []).includes(hrid));
+    if (below.length > 0) {
+        notes.push(
+            `Prices follow your Buy setting. Under the sell offers, so your orders must wait to fill: ${below.map(item).join(', ')}.`
+        );
+    } else if (bought) notes.push('Market prices here are sell offers: what buying right away costs.');
+    const guessed = used(result.estimated);
+    if (guessed.length > 0) {
+        notes.push(
+            `Estimated, since nobody sells one of the ingredients: ${guessed.map(item).join(', ')} (usual price used).`
+        );
+    }
+    return notes;
+}
+
+/**
  * The lines of text the panel shows for an advice (or a problem that could not be built).
- * @param {Object} result - {build, advice, scale, prices, crafted, mutationUsed}
+ * @param {Object} result - {build, advice, scale, prices, crafted, estimated, belowAsk, mutationUsed}
  * @param {Object} names - {item(hrid), modifier(hrid), lineCount}
  * @returns {{move: string, detail: string[]}}
  */
@@ -275,7 +303,7 @@ export function describeAdvice(result, names) {
     if (unpricedCores.length > 0) {
         detail.push(
             `Lines are added only where the target needs them: ${unpricedCores.map(item).join(', ')} ` +
-                "not priced on the orbs' scale (a market listing or your own price, with every orb priced), so not " +
+                "not priced on the orbs' scale (a market listing, a priced recipe or your own price, with every orb priced), so not " +
                 'weighed against orbs.'
         );
     }
@@ -317,6 +345,7 @@ export function describeAdvice(result, names) {
         else if (entries.some(([hrid]) => names.isCore?.(hrid))) {
             detail.push('No coin cost: not every orb or core used has a market listing or a priced recipe.');
         } else detail.push('No coin cost: not every orb used has a market listing or a priced recipe.');
+        if (coins !== null) detail.push(...priceNotes(result, counts, item));
         if (result.scale === 'market' && (result.crafted || []).length > 0) {
             detail.push(
                 `Craft these rather than buy (cheaper, or not listed): ${result.crafted.map(item).join(', ')}.`
@@ -930,12 +959,18 @@ class TalismanRerollAdvisor {
         const need = this.getNeed(talisman);
         this.syncNeedUi(talisman);
         const info = initData.talismanInfo;
-        const { weights: exactWeights, prices: orbPrices, scale, crafted } = orbWeights(info, initData.itemDetailMap);
+        const {
+            weights: exactWeights,
+            prices: orbPrices,
+            scale,
+            ...orbLists
+        } = orbWeights(info, initData.itemDetailMap);
         // Two significant figures: a market tick does not start a new solve
         const weights = roundWeights(exactWeights);
-        // Cores weigh against orbs only on the coin scale, at a live listing or the player's own price; any other
-        // core is unpriced (suggested, never weighed as free)
-        const cores = corePrices(info);
+        // Cores weigh against orbs only on the coin scale, at the cheaper of buying and crafting or the player's own
+        // price; any other core is unpriced (suggested, never weighed as free)
+        const { prices: cores, ...coreLists } = corePrices(info);
+        const both = (list) => [...orbLists[list], ...(scale === 'market' ? coreLists[list] : [])];
         const coreHrids = new Set(
             [info.createInputItemHrid, ...Object.values(info.addModifierInputMap || {}).map((i) => i?.itemHrid)].filter(
                 Boolean
@@ -961,7 +996,9 @@ class TalismanRerollAdvisor {
             advice: null,
             scale,
             prices,
-            crafted,
+            crafted: both('crafted'),
+            estimated: both('estimated'),
+            belowAsk: both('belowAsk'),
             reference: referenceOrb(info, weights),
             mutationUsed: true,
             gradeClamped: clamped.length > 0,

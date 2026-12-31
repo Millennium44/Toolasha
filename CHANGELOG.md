@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Talisman advice no longer trusts lowball buy offers
+
+With buying set to buy offers, one tiny offer could make a Binding Orb look 30 times cheaper than it is and steer the advice wrong. Such offers now give way to the sell offer or the crafting cost, and the panel says which prices its cost uses. Cores can be priced by crafting too, and an ingredient nobody sells counts at its usual price instead of hiding the whole cost.
+
 ### Small fixes on the craft panel, Bulk Sell and the gold panel
 
 - Picking another copy in a craft's upgrade slot, such as a +2 you hold, now updates Missing Mats, the Required and Missing lines and the cost at once.

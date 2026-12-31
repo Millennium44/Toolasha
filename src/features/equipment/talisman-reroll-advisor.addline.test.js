@@ -317,6 +317,23 @@ describe('describeAdvice for an add', () => {
         expect(text.detail).toContain('About 605.0K coins at market prices.');
     });
 
+    test.each([
+        ['bought at sell offers', {}, /sell offers: what buying right away costs/, /Buy setting|Estimated/],
+        [
+            'bought under them',
+            { belowAsk: [ADVANCED] },
+            /Buy setting.*wait to fill: Advanced Talisman Core\./,
+            /right away/,
+        ],
+        ['a guessed recipe', { crafted: [ADVANCED], estimated: [ADVANCED] }, /Estimated.*Advanced/, /right away/],
+        ['only an unused orb is under them', { belowAsk: ['/items/focus_orb'] }, /right away/, /Buy setting/],
+    ])('says which price the coins stand on: %s', (_, lists, shown, hidden) => {
+        const advice = { status: 'move', move: add, value: 1, counts: { [ADVANCED]: 1 } };
+        const text = describeAdvice({ build, scale: 'market', prices: { [ADVANCED]: 5000 }, advice, ...lists }, names);
+        expect(text.detail.join('\n')).toMatch(shown);
+        expect(text.detail.join('\n')).not.toMatch(hidden);
+    });
+
     test('a one-line locked talisman: keeping the lock is never shown as Infinity', () => {
         const text = describeAdvice(
             {

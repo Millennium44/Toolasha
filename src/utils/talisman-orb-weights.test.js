@@ -18,7 +18,7 @@ vi.mock('./market-data.js', () => ({
 }));
 vi.mock('./material-calculator.js', () => ({ calculateArtisanBonus: () => game.artisan }));
 
-const { orbWeights, coinCost, roundWeights } = await import('./talisman-orb-weights.js');
+const { corePrices, orbWeights, coinCost, roundWeights } = await import('./talisman-orb-weights.js');
 const { orbRecipeCost } = await import('./talisman-orb-recipe-cost.js');
 
 const RESHAPING = '/items/reshaping_orb';
@@ -257,5 +257,57 @@ describe('orb weights with recipe pricing', () => {
         game.inputPrices['/items/dragon_leather'] = 400;
         const after = roundWeights(orbWeights(TALISMAN_INFO, ORB_ITEMS, market(others)).weights);
         expect(after[RESHAPING]).not.toBe(before[RESHAPING]);
+    });
+
+    // A buy quote under the player's Buy: Bid setting, with the sell offer beside it
+    const BINDING = '/items/binding_orb';
+    const book = (quotes) => (hrid, options) => {
+        const { bid = 1000, ask = 1000, source = 'book' } = quotes[hrid] || {};
+        const price = options.mode === 'ask' ? ask : bid;
+        return price === null ? { price: null, source: null } : { price, source };
+    };
+
+    test.each([
+        ['a lowball bid gives way to the sell offer', { bid: 67, ask: 1992 }, 0, 100, 1992, [], []],
+        ['a lowball bid gives way to crafting when that is cheaper', { bid: 67, ask: 1992 }, 6, 100, 1300, ['c'], []],
+        ['a lowball bid without the level: the sell offer', { bid: 67, ask: 1992 }, 6, 99, 1992, [], []],
+        ['a lowball bid and no sell offer: crafting', { bid: 67, ask: null }, 6, 99, 1300, ['c'], []],
+        ['a fair bid stands, marked as under the sell offer', { bid: 1000, ask: 1992 }, 0, 100, 1000, [], ['b']],
+        ['a fair bid beside an absurd sell offer stands', { bid: 1000, ask: 40000 }, 6, 99, 1000, [], ['b']],
+        ['no bid at all: the sell offer', { bid: null, ask: 1992 }, 0, 100, 1992, [], []],
+        ['the own price is never refused', { bid: 67, ask: 67, source: 'custom' }, 6, 100, 67, [], []],
+    ])('%s', (_, quote, rune, level, price, crafted, belowAsk) => {
+        game.skills = [{ skillHrid: '/skills/crafting', level }];
+        const recipe = { ...upgradeRecipe('binding_orb', '/items/power_rune', 50) };
+        recipe.levelRequirement = { skillHrid: '/skills/crafting', level: 100 };
+        if (rune) game.actions['/actions/crafting/binding_orb'] = recipe;
+        game.inputPrices['/items/power_rune'] = rune;
+        const result = orbWeights(TALISMAN_INFO, ORB_ITEMS, book({ [BINDING]: quote }));
+        expect(result.scale).toBe('market');
+        expect(result.prices[BINDING]).toBe(price);
+        expect(result.crafted).toEqual(crafted.map(() => BINDING));
+        expect(result.belowAsk).toEqual(belowAsk.map(() => BINDING));
+    });
+
+    test('an ingredient nobody sells counts at its usual price, only for an orb with no other price', () => {
+        game.inputPrices['/items/dragon_leather'] = { value: 40, source: 'value' };
+        const result = orbWeights(TALISMAN_INFO, ORB_ITEMS, market(others));
+        expect(result).toMatchObject({ scale: 'market', crafted: [RESHAPING], estimated: [RESHAPING] });
+        expect(result.prices[RESHAPING]).toBe(1000);
+        game.inputPrices['/items/ancient_lumber'] = 1;
+        const listed = orbWeights(TALISMAN_INFO, ORB_ITEMS, market(ORBS));
+        expect(listed).toMatchObject({ crafted: [], estimated: [] });
+    });
+
+    test('an unlisted core is priced by its recipe, through the core below it', () => {
+        const core = (name, up) => ({
+            upgradeItemHrid: up,
+            inputItems: [{ itemHrid: '/items/ancient_lumber', count: 200 }],
+            outputItems: [{ itemHrid: `/items/${name}_talisman_core`, count: 1 }],
+        });
+        game.actions.a = core('basic', '');
+        game.actions.b = core('advanced', '/items/basic_talisman_core');
+        const cores = corePrices(TALISMAN_INFO, market([]));
+        expect(cores.prices).toEqual({ '/items/basic_talisman_core': 2000, '/items/advanced_talisman_core': 4000 });
     });
 });

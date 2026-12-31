@@ -5,7 +5,8 @@
  * price. Inputs are priced at their buy-side market quote (as the orbs are) and the artisan tea reduction is applied the way
  * refined-item-cost.js does. Essence and rare-crate drops and crafting time are ignored.
  *
- * Never a partial sum: an input with no price (or only an estimate) means the orb has no recipe price.
+ * Never a partial sum: an input with no price means the orb has no recipe price. An input with only an estimate counts
+ * as unpriced unless the caller asks for estimates.
  */
 
 import dataManager from '../core/data-manager.js';
@@ -37,23 +38,59 @@ export function findActionsOutputting(itemHrid) {
     return actionsByOutput.get(itemHrid) || [];
 }
 
+/** A buy price under this share of what the item costs right away is a lowball offer: nobody sells into it */
+export const LOWBALL_SHARE = 0.5;
+
+/** A quote's price when a live listing or the player's own price set it, else null */
+const realPrice = (quote) =>
+    quote && (quote.source === 'book' || quote.source === 'custom') && quote.price > 0 ? quote.price : null;
+
 /**
- * A recipe input's buy-side market price, read the same way `orbWeights` reads the orbs (`marketQuote: true`,
- * only a live listing or the player's own override), so crafted orbs and market orbs share one scale. A vendor,
- * coinify or other liquidation value (an Iron Cow's valuation) and any estimate are not market prices.
+ * What an item is bought at on the market: the buy quote of the player's pricing mode, and the sell offer beside it.
+ * Only a live listing or the player's own price counts. A vendor, coinify or other liquidation value (an Iron Cow's
+ * valuation) and any estimate are not market prices.
+ * @param {string} hrid
+ * @param {Function} [priceInfo] - getItemPriceInfo-shaped; injectable for tests
+ * @returns {{price: number|null, own: boolean, ask: number|null, estimate: number|null}} `estimate` is what the
+ *   price reader gives for a side nobody offers (the average paid or the game's value)
+ */
+export function marketBuyQuote(hrid, priceInfo = getItemPriceInfo) {
+    try {
+        const options = { context: 'profit', side: 'buy', marketQuote: true };
+        const quote = priceInfo(hrid, options);
+        const offer = priceInfo(hrid, { ...options, mode: 'ask' });
+        const ask = realPrice(offer);
+        return {
+            price: realPrice(quote) ?? ask,
+            own: quote?.source === 'custom' && quote.price > 0,
+            ask,
+            estimate: offer?.source === 'value' && offer.price > 0 ? offer.price : null,
+        };
+    } catch (error) {
+        console.error('[TalismanOrbRecipeCost] Pricing an item failed:', error);
+        return { price: null, own: false, ask: null, estimate: null };
+    }
+}
+
+/**
+ * A recipe input's price, read the same way the orbs are, so crafted orbs and market orbs share one scale. A buy
+ * offer far under the sell offer gives way to the sell offer.
  * @param {string} hrid
  * @param {Function} [priceInfo] - getItemPriceInfo-shaped; injectable for tests
  * @returns {number|null}
  */
 export function marketInputPrice(hrid, priceInfo = getItemPriceInfo) {
-    let quote = null;
-    try {
-        quote = priceInfo(hrid, { context: 'profit', side: 'buy', marketQuote: true });
-    } catch (error) {
-        console.error('[TalismanOrbRecipeCost] Pricing a recipe input failed:', error);
-    }
-    if (!quote || (quote.source !== 'book' && quote.source !== 'custom')) return null;
-    return quote.price > 0 ? quote.price : null;
+    const { price, own, ask } = marketBuyQuote(hrid, priceInfo);
+    return !own && price < ask * LOWBALL_SHARE ? ask : price;
+}
+
+/**
+ * {@link marketInputPrice}, with the estimate for an input nobody sells.
+ * @param {string} hrid
+ * @returns {number|null}
+ */
+export function estimatedInputPrice(hrid) {
+    return marketInputPrice(hrid) ?? marketBuyQuote(hrid).estimate;
 }
 
 /**
@@ -74,6 +111,7 @@ export function hasRecipeLevel(action) {
  * @param {Object} [options]
  * @param {Set<string>} [options.orbHrids] - Every talisman orb; an input that is itself an orb is priced by its
  *   `priceOrb` only: this function never looks into its recipe (`orbWeights` feeds crafting costs back in)
+ * @param {boolean} [options.estimates] - Price an input nobody sells at its estimate (average paid or game value)
  * @param {Function} [options.priceInput] - (hrid) => number|null, buy-side unit price
  * @param {Function} [options.priceOrb] - (hrid) => number|null, an orb's price (market, or its own crafting cost)
  * @param {Function} [options.artisanBonus] - (action) => 0..1
@@ -83,7 +121,8 @@ export function hasRecipeLevel(action) {
 export function orbRecipeCost(orbHrid, options = {}) {
     const {
         orbHrids = new Set(),
-        priceInput = marketInputPrice,
+        estimates = false,
+        priceInput = estimates ? estimatedInputPrice : (hrid) => marketInputPrice(hrid),
         priceOrb = () => null,
         artisanBonus = calculateArtisanBonus,
         craftable = () => true,
