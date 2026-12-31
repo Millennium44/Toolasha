@@ -964,8 +964,15 @@ const craftPlanner = {
             .sort((a, b) => a.label.localeCompare(b.label));
         for (const entry of options) select.append(option(entry.label, entry.hrid));
         select.value = item ? pick : '';
-        select.addEventListener('change', () => this._pick(target.id, creditHrid, select.value));
-        select.addEventListener('blur', () => this.stale && this._touch(0));
+        // A native choice list may swallow the pointerup that ends a press, which would hold every later redraw
+        select.addEventListener('change', () => {
+            this.pressing = false;
+            this._pick(target.id, creditHrid, select.value);
+        });
+        select.addEventListener('blur', () => {
+            this.pressing = false;
+            if (this.stale) this._touch(0);
+        });
         box.appendChild(select);
         if (!item) {
             const gone = gameData.itemDetailMap[pick]?.name || 'The picked item';

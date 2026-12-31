@@ -660,7 +660,8 @@ describe('shrine targets', () => {
         ...GAME,
         itemDetailMap: {
             ...GAME.itemDetailMap,
-            [TOKEN]: { name: 'guild token', ...converts([BLUE, 1, 10]) },
+            // Not the built-in rate (1 for 10), so the published one is what gets read
+            [TOKEN]: { name: 'guild token', ...converts([BLUE, 3, 8]) },
             [item('log')]: { name: 'log', ...converts([BLUE, 3, 2]) },
             [item('milk')]: { name: 'milk', ...converts([BLUE, 1, 100]) },
             [item('cheese')]: { name: 'cheese', ...converts([PURPLE, 1, 5]) },
@@ -706,7 +707,13 @@ describe('shrine targets', () => {
             { bag: { gem: 2 } },
             { guild_token: 7, gem: 30 },
         ],
-        ['tokens picked', [shrine(2, { [BLUE]: 'tokens', [PURPLE]: item('cheese') })], {}, { guild_token: 9, milk: 6 }],
+        // 20 blue = 3 exchanges of 3 tokens, on the 7 the level costs
+        [
+            'tokens picked',
+            [shrine(2, { [BLUE]: 'tokens', [PURPLE]: item('cheese') })],
+            {},
+            { guild_token: 16, milk: 6 },
+        ],
         ['a level already reached', [shrine(1)], {}, {}],
     ])('%s', (_name, targets, holdings, short) => {
         expect(shorts(buildCraftPlan(targets, shrineState(holdings)))).toEqual(short);

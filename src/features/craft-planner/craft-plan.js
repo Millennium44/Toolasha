@@ -449,6 +449,10 @@ function leavesFirst(steps) {
  * @returns {Object<string, string>} creditHrid → item hrid or `tokens`
  */
 export function defaultShrinePays(state, buffHrid, targetLevel, tokenCredits = new Set()) {
+    return withSharedActionContexts(() => shrineDefaults(state, buffHrid, targetLevel, tokenCredits));
+}
+
+function shrineDefaults(state, buffHrid, targetLevel, tokenCredits) {
     const { gameData } = state;
     const buff = gameData.guildBuffDetailMap?.[buffHrid];
     if (!buff) return {};
