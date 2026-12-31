@@ -10,6 +10,7 @@ const game = vi.hoisted(() => ({
     plan: null,
     opened: [],
     onWrite: null,
+    holdRead: null,
 }));
 
 vi.mock('../../core/data-manager.js', () => {
@@ -45,9 +46,11 @@ vi.mock('../../core/storage.js', () => ({
         setJSON: async () => true,
         tryGet: async (key) => {
             if (game.unreadable) return null;
-            return game.stored.has(key)
+            const read = game.stored.has(key)
                 ? { found: true, value: structuredClone(game.stored.get(key)) }
                 : { found: false, value: null };
+            await game.holdRead;
+            return read;
         },
         update: async (key, mutate) => {
             if (game.failWrites) return null;
@@ -75,6 +78,8 @@ vi.mock('./craft-plan.js', () => ({ buildCraftPlan: (targets) => game.plan(targe
 const { default: craftPlanner } = await import('./craft-planner-ui.js');
 const { addTarget, changeCraftTargets, loadCraftTargets, mergeCraftTargets, moveTarget, removeTarget, shownTargets } =
     await import('./craft-targets-store.js');
+
+const { restampRestoredRecord } = await import('../../utils/restored-curated-records.js');
 
 const target = (id, extra = {}) => ({ id, type: 'item', itemHrid: '/items/log', count: 5, addedAt: 1, ...extra });
 const record = (...edits) => {
@@ -104,6 +109,9 @@ beforeEach(() => {
 });
 afterEach(() => {
     craftPlanner.disable();
+    craftPlanner.unsavedBy.clear();
+    game.holdRead = null;
+    delete document.hidden;
     document.body.replaceChildren();
     vi.useRealTimers();
 });
@@ -132,6 +140,23 @@ describe('saved targets', () => {
 
         expect(ids(await loadCraftTargets('c1'))).toEqual(['b', 'a']);
         expect(ids(await loadCraftTargets('c2'))).toEqual([]);
+    });
+
+    it('keeps a restored target over the gist that removed it, and can remove it again', () => {
+        const backup = record(addTarget(target('a')));
+        const gist = record(addTarget(target('a')), removeTarget('a'));
+
+        vi.advanceTimersByTime(1000);
+        const restored = restampRestoredRecord('craftPlannerTargets_c1', backup);
+        const merged = mergeCraftTargets(restored, gist);
+        expect(ids(merged)).toEqual(['a']);
+
+        removeTarget('a')(merged);
+        expect(ids(mergeCraftTargets(merged, restored))).toEqual([]);
+    });
+
+    it('does not merge over a local record it cannot read', () => {
+        expect(mergeCraftTargets('garbage', record(addTarget(target('a'))))).toBe('garbage');
     });
 
     it('writes nothing over a record it cannot read', async () => {
@@ -252,6 +277,92 @@ describe('the window', () => {
         await settle();
 
         expect(body()).toContain('1 Log x5');
+    });
+
+    const addItem = (name) => {
+        const search = document.querySelector('[data-panel-control="craft-search"]');
+        search.value = name;
+        search.dispatchEvent(new Event('input'));
+        press('Add');
+    };
+
+    it('keeps a failed target through another save and a character switch', async () => {
+        await open();
+        game.failWrites = true;
+        addItem('Lumber');
+        game.character = 'c2';
+        craftPlanner.panel.render();
+        await settle();
+        game.character = 'c1';
+        game.failWrites = false;
+        craftPlanner.panel.render();
+        await settle();
+        expect(body()).toContain('Lumber x1 (not saved)');
+
+        addItem('Log');
+        await settle();
+        expect(body()).toContain('Lumber x1');
+        expect(body()).toContain('Log x1');
+        expect(body()).not.toContain('(not saved)');
+    });
+
+    it('reads again after a write that lands during the first load', async () => {
+        let release;
+        game.holdRead = new Promise((resolve) => (release = resolve));
+        craftPlanner.initialize();
+        craftPlanner.panel.show();
+        save(target('a'));
+        game.onWrite({ storeName: 'settings', keys: ['craftPlannerTargets_c1'], origin: 'remote' });
+        game.holdRead = null;
+        release();
+        await settle();
+
+        expect(body()).toContain('1 Log x5');
+    });
+
+    it.each([
+        [
+            'a hidden tab',
+            () => Object.defineProperty(document, 'hidden', { configurable: true, value: true }),
+            () => {
+                delete document.hidden;
+                document.dispatchEvent(new Event('visibilitychange'));
+            },
+        ],
+        [
+            'a press on it',
+            () =>
+                document
+                    .querySelector('[data-craft-target]')
+                    .dispatchEvent(new Event('pointerdown', { bubbles: true })),
+            () => document.dispatchEvent(new Event('pointerup')),
+        ],
+    ])('leaves the list alone during %s', async (_case, begin, end) => {
+        save(target('a'));
+        await open();
+        begin();
+        save(target('a'), target('b', { itemHrid: '/items/lumber', addedAt: 2 }));
+        game.onWrite({ storeName: 'settings', keys: ['craftPlannerTargets_c1'], origin: 'remote' });
+        await settle();
+        expect(body()).not.toContain('Lumber');
+
+        end();
+        await settle();
+        expect(body()).toContain('2 Lumber x5');
+    });
+
+    it('says what is to collect and what an endless action uses', async () => {
+        save(target('a'));
+        game.plan = () => ({
+            ...emptyPlan(),
+            gather: [row({ coming: 7, collect: 5, endlessUse: true, level: null, seconds: 60 })],
+            behind: ['/actions/crafting/lumber'],
+        });
+
+        await open();
+
+        expect(body()).toContain('+2 queued · +5 to collect · an endless action uses this');
+        expect(body()).toContain('Behind an endless action, so not counted: /actions/crafting/lumber.');
     });
 
     it('never shows one character the targets of another', async () => {

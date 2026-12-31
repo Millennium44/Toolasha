@@ -1,7 +1,7 @@
 /**
  * Restored curated lists, stamped as put on now.
  *
- * The goal list, the watchlist and the overlay layouts keep deletion tombstones (see
+ * The goal list, the watchlist, the Craft Planner's targets and the overlay layouts keep deletion tombstones (see
  * `utils/deletion-tombstones.js`): a removal beats any goal, row, tick or layout stamped before it. A backup or
  * settings file restored after such a removal brings the entry back with its old stamp (or none), and the next
  * fold with the gist, which still carries the tombstone, removed it again: the restore the player just chose was
@@ -9,7 +9,7 @@
  * stamped at least `now`, and past every tombstone the restored copy itself holds (the restoring device's clock
  * can be behind the one that wrote the backup). The same reasoning as `restored-tab-config.js`.
  *
- * Pure, and knows the three shapes itself rather than importing their owners, which register sync merges at
+ * Pure, and knows the four shapes itself rather than importing their owners, which register sync merges at
  * import time and live in other bundles.
  */
 
@@ -19,6 +19,7 @@ import { stampAfter } from './deletion-tombstones.js';
 const GOALS_BASE = 'goalPlannerGoals';
 const WATCHLIST_BASE = 'watchlist';
 const LAYOUTS_KEY = 'overlayLayouts';
+const CRAFT_BASE = 'craftPlannerTargets';
 
 /**
  * Whether a key is the base or one of its per-character keys (`base_<id>`).
@@ -33,13 +34,14 @@ function isScoped(key, base) {
 /**
  * Which restored record a settings key holds, if any.
  * @param {string} key - A settings-store key
- * @returns {'goals'|'watchlist'|'layouts'|null} The record
+ * @returns {'goals'|'watchlist'|'layouts'|'craft'|null} The record
  */
 function recordOf(key) {
     if (typeof key !== 'string') return null;
     if (isScoped(key, GOALS_BASE)) return 'goals';
     if (isScoped(key, WATCHLIST_BASE)) return 'watchlist';
     if (key === LAYOUTS_KEY) return 'layouts';
+    if (isScoped(key, CRAFT_BASE)) return 'craft';
     return null;
 }
 
@@ -136,6 +138,23 @@ function restampLayouts(map, now) {
 }
 
 /**
+ * @param {Object} record - Stored Craft Planner targets, `{targets, removed}`
+ * @param {number} now
+ * @returns {Object}
+ */
+function restampCraftTargets(record, now) {
+    if (!record?.targets || typeof record.targets !== 'object') return record;
+    const floor = stampAfter(Object.values(record.removed || {}), now);
+    const targets = Object.fromEntries(
+        Object.entries(record.targets).map(([id, target]) => [
+            id,
+            target && typeof target === 'object' ? { ...target, addedAt: atLeast(target.addedAt, floor) } : target,
+        ])
+    );
+    return { ...record, targets };
+}
+
+/**
  * A restored goal list, watchlist or layout map with every entry stamped at least `now`. Any other key, or a
  * value that is not the record's shape, comes back as it was; a JSON string comes back as a string.
  * @param {string} key - The settings-store key
@@ -157,6 +176,7 @@ export function restampRestoredRecord(key, value, now = serverNow()) {
     let out = parsed;
     if (record === 'goals') out = restampGoals(parsed, now);
     else if (record === 'watchlist') out = restampWatchlist(parsed, now);
+    else if (record === 'craft') out = restampCraftTargets(parsed, now);
     else out = restampLayouts(parsed, now);
     return typeof value === 'string' ? JSON.stringify(out) : out;
 }
