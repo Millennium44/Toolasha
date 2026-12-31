@@ -137,6 +137,15 @@ function restampLayouts(map, now) {
     );
 }
 
+/** A Craft Planner target's amount and pause, stamped at least `floor` */
+function restampCraftChoices(target, floor) {
+    const value = target.type === 'item' ? target.count : target.targetLevel;
+    return {
+        ...(Number.isSafeInteger(value) ? { edit: { value, at: atLeast(target.edit?.at, floor) } } : {}),
+        pause: { on: Boolean(target.pause?.on), at: atLeast(target.pause?.at, floor) },
+    };
+}
+
 /**
  * @param {Object} record - Stored Craft Planner targets, `{targets, removed}`
  * @param {number} now
@@ -152,6 +161,8 @@ function restampCraftTargets(record, now) {
                 ? {
                       ...target,
                       addedAt: atLeast(target.addedAt, floor),
+                      // The backup's amount and pause, edited or not: one with no stamp would lose to any the gist has
+                      ...restampCraftChoices(target, floor),
                       // The backup's start, not one the gist changed since
                       // One never changed has no stamp yet, and would lose to any the gist has
                       ...(target.start !== undefined ? { startAt: atLeast(target.startAt, floor) } : {}),

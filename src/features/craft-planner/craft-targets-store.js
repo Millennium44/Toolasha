@@ -13,6 +13,12 @@
  * another "more" of the item. `startAt` stamps the last such change; `doneAt` and `reached` (the count held that met
  * it) are saved once.
  *
+ * The count of an item target, or the level of a room or shrine one, can be changed: `edit: {value, at}` holds the newest
+ * change, and `count` or `targetLevel` is rewritten from it. A target can be paused: `pause: {on, at}`; none reads as
+ * not paused. Each value sits in one object with its stamp, so a build that knows neither carries the two together. A
+ * done mark stands only for the count it was made at (`doneOf`, or the count of the copy that carries it), so a raised
+ * count opens the target again.
+ *
  * A shrine target is `{type: 'shrine', buffHrid, targetLevel, pays, paysAt}`: `pays` names, per credit, the item (or
  * `tokens`) that pays for it, and `paysAt` stamps each pick, so the newest one of each color wins a merge.
  */
@@ -69,6 +75,26 @@ function mergePicks(copies) {
     };
 }
 
+/** The field an edit of a target's amount changes */
+const amountKey = (target) => (target.type === 'item' ? 'count' : 'targetLevel');
+
+/** The newest of the copies' stamped `edit` or `pause`; a tie goes the same way in both merge orders */
+function newest(copies, field) {
+    const [found] = copies
+        .map((copy) => copy[field])
+        .filter(isRecord)
+        .sort((x, y) => (y.at || 0) - (x.at || 0) || JSON.stringify(y).localeCompare(JSON.stringify(x)));
+    return found;
+}
+
+/** Drop a done mark made for fewer than are asked for now */
+function reopen(target) {
+    if (!target.doneAt || !((target.doneOf ?? target.count) < target.count)) return;
+    delete target.doneAt;
+    delete target.reached;
+    delete target.doneOf;
+}
+
 /**
  * Two copies of one character's targets as one: every target either has, less every one either removed. Of two
  * copies of a target the one moved last wins, field by field, and a done one stays done.
@@ -90,11 +116,23 @@ export function mergeCraftTargets(local, incoming) {
         const addedAt = Math.max(...copies.map((copy) => Number(copy.addedAt) || 0));
         if (removed[id] >= addedAt) continue;
         targets[id] = Object.assign({}, ...copies, { addedAt });
-        // Done wins; of two done marks the first, so both merge orders agree
-        const [done] = copies
-            .filter((copy) => copy.doneAt)
+        const edit = KNOWN_TYPES.has(targets[id].type) && newest(copies, 'edit');
+        if (edit) Object.assign(targets[id], { edit, [amountKey(targets[id])]: edit.value });
+        const pause = newest(copies, 'pause');
+        if (pause) targets[id].pause = pause;
+        // Done wins; of two done marks the first, so both merge orders agree. One made for a smaller count is void
+        const marked = copies.filter((copy) => copy.doneAt);
+        const [done] = marked
+            .filter((copy) => !((copy.doneOf ?? copy.count) < targets[id].count))
             .sort((x, y) => x.doneAt - y.doneAt || x.reached - y.reached);
-        if (done) Object.assign(targets[id], { doneAt: done.doneAt, reached: done.reached });
+        if (done) {
+            const doneOf = done.doneOf ?? done.count;
+            Object.assign(targets[id], { doneAt: done.doneAt, reached: done.reached, doneOf });
+        } else if (marked.length) {
+            delete targets[id].doneAt;
+            delete targets[id].reached;
+            delete targets[id].doneOf;
+        }
         // The newest change of the start wins, whichever copy moved last
         const [started] = copies
             .filter((copy) => copy.startAt)
@@ -161,6 +199,31 @@ export const setPick = (id, creditHrid, pick) => (record) => {
     if (target?.type === 'shrine') record.targets[id] = withPick(target, creditHrid, pick);
 };
 
+/** A target with its count (item) or level (room, shrine) changed; `start` and `startAt` are left as they are */
+export function withAmount(target, value) {
+    const next = { ...target, edit: { value, at: stampAfter([target.edit?.at]) } };
+    // A done mark made before this one is for the count it replaces
+    if (next.doneAt) next.doneOf ??= next.count;
+    next[amountKey(next)] = value;
+    reopen(next);
+    return next;
+}
+
+/** Edit: change a target's amount */
+export const setAmount = (id, value) => (record) => {
+    const target = record.targets[id];
+    if (target && target[amountKey(target)] !== value) record.targets[id] = withAmount(target, value);
+};
+
+/** A target paused, or counted again */
+export const withPause = (target, on) => ({ ...target, pause: { on, at: stampAfter([target.pause?.at]) } });
+
+/** Edit: pause a target, or count it again */
+export const setPaused = (id, on) => (record) => {
+    const target = record.targets[id];
+    if (target && Boolean(target.pause?.on) !== on) record.targets[id] = withPause(target, on);
+};
+
 /**
  * Whether a saved target already asks for what a new one would: an open "more" of the item, or the room or shrine to
  * that level or higher.
@@ -190,13 +253,15 @@ export const removeTarget = (id) => (record) => {
 
 const withStart = (target, start) => ({ ...target, start, startAt: stampAfter([target.startAt]) });
 
-/** Edit: save that a "more" target was met, once */
-export const markDone = (id, reached) => (record) => {
+/**
+ * Edit: save that a "more" target was met, once. Nothing for one paused since, or raised past the `count` it was met at
+ */
+export const markDone = (id, reached, count) => (record) => {
     const target = record.targets[id];
-    if (!target || target.doneAt) return;
+    if (!target || target.doneAt || target.pause?.on || target.count > count) return;
     // Past every target that was already there, which is what tells them from ones added afterwards
     const doneAt = stampAfter(Object.values(record.targets).map((entry) => entry?.madeAt));
-    record.targets[id] = { ...target, doneAt, reached };
+    record.targets[id] = { ...target, doneAt, reached, doneOf: target.count };
     // The copies that met this one are not new copies for another "more" of the item
     for (const [otherId, other] of Object.entries(record.targets)) {
         if (otherId === id || other?.mode !== 'more' || other.doneAt || other.itemHrid !== target.itemHrid) continue;

@@ -29,6 +29,7 @@ import {
 } from '../../utils/material-calculator.js';
 import { findProducingAction } from '../../utils/production-index.js';
 import { GATHERING_TYPES } from '../../utils/profit-constants.js';
+import { getCommunityProductionEfficiency } from '../../utils/community-buffs.js';
 import { calculateActionsPerHour } from '../../utils/profit-helpers.js';
 import { isTesterShopEntry } from '../../utils/shop-index.js';
 import {
@@ -356,6 +357,19 @@ export function readCraftPlanState() {
         houseLevel: (roomHrid) => (loaded ? dataManager.getHouseRoomLevel(roomHrid) : null),
         eligibility: (action) => actionStartEligibility(action),
         artisanBonus: (actionType) => artisanFor(gameData, actionType),
+        craftSeconds: (action) => {
+            try {
+                const efficiency = getActionEfficiencyContext(action, {
+                    isProduction: true,
+                    gameData,
+                    communityEfficiency: getCommunityProductionEfficiency(action.type),
+                });
+                const perHour = calculateActionsPerHour(efficiency.actionTime) * efficiency.efficiencyMultiplier;
+                return perHour > 0 ? 3600 / perHour : null;
+            } catch {
+                return null;
+            }
+        },
         gatherRate: (action, itemHrid) => {
             try {
                 const efficiency = getActionEfficiencyContext(action, { isProduction: false, gameData });
@@ -450,7 +464,7 @@ function gatherRow(state, row, spot, forProcessing, perCraftRaw) {
     else if (kept > 0) {
         // Each processed item dropped also saves the raw units its craft would have taken
         const towardProcessed = kept + rate.processed * perCraftRaw;
-        seconds = Math.round(((row.short - forProcessing) / kept + forProcessing / towardProcessed) * 3600);
+        seconds = ((row.short - forProcessing) / kept + forProcessing / towardProcessed) * 3600;
     }
     return {
         ...row,
@@ -462,6 +476,30 @@ function gatherRow(state, row, spot, forProcessing, perCraftRaw) {
         processed: rate?.processedItemHrid ? { itemHrid: rate.processedItemHrid, perHour: rate.processed } : null,
         seconds,
     };
+}
+
+/**
+ * The time the lists' unqueued work takes, unrounded. A shortfall with no time (or a skill level that is too low or
+ * cannot be told) is named instead, never counted as 0.
+ * @returns {{gather: ?number, craft: ?number, uncounted: Array<string>, queued: boolean}} `gather` and `craft` are
+ *   null with nothing timed
+ */
+function timeLeft({ gather, steps, other }, queued) {
+    const uncounted = [];
+    const sum = (rows, needed) => {
+        let total = null;
+        for (const row of rows.filter(needed)) {
+            if (row.level || row.levelUnknown || row.seconds === null) uncounted.push(row.itemHrid);
+            else total = (total || 0) + row.seconds;
+        }
+        return total;
+    };
+    const times = {
+        gather: sum(gather, (row) => row.short > 0),
+        craft: sum(steps, (step) => step.crafts > 0),
+    };
+    for (const row of other) if (row.short > 0) uncounted.push(row.itemHrid);
+    return { ...times, uncounted: [...new Set(uncounted)], queued };
 }
 
 /** Craft steps with every part's own step ahead of what uses it */
@@ -670,6 +708,14 @@ function plan(targets, state, skip) {
     const spare = new Map();
     const draw = (itemHrid, units) => take(itemHrid, units)[0];
     targets.forEach((target, index) => {
+        // Paused: it asks for nothing and speaks for nothing. Only its "more" start still follows what is owned
+        if (target?.pause?.on) {
+            const owned = (state.possessed || state.held || state.bag).get(target.itemHrid) || 0;
+            const falls = target.mode === 'more' && !target.doneAt && target.start > owned;
+            const lower = falls ? { lower: owned } : {};
+            result.targets.push({ index, paused: true, done: Boolean(target.doneAt), covered: false, ...lower });
+            return;
+        }
         const asked = resolveTarget(target, state, { planned: plannedLevels, spare, draw });
         if (asked.reason) {
             // A shrine's reasons are whole sentences
@@ -859,7 +905,9 @@ function plan(targets, state, skip) {
         }
         const made = queueable * (craftOf(step.itemHrid).perCraft || 1);
         onWay.set(step.itemHrid, (onWay.get(step.itemHrid) || 0) + made);
+        const each = step.crafts > 0 && !blocked ? (state.craftSeconds?.(action) ?? null) : null;
         result.steps.push({
+            seconds: each === null ? null : each * step.crafts,
             itemHrid: step.itemHrid,
             actionHrid: step.actionHrid,
             crafts: step.crafts,
@@ -898,5 +946,8 @@ function plan(targets, state, skip) {
         if (steps.has(ask.itemHrid) || rows.has(ask.itemHrid)) continue;
         result.other.push({ ...ask, sources: [], sourceUnknown: false });
     }
+    // Queued units the targets count on: they arrive only once the queue has run
+    const queued = [...taken].some(([itemHrid, units]) => units > (state.bought?.get(itemHrid) || 0));
+    result.time = timeLeft(result, queued);
     return result;
 }

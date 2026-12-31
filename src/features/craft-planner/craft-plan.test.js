@@ -460,6 +460,62 @@ it('shows unreadable figures as unknown', () => {
     expect(plan.gather[0]).toMatchObject({ rateUnknown: true, unitsPerHour: null, seconds: null });
 });
 
+describe('time left and paused targets', () => {
+    const timed = (holdings, extra = {}) => ({ ...stateOf(holdings), craftSeconds: () => 10.4, ...extra });
+    // A log or lumber short takes a second (3,600 an hour); a craft 10.4 seconds
+    it.each([
+        ['gather and craft apart, unrounded', [more('bench', 1)], timed(), 8, 52, [], false],
+        ['stacks of three crafts', [more('lumber', 3)], timed(), 6, 31.2, [], false],
+        ['queued work is not timed again', [more('lumber', 8)], timed({ coming: { lumber: 5 } }), 6, 31.2, [], true],
+        ['nothing left', [more('bench', 0)], timed(), null, null, [], false],
+        ['no known source is named', [more('gem', 2)], timed(), null, null, ['gem'], false],
+        [
+            'a craft level too low is named',
+            [more('lumber', 1)],
+            timed({ blocked: ['crafting'] }),
+            2,
+            null,
+            ['lumber'],
+            false,
+        ],
+        [
+            'a craft with no time is named',
+            [more('lumber', 1)],
+            timed({}, { craftSeconds: () => null }),
+            2,
+            null,
+            ['lumber'],
+            false,
+        ],
+        [
+            'a level that cannot be told is named',
+            [more('lumber', 1)],
+            timed({}, { eligibility: () => ({ status: 'unknown' }) }),
+            null,
+            null,
+            ['log', 'lumber'],
+            false,
+        ],
+    ])('%s', (_name, targets, state, gather, craftTime, uncounted, queued) => {
+        const { time } = buildCraftPlan(targets, state);
+
+        expect(time.gather).toEqual(gather);
+        if (craftTime === null) expect(time.craft).toBeNull();
+        else expect(time.craft).toBeCloseTo(craftTime);
+        expect(time.uncounted).toEqual(uncounted.map(item));
+        expect(time.queued).toBe(queued);
+    });
+
+    it('counts nothing for a paused target, and still sees its owned count fall', () => {
+        const paused = { ...more('lumber', 3), mode: 'more', start: 9, pause: { on: true, at: 1 } };
+        const plan = buildCraftPlan([paused, shed], timed({ bag: { lumber: 4 } }));
+
+        expect(plan.targets[0]).toEqual({ index: 0, paused: true, done: false, covered: false, lower: 4 });
+        // The shed takes the 4 held, which the paused target speaks for none of
+        expect(summary(plan)).toEqual(summary(buildCraftPlan([shed], timed({ bag: { lumber: 4 } }))));
+    });
+});
+
 describe('readCraftPlanState', () => {
     beforeEach(() => {
         game.gameData = GAME;
