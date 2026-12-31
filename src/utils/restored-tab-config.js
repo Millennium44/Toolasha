@@ -48,6 +48,8 @@ function stampTree(tabs, floor) {
         if (!tab || typeof tab !== 'object') return tab;
         const own = Number(tab.updatedAt);
         const out = { ...tab, updatedAt: Number.isFinite(own) && own > floor ? own : floor };
+        // The fill choice, or the lack of one, merges by its own date: the synced copy's would undo the restore
+        out.ruleAt = out.updatedAt;
         if (Array.isArray(tab.children)) out.children = stampTree(tab.children, floor);
         return out;
     });

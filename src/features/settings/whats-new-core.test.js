@@ -118,6 +118,11 @@ describe('the conservative policy', () => {
         expect(conservativeOverrides(['newFeature'], lookup)).toEqual(['newFeature']);
     });
 
+    test('a switch that only keeps what the script already did stays on', () => {
+        const entry = () => ({ type: 'checkbox', default: true, keepsBehavior: true });
+        expect(conservativeOverrides(['newFeature'], entry)).toEqual([]);
+    });
+
     test('a switch arriving off is left alone', () => {
         expect(conservativeOverrides(['newQuietFeature'], lookup)).toEqual([]);
     });

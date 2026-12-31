@@ -891,6 +891,16 @@ export const settingsGroups = {
                 help: 'When enabled, missing materials calculation only considers current action request, ignoring materials already reserved by queued actions. Default (off) accounts for queue.',
                 requires: 'actions_missingMaterialsButton',
             },
+            actions_missingMaterialsButton_countOrders: {
+                id: 'actions_missingMaterialsButton_countOrders',
+                label: 'Missing materials: count my open buy orders',
+                type: 'checkbox',
+                default: true,
+                // On is how the tabs already behaved, so "new settings start turned off" leaves it on
+                keepsBehavior: true,
+                help: 'Units on your open buy orders are not filled in again; press "On order" on a tab to skip that for one item. Off: missing materials tabs ask for the full amount. Items bought and waiting to be collected always count.',
+                requires: 'actions_missingMaterialsButton',
+            },
             actions_budgetCalculator: {
                 id: 'actions_budgetCalculator',
                 needsPrices: true,
@@ -3552,7 +3562,19 @@ export const settingsGroups = {
                 label: 'Profile panel: Show abilities & triggers',
                 type: 'checkbox',
                 default: true,
-                help: 'Displays equipped abilities, consumables, and their combat triggers below the profile',
+                help: 'Displays equipped abilities, consumables, and their combat triggers beside the profile',
+            },
+            profileCardLayout: {
+                id: 'profileCardLayout',
+                label: 'Profile panel: Card placement',
+                type: 'select',
+                default: 'below',
+                options: [
+                    { value: 'below', label: 'Score left, abilities below' },
+                    { value: 'sides', label: 'One on each side' },
+                    { value: 'left', label: 'Both on the left' },
+                ],
+                help: 'Where the score and abilities cards sit around an open profile. A card with no room there goes below or above it. Drag a title to move a card, double-click it to put it back. Changing this forgets dragged spots.',
             },
             abilities_dictionaryButton: {
                 id: 'abilities_dictionaryButton',
@@ -5029,6 +5051,14 @@ export const settingsGroups = {
                 default: true,
                 help: 'Beside each modifier line in the talisman window, the value your worn Talisman Belt turns it into (Talisman Power included), for example +4.5% → +5.66%',
             },
+            talismanTooltip: {
+                id: 'talismanTooltip',
+                label: "Talisman tooltips: Cost to make and your belt's values",
+                type: 'checkbox',
+                default: true,
+                needsPrices: true,
+                help: 'Hovering or tapping any talisman (chat links and profiles too) adds what it costs to make, counted as the build score counts it, and beside each line the value your worn Talisman Belt turns it into.',
+            },
             talismanRollButtonNames: {
                 id: 'talismanRollButtonNames',
                 label: 'Talisman window: Clearer names on the reroll buttons',
@@ -5122,6 +5152,13 @@ export const settingsGroups = {
                 type: 'checkbox',
                 default: true,
                 help: 'Makes game popup modals draggable. Position is remembered per modal type across sessions. Double-click the dotted bar at the top of a modal to put that modal type back in the center.',
+            },
+            orderFormTopRow: {
+                id: 'orderFormTopRow',
+                label: 'Order forms: keep the top row of prices visible',
+                type: 'checkbox',
+                default: true,
+                help: 'Opens marketplace buy and sell forms below the first row of the order book, or above it, scrolling inside the form when space is short. A form you drag stays put until you close it, and only its sideways place is remembered.',
             },
             formatting_useKMBFormat: {
                 id: 'formatting_useKMBFormat',

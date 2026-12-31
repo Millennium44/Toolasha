@@ -17,12 +17,16 @@
  *
  * Positioning: transform:translate(dx,dy) on Modal_modal — moves the visual element
  * without touching layout, so backdrop and flex container are completely unaffected.
+ *
+ * A marketplace order form with a book behind it is placed by `order-form-placement.js`
+ * instead: only the sideways part of its remembered position is used there.
  */
 
 import domObserver from '../../core/dom-observer.js';
 import storage from '../../core/storage.js';
 import config from '../../core/config.js';
 import { captureOwner, stillOurs, noteTeardown } from '../../utils/init-ownership.js';
+import { orderFormPlacement } from './order-form-placement.js';
 
 const STORAGE_KEY = 'modalPositions3';
 const STORE_NAME = 'settings';
@@ -105,6 +109,11 @@ class DraggableModals {
         document.querySelectorAll('[class*="Modal_modalContent"]').forEach(attach);
 
         this.initialized = true;
+
+        orderFormPlacement.setHost({
+            savedDx: (box) => this.offsets[box.dataset.mwiDragTitle]?.dx ?? 0,
+            restore: (box) => this._applySaved(box, box.dataset.mwiDragTitle),
+        });
     }
 
     _getTitle(contentEl) {
@@ -139,8 +148,28 @@ class DraggableModals {
         return { dx: clampedLeft - naturalRect.left, dy: clampedTop - naturalRect.top };
     }
 
+    /**
+     * Apply a remembered offset, healing (and re-saving) one that would put the modal
+     * off-screen — a modal type stuck out of reach from a past drag.
+     * @param {HTMLElement} modalBox - Modal_modal
+     * @param {string} title - The key it is remembered under
+     */
+    _applySaved(modalBox, title) {
+        const saved = this.offsets[title];
+        if (!saved) return;
+        const { dx, dy } = saved;
+        const rect = modalBox.getBoundingClientRect();
+        const clamped = this._clampOffset(rect, dx, dy);
+        this._applyTransform(modalBox, clamped.dx, clamped.dy);
+        if (clamped.dx !== dx || clamped.dy !== dy) {
+            this.offsets[title] = clamped;
+            this._save();
+        }
+    }
+
     _makeDraggable(modalBox, contentEl) {
         const title = this._getTitle(contentEl);
+        modalBox.dataset.mwiDragTitle = title;
 
         // Inject drag bar into contentEl (Modal_modalContent), not the grid parent.
         // contentEl is a plain wrapper so prepending places the bar at the top visually.
@@ -162,20 +191,9 @@ class DraggableModals {
         bar.textContent = '· · · · ·';
         contentEl.insertBefore(bar, contentEl.firstChild);
 
-        // Apply saved offset, healing (and re-saving) one that would put the
-        // modal off-screen — a modal type stuck out of reach from a past drag
-        if (this.offsets[title]) {
-            requestAnimationFrame(() => {
-                const { dx, dy } = this.offsets[title];
-                const naturalRect = modalBox.getBoundingClientRect();
-                const clamped = this._clampOffset(naturalRect, dx, dy);
-                this._applyTransform(modalBox, clamped.dx, clamped.dy);
-                if (clamped.dx !== dx || clamped.dy !== dy) {
-                    this.offsets[title] = clamped;
-                    this._save();
-                }
-            });
-        }
+        requestAnimationFrame(() => {
+            if (!orderFormPlacement.place(modalBox)) this._applySaved(modalBox, title);
+        });
 
         let dragging = false;
         let startMouseX = 0;
@@ -189,6 +207,7 @@ class DraggableModals {
             if (e.button !== 0) return;
             dragging = true;
             pressMoved = false;
+            orderFormPlacement.startDrag(modalBox);
             startMouseX = e.clientX;
             startMouseY = e.clientY;
 
@@ -231,6 +250,7 @@ class DraggableModals {
             document.removeEventListener('pointerup', onPointerUp);
             document.removeEventListener('pointercancel', onPointerUp);
             releaseCapture(bar, e);
+            const underBook = orderFormPlacement.endDrag(modalBox, pressMoved);
 
             // After disable() the map is empty, and saving it would overwrite every
             // remembered position with this one entry
@@ -238,7 +258,11 @@ class DraggableModals {
             const t = new DOMMatrix(window.getComputedStyle(modalBox).transform);
             const dx = isNaN(t.m41) ? 0 : t.m41;
             const dy = isNaN(t.m42) ? 0 : t.m42;
-            this.offsets[title] = { dx, dy };
+            if (!underBook) this.offsets[title] = { dx, dy };
+            // An order form's height on screen comes from the book, so dragging it up or down is for
+            // this form only, and a click is not a move at all
+            else if (pressMoved) this.offsets[title] = { dx, dy: this.offsets[title]?.dy ?? 0 };
+            else return;
             this._save();
         };
 
@@ -253,6 +277,7 @@ class DraggableModals {
                 delete this.offsets[title];
                 this._save();
             }
+            orderFormPlacement.reset(modalBox);
         };
 
         // A finger works like a cursor, and the bar's gesture is a drag, not a scroll
@@ -283,6 +308,7 @@ class DraggableModals {
         }
         this.offsets = {};
         this.initialized = false;
+        orderFormPlacement.host = null;
 
         // A modal already open keeps its grip bar and its dragged position otherwise, and stays draggable
         // until it is closed. Its marker goes too, so switching back on gives it one bar, not two.
@@ -290,7 +316,9 @@ class DraggableModals {
             box.querySelector('.mwi-drag-bar')?.remove();
             box.style.transform = '';
             delete box.dataset.mwiDraggable;
+            delete box.dataset.mwiDragTitle;
         }
+        orderFormPlacement.setHost(null);
     }
 }
 

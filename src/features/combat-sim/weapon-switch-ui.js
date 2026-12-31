@@ -708,6 +708,8 @@ export class WeaponSwitchPanel {
         html += `<b style="color:${ACCENT};">Switch weapon</b>`;
         html += `<span style="color:${GAME_COLORS.textDim};">${esc(ctx?.playerName || '')}</span>`;
         html += `<button data-switch-close aria-label="Close Switch weapon" style="${BUTTON} margin-left:auto;">×</button></div>`;
+        const zoneNote = this._zones === 'all' ? ctx?.sweepZoneNote : ctx?.zoneNote;
+        if (zoneNote) html += `<div data-zone-note style="color:#ffb74d; font-size:11px;">${esc(zoneNote)}</div>`;
         if (ctx?.error) {
             this._el.innerHTML = `${html}<div style="color:#ff9800;">${esc(ctx.error)}</div>`;
             return;

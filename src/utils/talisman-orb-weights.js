@@ -13,6 +13,57 @@
 import { getItemPriceInfo } from './market-data.js';
 import { hasRecipeLevel, orbRecipeCost } from './talisman-orb-recipe-cost.js';
 
+/** The live listing (or the player's own price) of each orb that has one; an estimate is not a market price */
+function marketQuotes(hrids, priceInfo) {
+    const listed = {};
+    const own = new Set();
+    for (const hrid of hrids) {
+        let quote = null;
+        try {
+            quote = priceInfo(hrid, { context: 'profit', side: 'buy', marketQuote: true });
+        } catch (error) {
+            console.error('[TalismanOrbWeights] Pricing an orb failed:', error);
+        }
+        if (quote && (quote.source === 'book' || quote.source === 'custom') && quote.price > 0) {
+            listed[hrid] = quote.price;
+            if (quote.source === 'custom') own.add(hrid);
+        }
+    }
+    return { listed, own };
+}
+
+/**
+ * Coins per orb for a figure that must not depend on who is looking: each orb's listing, else what its recipe costs
+ * (an input that is itself an orb at that orb's price). An orb with neither is left out. Unlike {@link orbWeights} one
+ * unpriced orb does not take the others' coin prices away.
+ * @param {string[]} hrids - Orb item hrids
+ * @param {Function} priceInfo - getItemPriceInfo-shaped, already bound to the side wanted
+ * @param {Function} recipeCost - (hrid, {orbHrids, priceOrb}) => coins|null
+ * @returns {Object<string, number>}
+ */
+export function orbCoinPrices(hrids, priceInfo, recipeCost) {
+    const { listed } = marketQuotes(hrids, priceInfo);
+    const prices = { ...listed };
+    const orbHrids = new Set(hrids);
+    for (let pass = 0, changed = true; changed && pass <= hrids.length; pass++) {
+        const known = { ...prices };
+        changed = false;
+        for (const hrid of orbHrids) {
+            if (listed[hrid] > 0) continue;
+            let cost = null;
+            try {
+                cost = recipeCost(hrid, { orbHrids, priceOrb: (orb) => known[orb] || null });
+            } catch (error) {
+                console.error('[TalismanOrbWeights] Pricing an orb recipe failed:', error);
+            }
+            if (!Number.isFinite(cost) || !(cost > 0) || (known[hrid] > 0 && cost >= known[hrid])) continue;
+            prices[hrid] = cost;
+            changed = true;
+        }
+    }
+    return prices;
+}
+
 /**
  * The cost weight of every orb, on one scale, and the market price of each orb that has one.
  * @param {Object} info - talismanInfo
@@ -25,21 +76,7 @@ import { hasRecipeLevel, orbRecipeCost } from './talisman-orb-recipe-cost.js';
 export function orbWeights(info, itemDetailMap, priceInfo = getItemPriceInfo, recipeCost = orbRecipeCost) {
     const hrids = [...Object.keys(info?.rerollInputMap || {})];
     if (info?.lockInputItemHrid) hrids.push(info.lockInputItemHrid);
-    const listed = {};
-    const own = new Set();
-    for (const hrid of hrids) {
-        let quote = null;
-        try {
-            quote = priceInfo(hrid, { context: 'profit', side: 'buy', marketQuote: true });
-        } catch (error) {
-            console.error('[TalismanOrbWeights] Pricing an orb failed:', error);
-        }
-        // Only a live listing (or the player's own override) is a market price; an estimate is not
-        if (quote && (quote.source === 'book' || quote.source === 'custom') && quote.price > 0) {
-            listed[hrid] = quote.price;
-            if (quote.source === 'custom') own.add(hrid);
-        }
-    }
+    const { listed, own } = marketQuotes(hrids, priceInfo);
     // Each orb at the cheaper of buying and crafting it. The player's own price is never second-guessed, and crafting
     // only undercuts a listing when the character has the level for the recipe. An input that is itself an orb uses
     // its cheapest price from the pass before (most orbs are upgraded from a Reshaping Orb). Prices only fall, so a

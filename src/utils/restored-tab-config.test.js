@@ -110,3 +110,20 @@ describe('restampRestoredTabConfig', () => {
         expect(isTabConfigKey('inventoryTabs_config_backup')).toBe(false);
     });
 });
+
+describe('restoring a backup over another fill choice', () => {
+    const config = (extra) => ({
+        version: 1,
+        selectedTabId: null,
+        tabs: [{ id: 'a', name: 'Gear', items: [], children: [], updatedAt: T0, ...extra }],
+    });
+
+    test.each([
+        ['a hand-filled backup over a by-mark tab', {}, { rule: 'flip', ruleAt: T0 + 1 }, undefined],
+        ['a by-mark backup over a cleared tab', { rule: 'flip', ruleAt: T0 }, { ruleAt: T0 + 1 }, 'flip'],
+    ])('%s keeps the backup’s', (_name, backup, synced, expected) => {
+        const restored = restampRestoredTabConfig(config(backup));
+        const folded = mergeForKey('settings', KEY).foldPull(restored, config(synced));
+        expect(folded.tabs[0].rule).toBe(expected);
+    });
+});

@@ -20,6 +20,7 @@
 
 import { createChunkedHistory, timeChunkId } from '../../utils/chunked-history.js';
 import { stableStringify } from '../../utils/stable-stringify.js';
+import { onSyncPullApplied } from '../../utils/sync-merge-registry.js';
 import { pickCosts } from './alchemy-cost-record.js';
 import { hasMistakenRepair, withoutMistakenRepair } from './transmute-session-repair.js';
 
@@ -40,7 +41,7 @@ export const NO_CHARACTER = 'default';
  * @returns {Object} The store, as `createChunkedHistory` returns it
  */
 export function createAlchemySessionStore(baseKey, label) {
-    return createChunkedHistory({
+    const store = createChunkedHistory({
         storeName: STORAGE_STORE,
         // `transmuteSessionsRec_` rather than `transmuteSessions_`, so a record
         // key can never be mistaken for the legacy key of a character whose id
@@ -67,6 +68,63 @@ export function createAlchemySessionStore(baseKey, label) {
         liveSafe: true,
         label,
     });
+    return withChangeSignal(store, `${baseKey}Rec_`);
+}
+
+/**
+ * Give a store `onChanged`, which a history on screen follows: told after every save and clear, and after a sync
+ * pull that wrote one of its records. It only tells; `onRefreshed` is not used, since having a listener there
+ * changes what the store keeps as adopted.
+ *
+ * @param {Object} store - A chunked history
+ * @param {string} prefix - Its record key prefix
+ * @returns {Object} The same store
+ */
+function withChangeSignal(store, prefix) {
+    const listeners = new Set();
+    let unsubscribePull = null;
+    const emit = () => {
+        for (const listener of [...listeners]) {
+            try {
+                listener();
+            } catch (error) {
+                console.error('[AlchemySessionStore] A change listener threw:', error);
+            }
+        }
+    };
+    const emitAfter = async (write) => {
+        try {
+            await write;
+        } catch {
+            // The caller of the write handles its failure
+        }
+        emit();
+    };
+    for (const method of ['save', 'clear']) {
+        const write = store?.[method]?.bind(store);
+        if (!write) continue;
+        store[method] = (...args) => {
+            const result = write(...args);
+            if (listeners.size > 0) emitAfter(result);
+            return result;
+        };
+    }
+    if (store) {
+        store.onChanged = (listener) => {
+            listeners.add(listener);
+            unsubscribePull ??= onSyncPullApplied((written, deleted) => {
+                const keys = [...(written?.[STORAGE_STORE] || []), ...(deleted?.[STORAGE_STORE] || [])];
+                if (keys.some((key) => String(key).startsWith(prefix))) emit();
+            });
+            return () => {
+                listeners.delete(listener);
+                if (listeners.size > 0) return;
+                unsubscribePull?.();
+                unsubscribePull = null;
+            };
+        };
+    }
+    return store;
 }
 
 /**

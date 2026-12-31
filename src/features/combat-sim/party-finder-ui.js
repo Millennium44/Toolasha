@@ -111,6 +111,7 @@ import {
     normalizeScoreWeight,
     DEFAULT_SCORE_WEIGHT,
 } from './party-finder.js';
+import { zoneMaxPlayers } from './zone-party.js';
 
 const ACCENT = '#4a9eff';
 const PROGRESS_FILL_START = 'rgba(74, 158, 255, 0.2)';
@@ -826,6 +827,9 @@ export class PartyFinderTab {
         this._el('add-zone').addEventListener('click', () => this._onAddZone());
         this._el('run').addEventListener('click', () => this.start());
         this._el('stop').addEventListener('click', () => this.stop());
+        this._el('max-party').addEventListener('change', (e) => {
+            this._maxPartyWanted = Number(e.target.value);
+        });
         for (const name of ['max-party', 'top-k', 'quick-hours', 'full-hours']) {
             this._el(name).addEventListener('change', () => this._renderPlan());
         }
@@ -2935,6 +2939,23 @@ export class PartyFinderTab {
     // ---------------------------------------------------------------- plan
 
     /**
+     * The Max party box, held to the largest party any picked zone takes: its own choice comes back when a zone that
+     * allows it is picked again.
+     * @param {Object|null} gameData
+     * @private
+     */
+    _renderMaxParty(gameData) {
+        const box = this._el('max-party');
+        if (!box) return;
+        const limits = this._zones.map((z) => zoneMaxPlayers(gameData, z.zoneHrid) ?? DUNGEON_MAX_PARTY);
+        const cap = limits.length ? Math.min(DUNGEON_MAX_PARTY, Math.max(...limits)) : DUNGEON_MAX_PARTY;
+        for (const option of box.options) option.disabled = Number(option.value) > cap;
+        box.disabled = cap < 2;
+        // Every picked zone solo: the box reads empty rather than a size nothing will try
+        box.value = cap < 2 ? '' : String(Math.min(this._maxPartyWanted ?? DUNGEON_MAX_PARTY, cap));
+    }
+
+    /**
      * The search settings as they stand.
      * @returns {{maxPartySize: number, quickHours: number, fullHours: number, topK: number, metric: string}}
      * @private
@@ -3015,10 +3036,13 @@ export class PartyFinderTab {
     _renderPlan() {
         const el = this._el('plan');
         if (!el) return;
+        this._renderMaxParty(buildGameDataPayload());
         const plan = this._plan(buildGameDataPayload());
         const notes = [];
         if (!this._zones.length) notes.push('Pick at least one zone.');
-        else if (!this._hasTeammates() && !(this._trySelfAuras && plan.selfAuraCount)) {
+        else if (plan.perZone.every((zone) => zone.solo)) {
+            // Nothing to add or choose would give these zones a party
+        } else if (!this._hasTeammates() && !(this._trySelfAuras && plan.selfAuraCount)) {
             notes.push('Add teammates to the roster first.');
         } else if (plan.refused) notes.push(plan.refused);
         else {
@@ -3028,9 +3052,13 @@ export class PartyFinderTab {
                     (plan.rerunMax ? `, then up to ${plan.rerunMax} re-run at ${fullHours} h.` : '.')
             );
         }
+        // A solo zone says so once, not per tier
+        const soloNotes = new Set();
         for (const zone of plan.perZone) {
-            if (zone.note) notes.push(`${zone.zone.name} T${zone.zone.difficultyTier}: ${zone.note}.`);
+            if (zone.solo) soloNotes.add(`${zone.note}.`);
+            else if (zone.note) notes.push(`${zone.zone.name} T${zone.zone.difficultyTier}: ${zone.note}.`);
         }
+        notes.push(...soloNotes);
         if (plan.skipped.length) notes.push(`Left out, not runnable here: ${plan.skipped.join('; ')}.`);
         if (plan.weakened.length) {
             notes.push(`Removed talisman line (no effect) on: ${plan.weakened.join(', ')}.`);
@@ -3098,6 +3126,11 @@ export class PartyFinderTab {
             return;
         }
         const plan = this._plan(gameData);
+        if (plan.perZone.length && plan.perZone.every((zone) => zone.solo)) {
+            this._status(`${[...new Set(plan.perZone.map((zone) => zone.note))].join('. ')}.`);
+            this._renderPlan();
+            return;
+        }
         // With no teammates, your own aura variants alone are still worth a run (each aura solo)
         if (!this._hasTeammates() && !(this._trySelfAuras && plan.selfAuraCount)) {
             this._status('Add teammates to the roster first.');

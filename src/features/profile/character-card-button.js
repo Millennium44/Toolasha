@@ -132,7 +132,17 @@ export async function handleViewCardClick(profileData, { open = true } = {}) {
         // Calculate combat score
         let combatScore = null;
         try {
-            const scoreResult = await calculateCombatScore(profileData || { profile: characterData });
+            // Another player's payload lists its own slotted talismans; your own build's are read here
+            const scoreResult = await calculateCombatScore(
+                profileData || {
+                    profile: {
+                        ...characterData,
+                        slottedTalismans: dataManager.hasTalismansLoaded?.()
+                            ? dataManager.getSlottedTalismans()
+                            : undefined,
+                    },
+                }
+            );
             combatScore = scoreResult?.total || null;
         } catch (error) {
             console.warn('[CharacterCardButton] Failed to calculate combat score:', error);
@@ -292,7 +302,15 @@ export async function handleViewCardFromSnapshot(snapshotName, snapshotId, { ope
         // Calculate combat score using snapshot equipment
         let combatScore = null;
         try {
-            const scoreResult = await calculateCombatScore({ profile: syntheticCharacterData });
+            // The loadout's talismans, as the card itself shows, not the ones slotted now
+            const scoreResult = await calculateCombatScore({
+                profile: {
+                    ...syntheticCharacterData,
+                    slottedTalismans: dataManager.hasTalismansLoaded?.()
+                        ? resolveLoadoutTalismans(snapshot.talismanIdMap, dataManager.getCharacterTalismans())
+                        : undefined,
+                },
+            });
             combatScore = scoreResult?.total || null;
         } catch (error) {
             console.warn('[CharacterCardButton] Failed to calculate combat score for snapshot:', error);

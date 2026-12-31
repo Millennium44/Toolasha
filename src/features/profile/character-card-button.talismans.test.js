@@ -25,6 +25,7 @@ vi.mock('../../core/data-manager.js', () => ({
         getCurrentCharacterId: () => game.characterId,
         hasTalismansLoaded: () => Array.isArray(game.characterData?.characterTalismans),
         getCharacterTalismans: () => [...(game.characterData?.characterTalismans || [])],
+        getSlottedTalismans: () => (game.characterData?.characterTalismans || []).filter((row) => row.slotIndex >= 1),
         characterGuildBuffMap: {},
     },
 }));

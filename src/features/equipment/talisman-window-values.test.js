@@ -152,13 +152,13 @@ describe('the window', () => {
         expect(speed.querySelector('.toolasha-talisman-scaled')).toBeNull();
     });
 
-    test('a special line is left alone', () => {
+    test('a special line shows the boost too', () => {
         feature.initialize();
         const modal = openModal();
         const special = row(modal, '/talisman_modifiers/armor', 1, '+2', { special: true });
         game.onClass(modal);
         vi.advanceTimersByTime(100);
-        expect(special.querySelector('.toolasha-talisman-scaled')).toBeNull();
+        expect(special.querySelector('.toolasha-talisman-scaled').textContent).toMatch(/^→ \+/);
     });
 
     test('taking the belt off removes the figures on the next redraw', () => {

@@ -3,6 +3,7 @@
  *
  * In the game's talisman window each modifier line shows its grade value ("+4.5%"). A worn
  * Talisman Belt scales that value (Talisman Power), so this adds the scaled figure beside it: "+4.5% → +5.66%".
+ * Special lines are scaled by the belt like any other (measured on the test server), so they get it too.
  *
  * The window and its rows are found by the game's CSS module class names (TalismanModal_*), and a row's modifier
  * by the React key the game gives it (the modifier hrid), never by the translated label, so a player on the
@@ -19,7 +20,6 @@ const MODAL_CLASS = 'TalismanModal_talismanModal';
 const ROW_SELECTOR = '[class*="TalismanModal_modifierRow"]';
 const VALUE_SELECTOR = '[class*="TalismanModal_value"]';
 const GRADE_SELECTOR = '[class*="TalismanModal_grade"]';
-const SPECIAL_SELECTOR = '[class*="TalismanModal_specialMark"]';
 const SCALED_CLASS = 'toolasha-talisman-scaled';
 const RENDER_DEBOUNCE_MS = 60;
 
@@ -54,6 +54,13 @@ export function scaledLineText(hrid, grade, power, modifierDetailMap) {
     const scaled = scaleTalismanModifier({ hrid, grade }, modifierDetailMap, power);
     if (!scaled) return null;
     return `→ ${formatScaledValue(scaled.value, scaled.detail.isPercent === true)}`;
+}
+
+/** The worn belt's Talisman Power right now (0 without a belt) */
+export function wornTalismanPower() {
+    const initData = dataManager.getInitClientData?.();
+    const belt = dataManager.getEquipment?.()?.get(BELT_LOCATION) || null;
+    return getTalismanPower(belt, initData?.itemDetailMap, initData?.enhancementLevelTotalBonusMultiplierTable);
 }
 
 /**
@@ -182,13 +189,6 @@ class TalismanWindowValues {
         }, RENDER_DEBOUNCE_MS);
     }
 
-    /** The worn belt's Talisman Power right now (0 without a belt) */
-    currentPower() {
-        const initData = dataManager.getInitClientData?.();
-        const belt = dataManager.getEquipment?.()?.get(BELT_LOCATION) || null;
-        return getTalismanPower(belt, initData?.itemDetailMap, initData?.enhancementLevelTotalBonusMultiplierTable);
-    }
-
     render() {
         if (!this.initialized) return;
         const modal = this.watchedModal;
@@ -197,7 +197,7 @@ class TalismanWindowValues {
             return;
         }
         const modifierDetailMap = dataManager.getInitClientData?.()?.talismanModifierDetailMap;
-        const power = this.currentPower();
+        const power = wornTalismanPower();
         const rows = Array.from(modal.querySelectorAll(ROW_SELECTOR));
 
         let keys = null;
@@ -216,9 +216,7 @@ class TalismanWindowValues {
                 }
                 const gradeDigits = /\d+/.exec(row.querySelector(GRADE_SELECTOR)?.textContent || '');
                 const text =
-                    hrid && gradeDigits && !row.querySelector(SPECIAL_SELECTOR)
-                        ? scaledLineText(hrid, Number(gradeDigits[0]), power, modifierDetailMap)
-                        : null;
+                    hrid && gradeDigits ? scaledLineText(hrid, Number(gradeDigits[0]), power, modifierDetailMap) : null;
 
                 if (!text) {
                     line?.remove();

@@ -123,7 +123,8 @@ export function conservativeOverrides(newIds, lookup) {
         const entry = lookup(id);
         if (!entry) continue;
         const type = entry.type || 'checkbox';
-        if (type === 'checkbox' && entry.default === true) overrides.push(id);
+        // `keepsBehavior`: on is what the script did before the setting existed, so off would be the change
+        if (type === 'checkbox' && entry.default === true && !entry.keepsBehavior) overrides.push(id);
     }
     return overrides;
 }

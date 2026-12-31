@@ -20,8 +20,12 @@ export const SHORT_SESSION_MARK = '?';
 
 /** Footnote line for the marks only the Profit/h column carries. */
 export const PROFIT_PER_HOUR_LEGEND =
-    "≈ on Profit/h: priced at today's market, or hours estimated from attempts at today's action speed " +
-    '(the session has no recorded end time). ? on Profit/h: under 5 minutes, so it can be far off';
+    "≈ on Profit/h and Profit/d: priced at today's market, or hours estimated from attempts at today's action speed " +
+    '(the session has no recorded end time). ? on Profit/h and Profit/d: under 5 minutes, so it can be far off';
+
+/** Tooltip on a Profit/d header. */
+export const PROFIT_PER_DAY_HEADER_TITLE =
+    'The hourly profit (Profit/h) over 24 hours. It carries the same marks as Profit/h.';
 
 /** Tooltip on a Profit/h header. */
 export const PROFIT_PER_HOUR_HEADER_TITLE =
@@ -186,6 +190,7 @@ export function sessionProfitPerHour(session, detail, timing, { shopMark = '' } 
     if (todays) notes.push("Profit uses today's market for some of its inputs.");
     return {
         text: formatKMB(perHour, 1) + mark,
+        mark,
         perHour,
         estimated: hoursInfo.estimated,
         short: Boolean(short),
@@ -281,7 +286,27 @@ export function totalsProfitPerHour(group, hours, { shopMark = '' } = {}) {
         group.catalystUnpricedSessions > 0 ||
         group.catalystUnrecordedSessions > 0;
     const value = net === 0 && missing ? null : net / hours.hours;
-    return { text: formatKMB(net / hours.hours, 1) + mark, title: notes.join(' '), value };
+    return {
+        text: formatKMB(net / hours.hours, 1) + mark,
+        mark,
+        perHour: net / hours.hours,
+        title: notes.join(' '),
+        value,
+    };
+}
+
+/**
+ * The Profit/d figure of a Profit/h one, from a session row ({@link sessionProfitPerHour}) or a totals row
+ * ({@link totalsProfitPerHour}): the same figure times 24, with the same marks, tooltip and dash.
+ * @param {{text: string, title?: string, mark?: string, perHour?: number|null, value?: number|null}} hourly
+ * @returns {Object} The same shape
+ */
+export function asProfitPerDay(hourly) {
+    if (hourly.mark === undefined) return hourly;
+    const perDay = hourly.perHour * 24;
+    const day = { ...hourly, text: formatKMB(perDay, 1) + hourly.mark, perHour: perDay };
+    if (hourly.value !== undefined && hourly.value !== null) day.value = hourly.value * 24;
+    return day;
 }
 
 /**
@@ -293,7 +318,18 @@ export function totalsProfitPerHour(group, hours, { shopMark = '' } = {}) {
  * @returns {HTMLTableCellElement}
  */
 export function createProfitPerHourCell(session, detail, timing, colors, options = {}) {
-    const { text, title, perHour, short } = sessionProfitPerHour(session, detail, timing, options);
+    return createRateCell(sessionProfitPerHour(session, detail, timing, options), colors);
+}
+
+/**
+ * The Profit/d `<td>` of a session row; same arguments as {@link createProfitPerHourCell}.
+ * @returns {HTMLTableCellElement}
+ */
+export function createProfitPerDayCell(session, detail, timing, colors, options = {}) {
+    return createRateCell(asProfitPerDay(sessionProfitPerHour(session, detail, timing, options)), colors);
+}
+
+function createRateCell({ text, title, perHour, short }, colors) {
     const td = document.createElement('td');
     td.textContent = text;
     const color = perHour === null ? '#888' : perHour >= 0 ? colors.profit : colors.loss;
@@ -303,18 +339,19 @@ export function createProfitPerHourCell(session, detail, timing, colors, options
 }
 
 /**
- * The CSV pair for a session: the Profit/h value ('' for "—") and the note a spreadsheet reader needs
+ * The CSV values for a session: the Profit/h and Profit/d values ('' for "—") and the note a spreadsheet reader needs
  * where the hours were estimated or the session was short.
  * @param {Object} session
  * @param {Object} detail
  * @param {{actionTime: number, efficiency: number}|null} timing
- * @returns {{value: number|string, note: string}}
+ * @returns {{value: number|string, dayValue: number|string, note: string}}
  */
 export function csvProfitPerHour(session, detail, timing) {
     const result = sessionProfitPerHour(session, detail, timing);
-    if (result.perHour === null) return { value: '', note: '' };
+    if (result.perHour === null) return { value: '', dayValue: '', note: '' };
     return {
         value: Math.round(result.perHour),
+        dayValue: Math.round(result.perHour * 24),
         note: [
             result.estimated
                 ? "Profit/h hours estimated from attempts at today's action speed (no end time recorded)"

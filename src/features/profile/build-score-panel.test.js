@@ -356,6 +356,29 @@ describe('guild shrines, which only your own character has', () => {
     });
 });
 
+describe('talismans', () => {
+    test('get their own section, and two that read the same are both listed', () => {
+        const row = (slot) => ({
+            name: 'Combat talisman G5 G4',
+            value: '9000.0',
+            cost: 9e9,
+            slot,
+            key: `talisman-combat-${slot}`,
+        });
+        const score = scored({
+            talismanKnown: true,
+            talismanCombat: 18000,
+            breakdown: { talismans: [row(1), row(2)] },
+            skillerBreakdown: {},
+        });
+        setScoreSource(() => score);
+        buildScorePanel.show();
+
+        expect(header('combat-talismans').textContent).toContain('18000.0');
+        expect(topContributors(score)).toHaveLength(2);
+    });
+});
+
 describe('biggest contributors', () => {
     test('the largest five lines across both scores, largest first', () => {
         const top = topContributors(scored());
@@ -508,5 +531,29 @@ describe('the copy button', () => {
         buildScorePanel.show();
 
         expect(button()).toBeUndefined();
+    });
+});
+
+describe('the total without talismans', () => {
+    const share = { talismanKnown: true, talismanCombat: 40, skillerTalisman: 0 };
+    test.each([
+        ['unknown', { talismanKnown: false, talismanCombat: 40 }, ''],
+        ['none slotted', { ...share, talismanCombat: 0 }, ''],
+        ['some', share, 'Without talismans: 260.0'],
+        ['incomplete', { ...share, incomplete: true }, 'Without talismans: ≥ 260.0'],
+    ])('%s: on hover of the total, and at the end of the opened talismans', (_name, overrides, expected) => {
+        const rows = [{ name: 'Combat talisman G1', value: '40.0', cost: 40_000_000, slot: 1, key: 't1' }];
+        setScoreSource(() => scored({ ...overrides, breakdown: { ...scored().breakdown, talismans: rows } }));
+        buildScorePanel.show();
+        const total = () =>
+            [...buildScorePanel.panel.querySelectorAll('div')].find(
+                (el) => el.firstChild?.textContent === 'Combat Score'
+            );
+        expect(total().title).toBe(expected);
+
+        header('combat-talismans')?.click();
+        const opened = body('combat-talismans')?.textContent ?? '';
+        expect(opened.endsWith(expected)).toBe(true);
+        expect(opened.includes('Without talismans')).toBe(Boolean(expected));
     });
 });
