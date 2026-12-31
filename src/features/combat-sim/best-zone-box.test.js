@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
     hold: null,
     cancels: 0,
     net: 0,
+    opens: true,
     opened: [],
 }));
 
@@ -41,7 +42,7 @@ vi.mock('./all-zones-runner.js', async (importOriginal) => ({
 vi.mock('../../utils/combat-zone-open.js', () => ({
     openCombatZoneAtTier: async (...args) => {
         mocks.opened.push(args);
-        return { opened: true, tierConfirmed: true, filled: true };
+        return { opened: mocks.opens, tierConfirmed: true, filled: true };
     },
 }));
 
@@ -66,7 +67,7 @@ function menuFor(item) {
 }
 
 beforeEach(() => {
-    Object.assign(mocks, { sims: [sim()], sweeps: 0, hold: null, cancels: 0, opened: [], net: 0 });
+    Object.assign(mocks, { sims: [sim()], sweeps: 0, hold: null, cancels: 0, opened: [], net: 0, opens: true });
     mocks.gameData = { actionDetailMap: {}, combatMonsterDetailMap: {}, itemDetailMap: {} };
     vi.spyOn(config, 'getSetting').mockReturnValue(true);
     vi.spyOn(loadoutSnapshot, 'whenReady').mockResolvedValue(true);
@@ -153,6 +154,28 @@ describe('after Fight', () => {
 
         expect(box()).toBeNull();
         expect(document.querySelector('.toolasha-toast').textContent).toContain('Pick loadout "Tank"');
+    });
+
+    test('a zone that did not open keeps the box, with why', async () => {
+        mocks.opens = false;
+        combatSimUI.openBestZone('/items/fang');
+        await flush();
+        press('fight');
+        await flush();
+
+        expect(box().textContent).toContain('Could not open Alpha');
+    });
+
+    test('a finished run keeps the reopened panel from changing the build', () => {
+        combatSimUI.buildPanel();
+        const refresh = vi.spyOn(combatSimUI._editor, 'refreshFromGame').mockImplementation(() => false);
+        vi.spyOn(combatSimUI._editor, 'isInitialized').mockReturnValue(true);
+        combatSimUI.show();
+        const { canFollow } = refresh.mock.calls.at(-1)[0];
+        expect(canFollow()).toBe(true);
+        combatSimUI._seekResults = [];
+        expect(canFollow()).toBe(false);
+        combatSimUI.destroy();
     });
 
     test('a named loadout with snapshots off is said in the gear line', async () => {

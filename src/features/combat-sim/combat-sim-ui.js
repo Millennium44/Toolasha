@@ -15095,7 +15095,11 @@ class CombatSimUI {
             // readings inside it that nobody has edited should follow the game
             // — guild shrines bought since the panel was last open were showing
             // their old levels until "Reset to Me" rebuilt the whole DTO.
-            this._editor.refreshFromGame?.();
+            // A changed default loadout waits: not under a run, nor beside results of the build as it stands
+            this._editor.refreshFromGame?.({
+                canFollow: () =>
+                    !this._bestZoneBusy() && !this._activeResultKind && !this._seekResults && !this._simHistory.length,
+            });
         }
     }
 

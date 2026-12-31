@@ -355,9 +355,14 @@ export class BestZoneBox {
         else if (!opened.tierConfirmed) {
             note = `Set the difficulty to T${difficultyTier} yourself${count ? ` and the count to ${count}` : ''}.`;
         } else if (count && !opened.filled) note = `Type ${count} into the count yourself.`;
-        const message = [note, opened?.opened ? loadoutHint(state.result) : ''].filter(Boolean).join(' ');
+        // Nothing opened: the box stays, with why
+        if (!opened?.opened) {
+            this._note(state, note);
+            return;
+        }
+        const message = [note, loadoutHint(state.result)].filter(Boolean).join(' ');
         // The box would sit over the game's window (all of it on a phone), so it goes and says the rest elsewhere
-        const said = Boolean(opened?.opened && state.onFight?.(message));
+        const said = Boolean(state.onFight?.(message));
         this.close();
         if (message && !said) showToast(message, { kind: 'warn', duration: 8000 });
     }
