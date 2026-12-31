@@ -767,6 +767,12 @@ describe('shrine targets', () => {
         ['something gathered; no craft with a part out of reach', {}, {}, { [BLUE]: item('log') }],
         ['a craft of gathered parts', { blocked: [] }, {}, { [PURPLE]: item('cheese'), [BLUE]: item('milk') }],
         ['an item held in enough copies', { bag: { gem: 120 } }, {}, { [BLUE]: item('gem'), [PURPLE]: item('gem') }],
+        [
+            'the held item it takes the smallest share of',
+            { bag: { cheese: 3, gem: 1000 } },
+            {},
+            { [BLUE]: item('gem'), [PURPLE]: item('gem') },
+        ],
         ['a held item too few to cover', { bag: { gem: 11 } }, {}, { [BLUE]: item('log') }],
         ['a held item a loadout names', { bag: { gem: 120 } }, { used: ['gem'] }, { [BLUE]: item('log') }],
         ['tokens where ticked', {}, { tokens: [BLUE, PURPLE] }, { [BLUE]: 'tokens', [PURPLE]: 'tokens' }],

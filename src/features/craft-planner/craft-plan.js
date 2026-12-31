@@ -498,9 +498,11 @@ function shrineDefaults(state, buffHrid, targetLevel, tokenCredits) {
     const inUse = state.inUse?.() || new Set();
     /** @returns {{rank: number, effort: number}|null} */
     const waysTo = (itemHrid, units) => {
-        if ((state.bag.get(itemHrid) || 0) >= units && !inUse.has(itemHrid)) {
+        const held = state.bag.get(itemHrid) || 0;
+        if (held > 0 && held >= units && !inUse.has(itemHrid)) {
             const gear = gameData.itemDetailMap[itemHrid]?.equipmentDetail ? 1 : 0;
-            return { rank: 0, effort: gear };
+            // Gear last, then the smallest share of the stack: twenty rare parts are not "less" than a thousand pearls
+            return { rank: 0, effort: gear + units / held };
         }
         if (gathered(itemHrid)) return { rank: 1, effort: units };
         const raw = rawUnits(itemHrid);
