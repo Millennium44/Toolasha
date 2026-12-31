@@ -107,7 +107,10 @@ vi.mock('../../core/storage.js', () => ({
             if (next !== undefined) game.stored.set(key, next);
             return { written: true };
         },
-        onWrite: () => () => {},
+        onWrite: (listener) => {
+            game.onWrite = listener;
+            return () => {};
+        },
         onBeforeTeardown: () => () => {},
     },
 }));
@@ -307,7 +310,7 @@ describe('buy or make in a walk that gathers', () => {
         press('‹');
         expect(strip()).toContain('gather Log: nothing more of it can be queued now');
         press('›');
-        expect(strip()).toContain('craft Lumber: nothing more of it can be queued now');
+        expect(strip()).toContain('Lumber is on Buy now: skip this step');
         press('Skip');
         expect(strip()).toContain('Bench waits for Lumber (to buy).');
     });
@@ -337,6 +340,88 @@ describe('buy or make in a walk that gathers', () => {
         press('Next');
 
         expect(strip()).toContain('Step 2 of 2: craft 1 Lumber');
+    });
+
+    /** The game's panel for the action the walk opened, and its count box */
+    async function countBox() {
+        document.body.insertAdjacentHTML(
+            'beforeend',
+            '<div class="SkillActionDetail_skillActionDetail__a"><input value="1" /></div>'
+        );
+        await vi.advanceTimersByTimeAsync(2000);
+        return document.querySelector('[class*="SkillActionDetail_skillActionDetail"] input');
+    }
+
+    async function edit(id, count) {
+        const field = row(id);
+        field.value = String(count);
+        field.dispatchEvent(new Event('blur'));
+        await vi.advanceTimersByTimeAsync(2000);
+    }
+
+    it('works the shown step out again when a target or a switch changes', async () => {
+        await openWith(16);
+        press('▶ Walk what can start (2)');
+        const box = await countBox();
+        expect(box.value).toBe('8');
+
+        await edit('a', 1);
+        expect(strip()).toContain('Step 1 of 2: craft 4 Lumber');
+        expect(box.value).toBe('4');
+
+        await buy('Lumber');
+        expect(strip()).toBe('Step 1 of 1: Lumber is on Buy now: skip this step');
+        press('Make');
+        await vi.advanceTimersByTimeAsync(2000);
+        expect(strip()).toContain('Step 1 of 2: craft 4 Lumber — count 4 filled');
+
+        document.querySelector('[data-craft-key="on-a"]').click();
+        await settle();
+        expect(strip()).toBe('Step 1 of 1: craft Lumber: nothing more of it can be queued now');
+    });
+
+    it.each([
+        ['while the step had a count', false],
+        ['while its item was on Buy', true],
+    ])('never types over a number the player typed %s', async (_case, bought) => {
+        await openWith(16);
+        press('▶ Walk what can start (2)');
+        const box = await countBox();
+        if (bought) await buy('Lumber');
+        box.value = '3';
+        await vi.advanceTimersByTimeAsync(2000);
+        if (bought) press('Make');
+        await edit('a', 1);
+
+        expect(strip()).toContain('craft 4 Lumber');
+        expect(box.value).toBe('3');
+    });
+
+    it('counts a shown craft on no gathering that would only be queued after it', async () => {
+        await openWith(16);
+        press('▶ Walk what can start (2)');
+
+        await edit('a', 3);
+
+        // 12 lumber are asked and 16 logs held: the 8 logs still to gather come behind this step
+        expect(strip()).toContain('Step 1 of 3: craft 8 Lumber');
+        await queue(LUMBER, 8);
+        press('Next');
+        expect(strip()).toContain('gather at Tree, count 9');
+    });
+
+    it('follows a change made in another tab, the window closed or not', async () => {
+        await openWith(16);
+        press('▶ Walk what can start (2)');
+        craftPlanner.panel.hide({ remember: false });
+        const key = 'craftPlannerTargets_c1';
+        const record = structuredClone(game.stored.get(key));
+        record.buys = { [item('lumber')]: { on: true, at: Date.now() } };
+        game.stored.set(key, record);
+        game.onWrite({ storeName: 'settings', keys: [key], origin: 'remote' });
+        await settle();
+
+        expect(strip()).toBe('Step 1 of 1: Lumber is on Buy now: skip this step');
     });
 
     it('says the gathering the walk queued is still to run in TIME LEFT', async () => {

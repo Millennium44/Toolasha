@@ -458,6 +458,7 @@ const WALK_FLAGS = [
     'gatherQueued',
     'alreadyQueued',
     'nothingNow',
+    'nothingLine',
     'unseenWarn',
 ];
 
@@ -472,6 +473,7 @@ function stepLabel(step) {
     // A step that has been queued has nothing left to press: it says so, and keeps any warning in view
     if (step.done) return `${step.kind === 'craft' ? 'Queued' : 'Done'} ✓ ${queuedMore(step) || base}${warn}`;
     if (step.nothingNow) {
+        if (step.nothingLine) return `${step.nothingLine}${warn}`;
         return `${step.gather ? 'gather' : verb} ${step.itemName}: nothing more of it can be queued now${warn}`;
     }
     if (step.alreadyQueued) return `${base}, already queued${warn}`;
@@ -532,6 +534,8 @@ class CraftingPlanWalk {
          * @type {Set<*>}
          */
         this.queuedBefore = new Set();
+        /** The step whose count box is being filled or watched */
+        this._fillStep = null;
         /** Why the walk ended, shown in the strip until it is dismissed */
         this.message = '';
         /** @type {((step: Object) => void)|null} The seam hook itself */
@@ -658,6 +662,8 @@ class CraftingPlanWalk {
      * @param {(visited: Array<Object>) => Array<Object>} [options.replan] - The steps to follow the ones visited so
      *   far, asked for when a step is queued or skipped; each visited step must be left out
      * @param {(steps: Array<Object>, warn: string) => string} [options.endLine] - The end line, in place of the walk's own
+     * @param {(step: Object) => string} [options.nothingLine] - Why the plan has no count for a step any more, in place
+     *   of the walk's own line; '' when the caller has no reason of its own
      * @param {() => string} [options.standing] - A warning kept after the step's line while it applies, '' when it does not
      * @param {string} [starter] - Who started it. Crafting Plan's own surfaces take the default; the Iron Cow
      *   queue walk passes its own name, so turning Crafting Plan off does not end its walk
@@ -666,7 +672,7 @@ class CraftingPlanWalk {
     start(
         steps,
         starter = CRAFTING_PLAN_STARTER,
-        { finalNote = '', replan = null, endLine = null, standing = null } = {}
+        { finalNote = '', replan = null, endLine = null, nothingLine = null, standing = null } = {}
     ) {
         if (!Array.isArray(steps) || steps.length === 0) return false;
         if (this.refuseStart()) return false;
@@ -687,6 +693,7 @@ class CraftingPlanWalk {
         this.finalNote = finalNote;
         this.replan = replan;
         this.endLine = endLine;
+        this.nothingLine = nothingLine;
         this.standing = standing;
         this.index = 0;
         this.active = true;
@@ -771,6 +778,7 @@ class CraftingPlanWalk {
         this._alchemyTickNow = null;
         this._fillCleanup?.();
         this._fillCleanup = null;
+        this._fillStep = null;
     }
 
     /**
@@ -800,9 +808,11 @@ class CraftingPlanWalk {
         this._alchemyTickNow = null;
         this._fillCleanup?.();
         this._fillCleanup = null;
+        this._fillStep = null;
         this.finalNote = '';
         this.replan = null;
         this.endLine = null;
+        this.nothingLine = null;
         this.standing = null;
         this.message = message;
         // The hook belonged to the walk that just ended; see its own comment
@@ -888,7 +898,8 @@ class CraftingPlanWalk {
 
     /**
      * An open step takes its count from the plan as it is now, when the walk has one to ask: shown again, or first
-     * shown with another left open.
+     * shown with another left open. Steps the plan now puts before it, which nobody has visited, are not counted on:
+     * they will be queued after it.
      * @param {Object} step
      * @private
      */
@@ -897,12 +908,19 @@ class CraftingPlanWalk {
         let fresh = null;
         try {
             const others = this.steps.slice(0, this.reached + 1).filter((other) => other !== step);
-            fresh = this.replan(others).find((other) => other.key === step.key);
+            const planned = this.replan(others);
+            const at = planned.findIndex((other) => other.key === step.key);
+            fresh = planned[at];
+            if (at > 0) {
+                const alone = this.replan([...others, ...planned.slice(0, at)]);
+                fresh = alone.find((other) => other.key === step.key);
+            }
         } catch (error) {
             console.error('[CraftingPlanWalk] The step could not be worked out again:', error);
         }
         // An old count is not offered
         step.nothingNow = !fresh;
+        step.nothingLine = fresh ? '' : this.nothingLine?.(step) || '';
         if (!fresh) return;
         // A gathering step's items go with its count: its label and the end line are worded from them
         const { count, actions, label, perCraft, upgradeItemHrid, itemName, gather } = fresh;
@@ -1114,6 +1132,7 @@ class CraftingPlanWalk {
         let observed = null;
         step.countFilled = false;
         this._watchTyping(step);
+        this._fillStep = step;
 
         const setFilled = (value) => {
             if (step.countFilled === value) return;
@@ -1122,7 +1141,7 @@ class CraftingPlanWalk {
         };
 
         const tryFill = () => {
-            if (!this.active || this.steps[this.index] !== step || step.done || step.nothingNow) return;
+            if (!this.active || this.steps[this.index] !== step || step.done) return;
 
             let input = null;
             if (step.alchemyType) {
@@ -1156,9 +1175,11 @@ class CraftingPlanWalk {
             if (input && !step.playerEdited) {
                 // Written through React's own setter, and again whenever the box is a new element (the form
                 // remounted) or no longer shows the figure; then read back: "filled" is only said if it shows it
+                // A step with nothing to queue is only watched, for a figure typed before a count comes back to it
                 if (input !== lastInput || written !== figure()) writes = 0;
                 written = figure();
-                if ((input !== lastInput || input.value !== figure()) && writes < COUNT_WRITES_PER_BOX) {
+                const differs = input !== lastInput || input.value !== figure();
+                if (!step.nothingNow && differs && writes < COUNT_WRITES_PER_BOX) {
                     writes++;
                     setReactInputValue(input, step.actions, { focus: false });
                 }
@@ -1179,6 +1200,8 @@ class CraftingPlanWalk {
                       ? ITEM_WAIT_POLL_MS
                       : NAV_SETTLE_MS;
                 this.timerRegistry.scheduleTimeout(tryFill, wait);
+            } else {
+                this._fillStep = null;
             }
         };
 
@@ -1409,23 +1432,35 @@ class CraftingPlanWalk {
     }
 
     /**
-     * Another step was queued while this one is shown, so a walk that plans again works its count out once more. A
-     * running fill takes the new figure by itself; a step that had nothing to type starts one.
+     * What the shown step's count rests on has changed, so a walk that plans again works it out once more. A running
+     * fill takes the new figure by itself; a step that had nothing to type starts one.
      * @private
      */
     _refreshShown() {
         const step = this.currentStep();
         if (!this.replan || !step?.visited || step.done || step.kind !== 'craft') return;
         const before = `${step.count}|${step.actions}|${step.nothingNow}`;
-        const hadNothing = Boolean(step.nothingNow);
         this._recount(step);
         if (before === `${step.count}|${step.actions}|${step.nothingNow}`) return;
         step.countFilled = false;
-        if (hadNothing && !step.nothingNow && !step.waiting && !step.playerEdited) {
+        if (this._fillStep !== step && !step.nothingNow && !step.waiting && !step.playerEdited) {
             this._fillCleanup?.();
             this._prefillSoon(step);
         }
         this._armIdleTimeout();
+    }
+
+    /**
+     * What the caller plans from has changed (a target edited, an item bought instead of made): the shown step and the
+     * ones not yet visited are worked out again. The shown step stays, whatever its count becomes.
+     */
+    refresh() {
+        const step = this.currentStep();
+        if (!step || !this.replan) return;
+        this._refreshShown();
+        // As at the start of the walk, the steps that follow count on the shown one being queued
+        this._replanRest(step.done ? null : step);
+        this._render();
     }
 
     /** The warnings the end line keeps: the last step's, and those of steps credited while not shown. @private */
@@ -1513,16 +1548,17 @@ class CraftingPlanWalk {
     /**
      * Replace the steps not yet visited with the caller's fresh ones, when it gave a way to make them. A
      * failure leaves none: an old count is not offered.
+     * @param {Object|null} [open] - A visited step the fresh ones may count on, because it is still to be queued
      * @private
      */
-    _replanRest() {
+    _replanRest(open = null) {
         if (!this.replan) return;
         const visited = this.steps.slice(0, this.reached + 1);
         let rest = [];
         try {
             const listed = new Set(visited.map((step) => step.key));
             // One action is never two steps
-            rest = this.replan(visited).filter((step) => !listed.has(step.key));
+            rest = this.replan(visited.filter((step) => step !== open)).filter((step) => !listed.has(step.key));
         } catch (error) {
             console.error('[CraftingPlanWalk] The remaining steps could not be worked out:', error);
         }

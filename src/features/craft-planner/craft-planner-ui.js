@@ -51,7 +51,13 @@ import {
     shrineName,
     TOKEN_PICK,
 } from './craft-planner-shrine.js';
-import { CRAFT_PLANNER_STARTER, startCraftWalk, stopCraftWalk, walkSteps } from './craft-planner-walk.js';
+import {
+    isCraftWalkRunning,
+    refreshCraftWalk,
+    startCraftWalk,
+    stopCraftWalk,
+    walkSteps,
+} from './craft-planner-walk.js';
 import {
     addTarget,
     addTargetOnce,
@@ -482,7 +488,8 @@ const craftPlanner = {
         if (keys && !keys.includes(`${CRAFT_TARGETS_KEY}_${this.owner}`)) return;
         // The load in flight may have read before this write: read again once it is done
         if (this.loadState === 'loading') this.reread = true;
-        else if (this._visible()) this._load({ quiet: true });
+        // A walk goes on behind a closed window, a phone's above all, and follows the record too
+        else if (this._visible() || isCraftWalkRunning()) this._load({ quiet: true });
         else this.loadState = 'none';
     },
 
@@ -506,6 +513,7 @@ const craftPlanner = {
             if (quiet && JSON.stringify(record) === JSON.stringify(this.record)) return;
             this.record = record;
             this.loadState = 'loaded';
+            refreshCraftWalk();
         }
         // A reread changes the lists alone, which waits for a hidden tab and for a press to end
         if (quiet) this._touch(0);
@@ -539,6 +547,8 @@ const craftPlanner = {
                 ? 'Not saved: storage could not be written. The target stays here until this page closes.'
                 : 'Not saved: storage could not be written. Nothing was changed.';
         }
+        // Whether or not it was saved: a target not saved yet carries its own edits
+        refreshCraftWalk();
         this._render();
         return Boolean(record);
     },
@@ -713,7 +723,7 @@ const craftPlanner = {
                 this._endMakingWay();
                 return;
             }
-            const walking = craftingPlanWalk.active && craftingPlanWalk.starter === CRAFT_PLANNER_STARTER;
+            const walking = isCraftWalkRunning();
             const modal = actionWindow();
             if (!modal) {
                 if (done) this._comeBack();
@@ -1468,8 +1478,10 @@ const craftPlanner = {
             const remove = button(
                 '✕',
                 () => {
-                    if (this._unsaved(this.owner).delete(target.id)) this.panel?.render();
-                    else this._change(removeTarget(target.id));
+                    if (this._unsaved(this.owner).delete(target.id)) {
+                        refreshCraftWalk();
+                        this.panel?.render();
+                    } else this._change(removeTarget(target.id));
                 },
                 { key: `remove-${target.id}`, title: 'Remove' }
             );

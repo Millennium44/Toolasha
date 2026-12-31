@@ -201,6 +201,21 @@ function endLine(targets, steps, warn, buys) {
     return lastLine;
 }
 
+/** Why a step has no count any more, when that is a purchase: `Lumber is on Buy now: skip this step` */
+function boughtLine({ gather, itemHrid }, buys) {
+    const items = gather ? gather.map((entry) => entry.itemHrid) : [itemHrid];
+    const names = items.filter((hrid) => buys.has(hrid)).map(itemName);
+    return names.length ? `${names.join(' and ')} ${names.length > 1 ? 'are' : 'is'} on Buy now: skip this step` : '';
+}
+
+/** Whether the running walk is this feature's */
+export const isCraftWalkRunning = () => craftingPlanWalk.active && craftingPlanWalk.starter === CRAFT_PLANNER_STARTER;
+
+/** The targets or what is bought have changed: our running walk, if any, follows */
+export function refreshCraftWalk() {
+    if (isCraftWalkRunning()) craftingPlanWalk.refresh();
+}
+
 /**
  * Walk the gathering the targets are short of and the crafts behind it.
  * @param {() => Array<Object>} targetsNow - The saved targets, asked again at each step
@@ -212,6 +227,7 @@ export function startCraftWalk(targetsNow, buysNow) {
     if (!first.length) return false;
     return craftingPlanWalk.start(first, CRAFT_PLANNER_STARTER, {
         replan: (visited) => walkSteps(targetsNow(), visited, null, buysNow()),
+        nothingLine: (step) => boughtLine(step, buysNow()),
         endLine: (steps, warn) => endLine(targetsNow(), steps, warn, buysNow()),
         standing: queueBlockerLine,
     });
