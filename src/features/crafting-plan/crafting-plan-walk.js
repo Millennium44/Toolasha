@@ -43,7 +43,7 @@ import { readAlchemyTabType } from '../alchemy/alchemy-tabs.js';
 import { hasCoarsePointer, isMobileMode } from '../../utils/mobile.js';
 import { makeDraggable } from '../../utils/floating-panel.js';
 import { clampPanelToViewport, clearPosition, restoreGeometry, saveGeometry } from '../../utils/panel-geometry.js';
-import { registerFloatingPanel, unregisterFloatingPanel } from '../../utils/panel-z-index.js';
+import { bringPanelToFront, registerFloatingPanel, unregisterFloatingPanel } from '../../utils/panel-z-index.js';
 import { navigateToMarketplace } from '../../utils/marketplace-tabs.js';
 import { cannotBuy } from '../../utils/ironcow-valuation.js';
 import { leafSource } from './leaf-source.js';
@@ -1334,11 +1334,10 @@ class CraftingPlanWalk {
             // More than was typed is the player's own figure; the Queued line says it
             const typed = formatWithSeparator(step.count);
             if (kept === null) {
-                step.warn = `The game queued it with no count instead of the ${typed} typed, so it will not stop by itself`;
+                step.warn = `Queued with no count, not the ${typed} filled in, so it will not stop by itself.`;
             } else if (kept < step.count) {
-                step.warn =
-                    `The game queued ${formatWithSeparator(kept)} instead of the ${typed} typed, so the ` +
-                    'queue is short. Walk it again to queue the rest';
+                const queued = formatWithSeparator(kept);
+                step.warn = `${queued} queued, not the ${typed} filled in, so later steps may run short.`;
             }
         }
         // What the server kept, for a caller's end line: null for a row with no count
@@ -1658,7 +1657,7 @@ class CraftingPlanWalk {
         restoreStripPosition(strip);
 
         const detach = makeDraggable(strip, handle, ({ left, top }) => {
-            if (this._clearance?.isDocked()) return;
+            if (this._clearance?.refusesSpot()) return;
             saveStripPosition({ left: parseFloat(left), top: parseFloat(top) });
         });
         cleanups.push(detach);
@@ -1709,7 +1708,9 @@ class CraftingPlanWalk {
                 return;
             }
             const strip = this._strip();
-            strip.querySelector('[data-role="label"]').textContent = this.message;
+            const label = strip.querySelector('[data-role="label"]');
+            const ended = label.textContent !== this.message;
+            label.textContent = this.message;
             strip.querySelector('[data-role="arrows"]').style.display = 'none';
             strip.querySelector('[data-role="skip"]').hidden = true;
             strip.querySelector('[data-role="next"]').hidden = true;
@@ -1717,6 +1718,8 @@ class CraftingPlanWalk {
             // Only Dismiss is left to press: the window has its full size back
             this._clearance?.release();
             this._clearance = null;
+            // Once, when the line appears: another panel may be lying over Dismiss
+            if (ended) bringPanelToFront(strip);
             return;
         }
 

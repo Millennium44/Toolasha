@@ -89,6 +89,9 @@ vi.mock('../../utils/action-panel-helper.js', () => ({
     resolveDetailPanel: () => ({ actionHrid: mocks.panelActionHrid }),
 }));
 
+vi.mock('../../core/storage.js', () => ({ default: { get: async () => ({}), set: async () => true } }));
+
+const { draggableModals } = await import('../ui/draggable-modals.js');
 const {
     default: craftingPlanWalk,
     buildWalkSteps,
@@ -928,7 +931,9 @@ test("a short step's warning is still said when nothing is left to follow it", (
     });
     craftingPlanWalk.next();
 
-    expect(document.getElementById('mwi-crafting-walk-strip').textContent).toContain('The game queued 2 instead');
+    expect(document.getElementById('mwi-crafting-walk-strip').textContent).toContain(
+        '2 queued, not the 5 filled in, so later steps may run short.'
+    );
 });
 
 describe('turning Crafting Plan off while another surface walks', () => {
@@ -1262,9 +1267,13 @@ describe('the walk bar and count box', () => {
 });
 
 test.each([
-    ['fewer', { hasMaxCount: true, maxCount: 20 }, ['Queued ✓ craft 24 X', 'queued 20 instead of the 24', 'is short']],
+    [
+        'fewer',
+        { hasMaxCount: true, maxCount: 20 },
+        ['Queued ✓ craft 24 X', '20 queued, not the 24 filled in', 'may run short'],
+    ],
     ['more', { hasMaxCount: true, maxCount: 25 }, ['Queued ✓ 25 × X']],
-    ['no count', { hasMaxCount: false }, ['with no count instead of the 24', 'will not stop by itself']],
+    ['no count', { hasMaxCount: false }, ['with no count, not the 24 filled in', 'will not stop by itself']],
 ])('a row with %s than typed is said as it is', (_case, row, said) => {
     craftingPlanWalk.start(
         [{ ...step('/a'), count: 24, actions: 24, verifyCount: true }, step('/b')],
@@ -1273,7 +1282,7 @@ test.each([
     mocks.wsHandlers.get('actions_updated')({ endCharacterActions: [{ id: 1, actionHrid: '/a', ...row }] });
 
     for (const part of said) expect(stripText()).toContain(part);
-    expect(stripText().includes('is short')).toBe(_case === 'fewer');
+    expect(stripText().includes('may run short')).toBe(_case === 'fewer');
 });
 
 describe('the walk bar and the game’s action window', () => {
@@ -1376,7 +1385,7 @@ describe('the walk bar and the game’s action window', () => {
         expect(modal().classList.contains('mwi-walk-clear-still')).toBe(true);
     });
 
-    test('a bar dropped on the window saves where the player put it, not the spot it is docked at', () => {
+    test('neither the spot a bar is dropped on the window nor the one it is docked at is saved', () => {
         HTMLElement.prototype.getBoundingClientRect.mockImplementation(function () {
             if (this.id === 'mwi-crafting-walk-strip') {
                 const top = parseFloat(this.style.top) || 0;
@@ -1398,18 +1407,59 @@ describe('the walk bar and the game’s action window', () => {
         pointer(handle, 'pointerup', x, 370);
         vi.advanceTimersByTime(0);
 
-        const saves = mocks.geometry.filter(([what]) => what === 'save');
-        expect(saves.map(([, , spot]) => spot.top)).toEqual([360]);
+        const saves = () => mocks.geometry.filter(([what]) => what === 'save');
+        expect(saves()).toEqual([]);
         expect(strip().style.top).toBe(opening);
         // A click on the grip of the docked bar, the pointer shaking a little
         pointer(handle, 'pointerdown', x, parseFloat(opening) + 10);
         pointer(handle, 'pointermove', x + 1, parseFloat(opening) + 11);
         pointer(handle, 'pointerup', x + 1, parseFloat(opening) + 11);
         vi.advanceTimersByTime(0);
-        expect(mocks.geometry.filter(([what]) => what === 'save')).toHaveLength(1);
+        expect(saves()).toEqual([]);
         modal().remove();
         vi.advanceTimersByTime(400);
         expect(strip().style.top).toBe('360px');
+        // With no window to drop it on, a spot is the player's to keep
+        pointer(handle, 'pointerdown', x, 370);
+        pointer(handle, 'pointermove', x, 410);
+        pointer(handle, 'pointerup', x, 410);
+        expect(saves().map(([, , spot]) => spot.top)).toEqual([400]);
+    });
+
+    test.each([
+        [
+            'dragged by its own drag bar',
+            (bar) => {
+                pointer(bar, 'pointerdown', 500, 300);
+                pointer(bar, 'pointermove', 500, 100);
+                pointer(bar, 'pointerup', 500, 100);
+                vi.advanceTimersByTime(0);
+            },
+        ],
+        ['left where the bar allowed it', () => (modal().style.transform = 'translate(0px, -100px)')],
+    ])('a window %s is still reachable once the bar is gone', (_case, move) => {
+        // The window stands lower, and shorter, while the bar is at the top
+        HTMLElement.prototype.getBoundingClientRect.mockImplementation(function () {
+            if (this.id === 'mwi-crafting-walk-strip') return barRect;
+            if (!this.className.includes('Modal_modal__')) return rect(0, 0, 0, 0);
+            const natural = this.classList.contains('mwi-walk-clear-top') ? 100 : 30;
+            const still = this.classList.contains('mwi-walk-clear-still');
+            const y = still ? 0 : Number(this.style.transform.match(/,\s*(-?[\d.]+)px/)?.[1] || 0);
+            return rect(natural + y, natural + y + 500, 370, 650);
+        });
+        craftingPlanWalk.start([step('/a')], CRAFTING_PLAN_STARTER);
+        openWindow();
+        modal().insertAdjacentHTML('afterbegin', '<div class="Modal_modalContent__a"><h2>Craft</h2></div>');
+        draggableModals.initialized = true;
+        draggableModals._makeDraggable(modal(), modal().firstElementChild);
+        vi.advanceTimersByTime(400);
+
+        move(modal().querySelector('.mwi-drag-bar'));
+        press('stop');
+
+        expect(modal().style.transform).toBe('translate(0px, -30px)');
+        draggableModals.initialized = false;
+        draggableModals.offsets = {};
     });
 
     test('a finished walk gives the window back at once, and the next walk takes its room again', () => {
@@ -1420,7 +1470,8 @@ describe('the walk bar and the game’s action window', () => {
         press('skip');
 
         expect(modal().className).toBe('Modal_modal__a');
-        expect(strip().style.zIndex).toBe('150');
+        // In front of whatever else floats, so Dismiss can be reached
+        expect(Number(strip().style.zIndex)).toBeGreaterThan(9000);
         craftingPlanWalk.start([step('/b')], CRAFTING_PLAN_STARTER);
         vi.advanceTimersByTime(400);
         expect(modal().className).toContain('mwi-walk-clear-top');
