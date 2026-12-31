@@ -8,6 +8,9 @@ const game = vi.hoisted(() => ({
     opened: [],
     events: new Map(),
     socket: new Map(),
+    settings: {},
+    bills: [],
+    loaded: true,
 }));
 
 const item = (name) => `/items/${name}`;
@@ -20,8 +23,8 @@ const craft = (output, inputs, count = 1) => ({
 });
 const GAME = {
     itemDetailMap: {
-        [item('log')]: { name: 'Log' },
-        [item('lumber')]: { name: 'Lumber' },
+        [item('log')]: { name: 'Log', isTradable: true },
+        [item('lumber')]: { name: 'Lumber', isTradable: true },
         [item('bench')]: { name: 'Bench' },
     },
     actionDetailMap: {
@@ -53,7 +56,22 @@ vi.mock('../../core/data-manager.js', () => ({
     },
 }));
 vi.mock('../../core/config.js', () => ({
-    default: { getSetting: () => true, getSettingValue: (_key, fallback) => fallback, Z_FLOATING_PANEL: 100 },
+    default: {
+        getSetting: (key) => game.settings[key] ?? true,
+        getSettingValue: (_key, fallback) => fallback,
+        Z_FLOATING_PANEL: 100,
+    },
+}));
+vi.mock('../../api/marketplace.js', () => ({
+    default: { isLoaded: () => game.loaded, on: () => {}, off: () => {}, getPrice: () => null },
+}));
+vi.mock('../../utils/market-data.js', async (importOriginal) => ({
+    ...(await importOriginal()),
+    getItemPriceInfo: (hrid) => ({ price: hrid === item('lumber') ? 100 : null, estimated: false }),
+}));
+vi.mock('../../utils/bundle-bridge.js', async (importOriginal) => ({
+    ...(await importOriginal()),
+    missingMaterialsButton: () => ({ openMaterialsList: async (...bill) => game.bills.push(bill) > 0 }),
 }));
 vi.mock('../../core/websocket.js', () => ({
     default: {
@@ -119,6 +137,7 @@ beforeEach(() => {
     vi.useFakeTimers();
     game.actions = [];
     game.opened = [];
+    Object.assign(game, { bills: [], loaded: true, settings: {} });
 });
 afterEach(() => {
     craftPlanner.disable();
@@ -126,6 +145,66 @@ afterEach(() => {
     craftingPlanWalk.disable();
     document.body.replaceChildren();
     vi.useRealTimers();
+});
+
+describe('buy or make', () => {
+    const canBuy = { ironCow_enabled: false, pricing_testerShop: false, actionPanel_craftingPlanGoldPerHour: 0 };
+    const text = (part) => document.querySelector(`[data-craft-section^="${part}"]`)?.textContent || '';
+
+    it('moves an opened item to the BUY list, out of the walk, and shops for it', async () => {
+        game.settings = { ...canBuy, inventoryReservations: false };
+        await open(3);
+        expect(button('▶ Walk')).toBeDefined();
+
+        press('▸ Lumber');
+        press('Buy');
+        await settle();
+
+        // 12 lumber for 3 benches, none held; the 16 logs are no longer asked for
+        expect(text('BUY')).toContain('Lumber0 / 121.2K');
+        expect(text('CRAFT')).toContain('waiting for items to buy');
+        expect(document.body.textContent).toContain('TO BUY: 1.2K');
+        expect(document.body.textContent).toContain('set "Your gold rate (gold/hr)"');
+        expect(button('Nothing can start yet').disabled).toBe(true);
+        expect(game.stored.get('craftPlannerTargets_c1').buys[item('lumber')].on).toBe(true);
+
+        press('Shop for these');
+        await settle();
+        expect(game.bills).toEqual([[[{ itemHrid: item('lumber'), count: 12 }], { ownerId: 'craft-planner' }]]);
+
+        press('Set all cheapest');
+        await settle();
+        // The 24 logs have no price: they stay where they are, and the lumber cannot be compared
+        expect(document.querySelector('[data-craft-cheapest]').textContent).toBe(
+            '0 on Buy, 0 on Make, 1 that could not be compared left as it was'
+        );
+    });
+
+    it('says prices are not loaded, with no total', async () => {
+        Object.assign(game, { settings: canBuy, loaded: false });
+        await open(3);
+        press('▸ Lumber');
+        press('Buy');
+        await settle();
+
+        expect(document.body.textContent).toContain('TO BUY: prices are not loaded yet');
+        expect(text('BUY')).toContain('price not loaded yet');
+        expect(button('Set all cheapest').disabled).toBe(true);
+    });
+
+    it('shows none of it to an Iron Cow, whose saved choices are not followed', async () => {
+        const saved = mergeCraftTargets({ buys: { [item('lumber')]: { on: true, at: 1 } } }, null);
+        addTarget({ id: 'a', type: 'item', itemHrid: item('bench'), count: 3, mode: 'have', addedAt: 1 })(saved);
+        game.stored.set('craftPlannerTargets_c1', saved);
+        craftPlanner.initialize();
+        craftPlanner.panel.show();
+        await settle();
+
+        expect(text('BUY')).toBe('');
+        expect(text('CRAFT')).toContain('Lumber');
+        expect([button('▸'), button('Set all cheapest')]).toEqual([undefined, undefined]);
+        expect(document.body.textContent).not.toContain('TO BUY');
+    });
 });
 
 describe('walk what can start', () => {

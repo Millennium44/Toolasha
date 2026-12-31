@@ -125,13 +125,17 @@ const { default: craftPlanner, craftPlannerHandoff } = await import('./craft-pla
 const {
     addTarget,
     changeCraftTargets,
+    countsTime,
     loadCraftTargets,
     lowerStart,
     markDone,
     mergeCraftTargets,
     moveTarget,
     removeTarget,
+    savedBuys,
     setAmount,
+    setBuys,
+    setCountTime,
     setPaused,
     setPick,
     shownTargets,
@@ -259,6 +263,38 @@ describe('saved targets', () => {
             const merged = mergeCraftTargets(x, y).targets.a;
             expect(merged).toMatchObject({ count: 15, start: 5, pause: { on: true } });
             expect(merged.startAt).toBe(base.targets.a.startAt);
+        }
+    });
+
+    it('keeps the newest buy or make of each item from two devices, and a restored one over both', () => {
+        const base = record(addTarget(target('a')), setBuys([['log', true]]));
+        const one = structuredClone(base);
+        const other = structuredClone(base);
+        vi.advanceTimersByTime(10);
+        setBuys([['lumber', true]])(one);
+        setCountTime(false)(one);
+        vi.advanceTimersByTime(10);
+        // An item this build may not know is carried along
+        setBuys([
+            ['log', false],
+            ['from a newer build', true],
+        ])(other);
+
+        for (const merged of [mergeCraftTargets(one, other), mergeCraftTargets(other, one)]) {
+            expect(savedBuys(merged)).toEqual(['from a newer build', 'lumber']);
+            expect(countsTime(merged)).toBe(false);
+            expect(ids(merged)).toEqual(['a']);
+        }
+        // A build that knows neither merges the record's other fields whole
+        const throughOld = mergeCraftTargets({ ...one, ...other, targets: one.targets }, one);
+        expect(savedBuys(throughOld)).toEqual(['from a newer build', 'lumber']);
+
+        vi.advanceTimersByTime(1000);
+        const restored = restampRestoredRecord('craftPlannerTargets_c1', base);
+        expect(savedBuys(mergeCraftTargets(restored, other))).toEqual(['from a newer build', 'log']);
+        for (const damaged of [[], 'x', { log: 'x' }]) {
+            const read = mergeCraftTargets({ ...base, buys: damaged }, null);
+            expect([ids(read), savedBuys(read)]).toEqual([['a'], []]);
         }
     });
 

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const game = vi.hoisted(() => ({
     gameData: null,
@@ -7,6 +7,7 @@ const game = vi.hoisted(() => ({
     efficiency: null,
     skills: [],
     listings: [],
+    prices: {},
 }));
 
 vi.mock('../../core/data-manager.js', () => ({
@@ -27,12 +28,17 @@ vi.mock('../../core/data-manager.js', () => ({
         off: () => {},
     },
 }));
+vi.mock('../../utils/market-data.js', async (importOriginal) => ({
+    ...(await importOriginal()),
+    getItemPriceInfo: (hrid) => ({ price: game.prices[hrid.slice(7)] ?? null, source: 'book', estimated: false }),
+}));
 vi.mock('../../utils/efficiency.js', async (importOriginal) => ({
     ...(await importOriginal()),
     getActionEfficiencyContext: () => game.efficiency,
 }));
 
 const { buildCraftPlan, defaultShrinePays, readCraftPlanState } = await import('./craft-plan.js');
+const { billLines, buyTotal, cheapestSwitches } = await import('./craft-plan-buying.js');
 const { default: config } = await import('../../core/config.js');
 const { default: storage } = await import('../../core/storage.js');
 const { addTarget, lowerStart, markDone, mergeCraftTargets, shownTargets } = await import('./craft-targets-store.js');
@@ -513,6 +519,153 @@ describe('time left and paused targets', () => {
         expect(plan.targets[0]).toEqual({ index: 0, paused: true, done: false, covered: false, lower: 4 });
         // The shed takes the 4 held, which the paused target speaks for none of
         expect(summary(plan)).toEqual(summary(buildCraftPlan([shed], timed({ bag: { lumber: 4 } }))));
+    });
+});
+
+describe('buy or make', () => {
+    const tradable = structuredClone(GAME);
+    for (const [hrid, detail] of Object.entries(tradable.itemDetailMap)) detail.isTradable = hrid !== item('vise');
+    // A log takes a second to gather, a craft ten
+    const timed = (holdings) => ({ ...stateOf(holdings), gameData: tradable, craftSeconds: () => 10 });
+    const set = (...names) => new Set(names.map(item));
+    const buyRows = (plan) => plan.buy.map((row) => `${row.itemHrid.slice(7)} ${row.have}+${row.coming}/${row.need}`);
+
+    beforeEach(() => {
+        game.gameData = tradable;
+        game.prices = { log: 5, lumber: 100, bench: 1000 };
+    });
+    afterEach(() => Object.assign(game, { listings: [], actions: [], inventory: [] }));
+
+    it.each([
+        ['a bought middle', [more('bench', 2)], {}, ['lumber'], ['lumber 0+0/8'], {}, ['bench 2/0/0'], 20],
+        // 20 lumber short of 28, for 2 benches (8) and the shed (10) and 10 more
+        [
+            'shared by three, partly held and queued',
+            [more('bench', 2), shed, more('lumber', 10)],
+            { bag: { lumber: 5 }, coming: { lumber: 3 } },
+            ['lumber'],
+            ['lumber 5+3/28'],
+            { coin: 100 },
+            // The 3 being made can be queued behind: 8 lumber are there for both benches
+            ['bench 2/1/2'],
+            20,
+        ],
+        ['a bought target', [more('bench', 2)], { bag: { lumber: 9 } }, ['bench'], ['bench 0+0/2'], {}, [], null],
+        ['a bought raw item', [more('lumber', 3)], {}, ['log'], ['log 0+0/6'], {}, ['lumber 3/0/0'], 30],
+        [
+            'a bought upgrade item is waited for',
+            [more('vise', 1)],
+            { bag: { lumber: 1 } },
+            ['bench'],
+            ['bench 0+0/1'],
+            { lumber: 0 },
+            ['vise 1/0/0'],
+            10,
+        ],
+        [
+            'a bought item in hand',
+            [more('bench', 1)],
+            { bag: { lumber: 4 } },
+            ['lumber'],
+            ['lumber 4+0/4'],
+            {},
+            ['bench 1/1/1'],
+            10,
+        ],
+    ])('plans %s', (_name, targets, holdings, buys, rows, short, steps, craftTime) => {
+        const plan = buildCraftPlan(targets, timed(holdings), { buys: set(...buys) });
+
+        expect(buyRows(plan)).toEqual(rows);
+        expect(summary(plan)).toEqual({ short, steps });
+        expect(plan.time).toMatchObject({
+            gather: null,
+            craft: craftTime,
+            uncounted: short.coin ? [item('coin')] : [],
+        });
+    });
+
+    // 36,000 an hour is 10 a second: a gathered log costs 10, a craft 100
+    const RATE = 36000;
+    it.each([
+        ['inputs at market price with time left out', {}, 0, {}, [], { make: 3 }],
+        // 2 bought logs and a craft make 110, over 100. The logs then drop off
+        ['time counted', {}, RATE, {}, ['lumber'], { buy: 1, make: 1 }],
+        ['a tie stays on Make', { lumber: 110 }, RATE, {}, ['log'], { buy: 1, make: 2 }],
+        ['a tie without time', { lumber: 10 }, 0, {}, [], { make: 3 }],
+        ['a target cheaper to buy', { bench: 30 }, 0, {}, ['bench'], { buy: 1 }],
+        // Gathered at 10 a log: 120 a lumber, 580 a bench. A log's own switch is left as it is
+        ['no price is never chosen', { log: null }, RATE, {}, ['lumber'], { buy: 1, make: 1 }],
+        ['no price, on the plan', { log: null, lumber: 900 }, RATE, {}, [], { make: 2, unpriced: 1 }],
+        // With no price for logs the lumber costs nobody knows what, and so does the bench
+        ['an input of unknown cost', { log: null }, 0, {}, [], { unpriced: 1, unknown: 2 }],
+        ['a level too low', {}, 0, { blocked: ['crafting'] }, ['bench'], { buy: 1 }],
+        [
+            'a level too low and no price',
+            { bench: null },
+            RATE,
+            { blocked: ['crafting'] },
+            ['lumber'],
+            { buy: 1, unpriced: 1 },
+        ],
+        ['an unknown time', {}, RATE, { rate: { gathered: 0, processed: 0, ratio: 0 } }, [], { unknown: 3 }],
+        // Processing turns some logs into lumber as they drop: 20 of logs and 100 of time, not 25 and 100
+        [
+            'logs quicker for what Processing makes',
+            { log: null, lumber: 122 },
+            RATE,
+            { rate: { gathered: 3600, processed: 360, ratio: 2, processedItemHrid: item('lumber') } },
+            [],
+            { make: 2, unpriced: 1 },
+        ],
+        ['only what is short', {}, RATE, { bag: { lumber: 4 } }, [], { make: 1 }],
+    ])('sets the cheapest: %s', (_name, prices, rate, holdings, bought, counts) => {
+        Object.assign(game.prices, prices);
+
+        const result = cheapestSwitches([more('bench', 1)], timed(holdings), { rate, buys: new Set() });
+
+        expect(result).toEqual({
+            changes: bought.map((name) => [item(name), true]),
+            ...{ buy: 0, make: 0, unpriced: 0, unknown: 0 },
+            ...counts,
+        });
+    });
+
+    it('puts back on Make what is dearer to buy now, and leaves what has no price where it is', () => {
+        game.prices.log = null;
+        const options = { rate: RATE, buys: set('lumber', 'log') };
+        game.prices.lumber = 900;
+
+        // The log is bought at a price nobody knows, so what it goes into cannot be compared
+        expect(cheapestSwitches([more('lumber', 1)], timed(), options).changes).toEqual([]);
+        expect(cheapestSwitches([more('lumber', 1)], timed(), { rate: RATE, buys: set('lumber') }).changes).toEqual([
+            [item('lumber'), false],
+        ]);
+    });
+
+    it('shops for what is short, at the total Missing Mats shows', async () => {
+        const { materialsFromList, missingBuyTotal } = await import('../actions/missing-materials-button.js');
+        Object.assign(game.prices, { milk: null });
+        game.inventory = [{ itemHrid: item('lumber'), count: 5, enhancementLevel: 0 }];
+        // One bench queued: 4 of the 5 lumber are spoken for
+        game.actions = [
+            { ordinal: 0, actionHrid: '/actions/crafting/bench', hasMaxCount: true, maxCount: 1, currentCount: 0 },
+        ];
+        game.listings = [
+            { itemHrid: item('lumber'), isSell: false, unclaimedItemCount: 2, orderQuantity: 2, filledQuantity: 2 },
+        ];
+        game.efficiency = { totalEfficiency: 0, efficiencyMultiplier: 1, actionTime: 6 };
+        const targets = [more('bench', 3), more('cheese', 1)];
+        const { buy } = buildCraftPlan(targets, undefined, { buys: set('lumber', 'milk') });
+
+        const bill = materialsFromList(billLines(buy), 'craft-planner');
+
+        // 2 benches are left to make: 8 lumber, of which 1 is free and 2 are to collect
+        expect(bill.map(({ itemHrid, missing }) => [itemHrid, missing])).toEqual([
+            [item('lumber'), 5],
+            [item('milk'), 2],
+        ]);
+        expect(buyTotal(buy)).toEqual({ total: 500, unpriced: [item('milk')], short: 2 });
+        expect(missingBuyTotal(bill)).toMatchObject({ total: 500, unpriced: ['milk'] });
     });
 });
 

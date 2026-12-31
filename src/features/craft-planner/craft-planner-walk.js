@@ -54,11 +54,12 @@ function walkStep({ itemHrid, actionHrid, queueable }) {
 
 /**
  * The plan from what is queued now, with some actions left unqueued.
+ * @param {Set<string>} buys - Items bought rather than made
  * @returns {Object} With no steps while the game is not loaded
  */
-function planWithout(targets, visited) {
+function planWithout(targets, buys, visited) {
     const skip = new Set(visited.map((step) => step.actionHrid));
-    return buildCraftPlan(targets, undefined, { skip });
+    return buildCraftPlan(targets, undefined, { skip, buys });
 }
 
 /** What a queued step will make, as `30 Torch` */
@@ -66,11 +67,14 @@ const queuedName = ({ queuedCount, itemName: name, perCraft }) =>
     `${queuedCount === null ? '∞' : formatWithSeparator(queuedCount * perCraft)} ${name}`;
 
 /** The crafts the walk did not finish, each with what it waits for. Skipped ones are named apart */
-function stillWaiting(targets, steps) {
+function stillWaiting(targets, buys, steps) {
     const gameData = dataManager.getInitClientData();
     const left = new Set(steps.filter((step) => step.skipped).map((step) => step.actionHrid));
-    return planWithout(targets, steps)
-        .steps.filter((step) => !left.has(step.actionHrid))
+    const plan = planWithout(targets, buys, steps);
+    const toBuy = new Set(plan.buy.filter((row) => row.short > 0).map((row) => row.itemHrid));
+    const partName = (itemHrid) => `${itemName(itemHrid)}${toBuy.has(itemHrid) ? ' (to buy)' : ''}`;
+    return plan.steps
+        .filter((step) => !left.has(step.actionHrid))
         .map((step) => {
             const name = itemName(step.itemHrid);
             if (step.level) {
@@ -78,13 +82,13 @@ function stillWaiting(targets, steps) {
                 return `${name} needs ${skill} ${step.level.level}`;
             }
             if (step.behind) return `${name} is queued behind an endless action, so it will not start`;
-            if (step.waitsFor.length) return `${name} waits for ${step.waitsFor.map(itemName).join(' and ')}`;
+            if (step.waitsFor.length) return `${name} waits for ${step.waitsFor.map(partName).join(' and ')}`;
             return `more ${name} can be queued`;
         });
 }
 
 /** One line: what was queued, what was skipped and what still waits for what */
-function endLine(targets, steps, warn) {
+function endLine(targets, buys, steps, warn) {
     const queued = steps.filter((step) => step.done);
     const skipped = steps.filter((step) => step.skipped);
     const parts = [queued.length ? `Queued ✓ ${queued.map(queuedName).join(', ')}.` : 'Nothing queued.'];
@@ -92,7 +96,7 @@ function endLine(targets, steps, warn) {
 
     let waiting = [];
     try {
-        waiting = stillWaiting(targets, steps);
+        waiting = stillWaiting(targets, buys, steps);
     } catch (error) {
         console.error('[CraftPlanner] What still waits could not be worked out:', error);
     }
@@ -111,14 +115,15 @@ function endLine(targets, steps, warn) {
 /**
  * Walk the crafts the targets can queue now.
  * @param {() => Array<Object>} targetsNow - The saved targets, asked again at each step
+ * @param {() => Set<string>} buysNow - The items bought rather than made, asked again at each step too
  * @returns {boolean} False when there was nothing to walk or another walk is in the way
  */
-export function startCraftWalk(targetsNow) {
-    const first = walkableSteps(buildCraftPlan(targetsNow()));
+export function startCraftWalk(targetsNow, buysNow) {
+    const first = walkableSteps(planWithout(targetsNow(), buysNow(), []));
     if (!first.length) return false;
     return craftingPlanWalk.start(first.map(walkStep), CRAFT_PLANNER_STARTER, {
-        replan: (visited) => walkableSteps(planWithout(targetsNow(), visited)).map(walkStep),
-        endLine: (steps, warn) => endLine(targetsNow(), steps, warn),
+        replan: (visited) => walkableSteps(planWithout(targetsNow(), buysNow(), visited)).map(walkStep),
+        endLine: (steps, warn) => endLine(targetsNow(), buysNow(), steps, warn),
         standing: queueBlockerLine,
     });
 }

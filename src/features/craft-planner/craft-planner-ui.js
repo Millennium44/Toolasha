@@ -1,6 +1,7 @@
 /**
- * The Craft Planner window: saved targets (items, house rooms and guild shrines), and the gather, craft and obtain
- * lists of `craft-plan.js` for all of them from one bag. No prices.
+ * The Craft Planner window: saved targets (items, house rooms and guild shrines), and the buy, gather, craft and obtain
+ * lists of `craft-plan.js` for all of them from one bag. Buying is offered to characters that can buy, and only then is
+ * a price read (`craft-plan-buying.js`).
  *
  * Nothing runs while the window is closed or folded. While it is open the lists are rebuilt at once on a queue,
  * level, gear or tea change and at most every two seconds on a bag change, leaving the add form alone. While a row's
@@ -10,19 +11,34 @@
 import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
 import storage from '../../core/storage.js';
+import marketAPI from '../../api/marketplace.js';
 import assetManifest from '../../utils/asset-manifest.js';
-import { shrinePlanner } from '../../utils/bundle-bridge.js';
+import { missingMaterialsButton, shrinePlanner } from '../../utils/bundle-bridge.js';
 import { registerCommand, unregisterCommand } from '../../utils/command-registry.js';
 import { formatKMB, formatWithSeparator, timeReadable } from '../../utils/formatters.js';
 import { GAME_COLORS, GAME_FRAME, setButtonVariant, styleGameButton } from '../../utils/game-look.js';
 import { ensureReservationsLoaded, onReservationsChanged } from '../../utils/inventory-reservations.js';
+import { cannotBuy } from '../../utils/ironcow-valuation.js';
 import { navigateToAction } from '../../utils/item-navigation.js';
+import { onProfitPriceInputsChange } from '../../utils/market-data.js';
 import { hasCoarsePointer, isMobileMode } from '../../utils/mobile.js';
 import { clampPanelToViewport } from '../../utils/panel-geometry.js';
 import { bringPanelToFront } from '../../utils/panel-z-index.js';
 import { createPanel, panelNote } from '../../utils/simple-panel.js';
 import craftingPlanWalk from '../crafting-plan/crafting-plan-walk.js';
 import { buildCraftPlan, defaultShrinePays, readCraftPlanState } from './craft-plan.js';
+import {
+    BILL_OWNER,
+    billLines,
+    boughtItems,
+    buyPrice,
+    buyTotal,
+    canSwitch,
+    cheapestSwitches,
+    GOLD_RATE_SETTING,
+    goldRate,
+    judgePlan,
+} from './craft-plan-buying.js';
 import { startPlanButtons } from './craft-planner-buttons.js';
 import {
     convertingItems,
@@ -40,6 +56,7 @@ import {
     addTargetOnce,
     asksSame,
     changeCraftTargets,
+    countsTime,
     CRAFT_TARGETS_KEY,
     loadCraftTargets,
     lowerStart,
@@ -48,6 +65,8 @@ import {
     newTarget,
     removeTarget,
     setAmount,
+    setBuys,
+    setCountTime,
     setPaused,
     setPick,
     shownTargets,
@@ -307,6 +326,10 @@ const craftPlanner = {
         listen('character_switching', () => this._flushLows());
         listen('character_switched', () => this._reset());
         this.offs.push(onReservationsChanged(() => this._touch(BAG_INTERVAL_MS)));
+        this.offs.push(onProfitPriceInputsChange(() => this._touch(BAG_INTERVAL_MS)));
+        for (const key of [GOLD_RATE_SETTING, 'ironCow_enabled']) {
+            this.offs.push(config.onSettingChange?.(key, () => this._touch(0)));
+        }
         this.offs.push(storage.onWrite((write) => this._onWrite(write)));
         const shown = () => {
             if (document.hidden) this._flushLows();
@@ -375,6 +398,10 @@ const craftPlanner = {
         this.shownId = null;
         /** Said under the form when a "Plan" press found its target saved already, until the next press */
         this.notice = null;
+        /** Items whose Make / Buy switch is shown */
+        this.opened = new Set();
+        /** What the last "Set all cheapest" did, until the next change */
+        this.cheapest = null;
     },
 
     /** Fetched on the first draw, so a window never opened asks for nothing */
@@ -488,7 +515,10 @@ const craftPlanner = {
         }
     },
 
-    /** Save one edit, along with any target whose save failed before */
+    /**
+     * Save one edit, along with any target whose save failed before
+     * @returns {Promise<boolean>} Whether it was saved, and its character is still the one shown
+     */
     async _change(edit, added = null) {
         const who = this.owner;
         const generation = this.generation;
@@ -498,7 +528,8 @@ const craftPlanner = {
         // Settled before the character check: a save that failed must not lose its target to a switch
         if (record) for (const target of carried) unsaved.delete(target.id);
         else if (added) unsaved.set(added.id, added);
-        if (generation !== this.generation || who !== dataManager.getCurrentCharacterId()) return;
+        if (generation !== this.generation || who !== dataManager.getCurrentCharacterId()) return false;
+        this.cheapest = null;
         if (record) {
             this.record = record;
             this.message = null;
@@ -508,6 +539,7 @@ const craftPlanner = {
                 : 'Not saved: storage could not be written. Nothing was changed.';
         }
         this._render();
+        return Boolean(record);
     },
 
     /**
@@ -627,7 +659,7 @@ const craftPlanner = {
         if (ask.type !== 'item') return new Set();
         const targets = this._targets();
         try {
-            const plan = buildCraftPlan(targets);
+            const plan = buildCraftPlan(targets, undefined, { buys: boughtItems(this.record) });
             return new Set(plan.targets.filter((entry) => entry.done).map((entry) => targets[entry.index].id));
         } catch (error) {
             console.error('[CraftPlanner] The plan could not be worked out:', error);
@@ -649,9 +681,12 @@ const craftPlanner = {
         const who = dataManager.getCurrentCharacterId();
         if (who !== this.owner) return;
         const atPress = this._targets();
+        const recordAtPress = this.record;
         // The targets as the window holds them now; the ones at the press once it holds none for this character
-        const targets = () => (this.owner === who && this.loadState === 'loaded' ? this._targets() : atPress);
-        if (!startCraftWalk(targets)) {
+        const held = () => this.owner === who && this.loadState === 'loaded';
+        const targets = () => (held() ? this._targets() : atPress);
+        const buys = () => boughtItems(held() ? this.record : recordAtPress);
+        if (!startCraftWalk(targets, buys)) {
             this._touch(0);
             return;
         }
@@ -1051,8 +1086,11 @@ const craftPlanner = {
             return box;
         }
         let plan = null;
+        let state = null;
+        const buys = boughtItems(this.record);
         try {
-            plan = buildCraftPlan(targets);
+            state = readCraftPlanState();
+            plan = buildCraftPlan(targets, state, { buys });
         } catch (error) {
             console.error('[CraftPlanner] The plan could not be worked out:', error);
         }
@@ -1065,15 +1103,182 @@ const craftPlanner = {
             box.appendChild(panelNote('All targets are paused.'));
             this._settle(targets, plan);
         } else {
-            this._buildLists(box, plan);
+            if (!cannotBuy()) box.appendChild(this._buildBuyBar(targets));
+            this._buildLists(box, plan, this._judge(targets, state, plan, buys));
             box.appendChild(this._buildWalkBar(plan));
             this._settle(targets, plan);
         }
         return box;
     },
 
+    /** The gold rate that making is charged at; 0 while the player's time is not counted */
+    _rate() {
+        return countsTime(this.record) ? goldRate() : 0;
+    },
+
+    /** How to judge an opened item, or null while none is open or no price can be told */
+    _judge(targets, state, plan, buys) {
+        if (!this.opened.size || cannotBuy() || !marketAPI.isLoaded()) return null;
+        try {
+            return judgePlan(targets, state, plan, { rate: this._rate(), buys });
+        } catch (error) {
+            console.error('[CraftPlanner] What buying and making cost could not be worked out:', error);
+            return null;
+        }
+    },
+
+    /** "Set all cheapest", whether the player's time counts in it, and what the last press did */
+    _buildBuyBar(targets) {
+        const touch = hasCoarsePointer() || isMobileMode();
+        const bar = el('div', { display: 'flex', flexWrap: 'wrap', gap: '4px 10px', alignItems: 'center' });
+        const loaded = marketAPI.isLoaded();
+        const set = button('Set all cheapest', () => this._setCheapest(targets), {
+            key: 'cheapest',
+            title: loaded
+                ? 'Put each material on Buy or Make, whichever costs less now'
+                : 'Market prices are not loaded yet',
+        });
+        set.disabled = !loaded;
+        if (!loaded) set.style.opacity = '0.5';
+        const rate = goldRate();
+        const label = el('label', {
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '4px',
+            minHeight: touch ? '32px' : '16px',
+        });
+        const tick = el('input', touch ? { width: '18px', height: '18px' } : {});
+        tick.type = 'checkbox';
+        tick.dataset.craftKey = 'count-time';
+        tick.disabled = !rate;
+        tick.checked = Boolean(this._rate());
+        tick.addEventListener('change', () => this._change(setCountTime(tick.checked)));
+        const text = rate
+            ? `count my time (${formatKMB(rate)}/h)`
+            : 'count my time: set "Your gold rate (gold/hr)" in Toolasha\'s settings first';
+        label.append(tick, el('span', rate ? {} : { color: QUIET }, text));
+        bar.append(set, label);
+        if (this.cheapest) {
+            const note = el('div', { flex: '1 1 100%', color: QUIET }, this.cheapest);
+            note.dataset.craftCheapest = 'true';
+            bar.appendChild(note);
+        }
+        return bar;
+    },
+
+    async _setCheapest(targets) {
+        if (this.owner !== dataManager.getCurrentCharacterId() || cannotBuy() || !marketAPI.isLoaded()) return;
+        let done;
+        try {
+            const state = readCraftPlanState();
+            if (!state) return;
+            done = cheapestSwitches(targets, state, { rate: this._rate(), buys: boughtItems(this.record) });
+        } catch (error) {
+            console.error('[CraftPlanner] The cheapest sides could not be worked out:', error);
+            this.message = 'The cheapest sides could not be worked out. Nothing was changed.';
+            this._render();
+            return;
+        }
+        if (done.changes.length && !(await this._change(setBuys(done.changes)))) return;
+        const left = (count, why) => count && `${count} ${why} left as ${count === 1 ? 'it was' : 'they were'}`;
+        const { buy, make, unpriced, unknown } = done;
+        this.cheapest = buy + make + unpriced + unknown ? '' : 'Nothing here can be bought.';
+        this.cheapest ||= [
+            `${buy} on Buy`,
+            `${make} on Make`,
+            left(unpriced, 'without a price'),
+            left(unknown, 'that could not be compared'),
+        ]
+            .filter(Boolean)
+            .join(', ');
+        this._render();
+    },
+
+    /** "Shop for these": the market list Missing Mats opens, on what is still short. Every purchase is the player's */
+    async _shop() {
+        const who = this.owner;
+        const generation = this.generation;
+        if (who !== dataManager.getCurrentCharacterId()) return;
+        let opened = false;
+        try {
+            // What is short now: the rows on screen can be older than the bag the bill counts from
+            const plan = buildCraftPlan(this._targets(), undefined, { buys: boughtItems(this.record) });
+            const lines = billLines(plan.buy);
+            if (!lines.length) {
+                this._touch(0);
+                return;
+            }
+            // A phone's window covers the market
+            if (isMobileMode()) this.panel?.hide({ remember: false });
+            opened = Boolean(await missingMaterialsButton()?.openMaterialsList?.(lines, { ownerId: BILL_OWNER }));
+        } catch (error) {
+            console.error('[CraftPlanner] The market list could not be opened:', error);
+        }
+        if (generation !== this.generation || who !== dataManager.getCurrentCharacterId()) return;
+        if (opened) return;
+        this.message = 'The market list could not be opened.';
+        if (isMobileMode()) this.panel?.show();
+        this._render();
+    },
+
+    /** Under an opened item: what buying and making cost, which is cheaper, and the switch */
+    _buildSwitch(itemHrid, short, buying, judge) {
+        const box = el('div', {
+            display: 'flex',
+            flexWrap: 'wrap',
+            gap: '4px',
+            alignItems: 'center',
+            paddingLeft: '22px',
+        });
+        box.dataset.craftSwitch = itemHrid;
+        let text = 'prices are not loaded yet';
+        if (!(short > 0)) text = 'nothing short';
+        else if (marketAPI.isLoaded()) {
+            text = 'the costs could not be worked out';
+            try {
+                if (judge) text = this._costText(judge(itemHrid));
+            } catch (error) {
+                console.error('[CraftPlanner] What an item costs could not be worked out:', error);
+            }
+        }
+        box.appendChild(el('span', { flex: '1 1 160px', color: QUIET }, text));
+        for (const [label, on] of [
+            ['Make', false],
+            ['Buy', true],
+        ]) {
+            const chosen = on === buying;
+            const pick = button(label, () => !chosen && this._change(setBuys([[itemHrid, on]])), {
+                key: `${on ? 'buy' : 'make'}-${itemHrid}`,
+                variant: chosen ? 'primary' : 'quiet',
+            });
+            pick.setAttribute('aria-pressed', String(chosen));
+            box.appendChild(pick);
+        }
+        return box;
+    },
+
+    _costText({ side, why, way, price, units, seconds, materials }) {
+        const time = seconds === null || way.levelUnknown ? 'time unknown' : duration(seconds);
+        const parts = [price === null ? 'no price' : `to buy: ${formatKMB(price * units)}`];
+        if (way.level) parts.push('your level is too low to make it');
+        else if (way.kind === 'gather') parts.push(`gather: ${time}`);
+        else if (way.kind === 'craft') {
+            const cost = materials === null ? 'materials of unknown cost' : `${formatKMB(materials)} of materials`;
+            parts.push(`make: ${time} + ${cost}`);
+        } else if (way.shop) parts.push(`coin shop: ${formatKMB(way.shop * units)}`);
+        const counted = this._rate() ? ' with your time counted' : '';
+        const verdicts = {
+            cheaper: `${{ craft: 'making', gather: 'gathering', other: 'the coin shop' }[way.kind]} is cheaper${counted}`,
+            tie: `both cost the same${counted}`,
+            free: 'gathering costs only time',
+            unknown: 'cannot be compared',
+        };
+        parts.push(side === 'buy' && why === 'cheaper' ? `buying is cheaper${counted}` : verdicts[why]);
+        return parts.filter(Boolean).join(' · ');
+    },
+
     /**
-     * The total of the unqueued work, and what has no time.
+     * The total of the unqueued work and of what to buy, and what has no time or price.
      * @returns {HTMLElement|null} Null with nothing to say
      */
     _buildTime(targets, plan) {
@@ -1094,13 +1299,16 @@ const craftPlanner = {
             ['gather', time.gather],
             ['craft', time.craft],
         ].filter(([, seconds]) => seconds !== null);
-        if (!parts.length && !uncounted.length) return null;
+        const bill = this._buildBill(plan.buy || []);
+        if (!parts.length && !uncounted.length && !bill) return null;
         const box = el('div', { display: 'flex', flexDirection: 'column', gap: '1px' });
         box.dataset.craftTime = 'true';
+        const heads = el('div', { display: 'flex', flexWrap: 'wrap', gap: '2px 16px', fontWeight: '600' });
+        if (parts.length || bill) box.appendChild(heads);
         if (parts.length) {
             const total = parts.reduce((sum, [, seconds]) => sum + seconds, 0);
             const queued = time.queued ? ' + what is queued' : '';
-            box.appendChild(el('div', { fontWeight: '600' }, `TIME LEFT: ${duration(total)}${queued}`));
+            heads.appendChild(el('span', {}, `TIME LEFT: ${duration(total)}${queued}`));
             const split = parts.map(([label, seconds]) => `${label} ${duration(seconds)}`).join(' · ');
             box.appendChild(el('div', { color: QUIET }, split));
         }
@@ -1109,7 +1317,23 @@ const craftPlanner = {
             const shown = uncounted.slice(0, NAMED_UNCOUNTED).join(', ');
             box.appendChild(el('div', { color: QUIET }, `not counted: ${shown}${more > 0 ? `, +${more} more` : ''}`));
         }
+        if (bill) heads.appendChild(el('span', {}, `TO BUY: ${bill.text}`));
+        if (bill?.unpriced) box.appendChild(el('div', { color: QUIET }, `not priced: ${bill.unpriced}`));
         return box;
+    },
+
+    /**
+     * What the bought items cost and the names of those with no price
+     * @returns {{text: string, unpriced?: string}|null} Null with nothing short on Buy
+     */
+    _buildBill(rows) {
+        if (!rows.some((row) => row.short > 0)) return null;
+        if (!marketAPI.isLoaded()) return { text: 'prices are not loaded yet' };
+        const { total, unpriced, short } = buyTotal(rows);
+        if (!unpriced.length) return { text: formatKMB(total) };
+        const named = unpriced.map((itemHrid) => targetName({ type: 'item', itemHrid })).join(', ');
+        // Without the unpriced ones the sum is a floor, as Missing Mats shows it
+        return { text: unpriced.length === short ? 'no price' : `≥ ${formatKMB(total)}`, unpriced: named };
     },
 
     /**
@@ -1393,7 +1617,7 @@ const craftPlanner = {
         return box;
     },
 
-    _buildLists(box, plan) {
+    _buildLists(box, plan, judge) {
         const gameData = dataManager.getInitClientData();
         const nameOf = (hrid) => gameData.itemDetailMap[hrid]?.name || hrid.split('/').pop();
         const needs = (level) =>
@@ -1411,11 +1635,40 @@ const craftPlanner = {
             box.appendChild(node);
             return node;
         };
-        const line = (parent, itemHrid, main, detail, actionHrid) => {
+        const buying = plan.buy || [];
+        const toBuy = new Set(buying.filter((row) => row.short > 0).map((row) => row.itemHrid));
+        /** A row's name; pressed, it shows the item's Make / Buy switch */
+        const nameCell = (itemHrid, text) => {
+            const open = this.opened.has(itemHrid);
+            const name = el('button', {
+                flex: '1 1 110px',
+                padding: '0',
+                border: 'none',
+                background: 'none',
+                color: 'inherit',
+                font: 'inherit',
+                textAlign: 'left',
+                cursor: 'pointer',
+                minHeight: hasCoarsePointer() || isMobileMode() ? '32px' : '16px',
+            });
+            name.textContent = `${open ? '▾' : '▸'} ${text}`;
+            name.type = 'button';
+            name.title = 'Make or buy';
+            name.dataset.craftKey = `open-${itemHrid}`;
+            name.setAttribute('aria-expanded', String(open));
+            name.addEventListener('click', () => {
+                if (!this.opened.delete(itemHrid)) this.opened.add(itemHrid);
+                this._redrawPlan();
+            });
+            return name;
+        };
+        /** `short` (units): the row of an item that can be bought gets the switch */
+        const line = (parent, itemHrid, main, detail, actionHrid, short) => {
+            const switches = short !== undefined && !cannotBuy() && canSwitch(itemHrid);
             const row = el('div', { display: 'flex', flexWrap: 'wrap', gap: '6px', alignItems: 'center' });
             row.dataset.craftItem = itemHrid;
             row.appendChild(this._icon(itemHrid));
-            row.appendChild(el('span', { flex: '1 1 110px' }, main[0]));
+            row.appendChild(switches ? nameCell(itemHrid, main[0]) : el('span', { flex: '1 1 110px' }, main[0]));
             row.appendChild(el('span', {}, main[1]));
             const under = el('span', { color: QUIET, flex: '0 1 auto' });
             under.textContent = detail.filter(Boolean).join(' · ');
@@ -1444,6 +1697,10 @@ const craftPlanner = {
                 row.appendChild(go);
             }
             parent.appendChild(row);
+            if (switches && this.opened.has(itemHrid)) {
+                const bought = buying.some((entry) => entry.itemHrid === itemHrid);
+                parent.appendChild(this._buildSwitch(itemHrid, short, bought, judge));
+            }
         };
         const counts = (row) => `${amount(row.have)} / ${amount(row.need)}`;
         const onTheWay = (row) => {
@@ -1455,6 +1712,28 @@ const craftPlanner = {
             ];
         };
 
+        if (buying.length) {
+            const list = section('BUY (have / need)');
+            const loaded = marketAPI.isLoaded();
+            for (const row of buying) {
+                let cost = 'ok';
+                if (row.short > 0) {
+                    const { price, estimated } = loaded ? buyPrice(row.itemHrid) : {};
+                    cost = loaded ? 'no price' : 'price not loaded yet';
+                    if (price) cost = `${formatKMB(price * row.short)}${estimated ? ' (estimated)' : ''}`;
+                }
+                const main = [nameOf(row.itemHrid), counts(row)];
+                line(list, row.itemHrid, main, [...onTheWay(row), cost], null, row.short);
+            }
+            if (toBuy.size) {
+                const shop = button('Shop for these', () => this._shop(), {
+                    key: 'shop',
+                    title: 'Open the market list on what is still short. You press every purchase',
+                });
+                shop.style.alignSelf = 'flex-end';
+                list.appendChild(shop);
+            }
+        }
         if (plan.gather.length) {
             const list = section('GATHER (have / need)');
             for (const row of plan.gather) {
@@ -1467,7 +1746,14 @@ const craftPlanner = {
                     }
                 }
                 const open = row.short > 0 && !row.level ? row.actionHrid : null;
-                line(list, row.itemHrid, [nameOf(row.itemHrid), counts(row)], [...onTheWay(row), state], open);
+                line(
+                    list,
+                    row.itemHrid,
+                    [nameOf(row.itemHrid), counts(row)],
+                    [...onTheWay(row), state],
+                    open,
+                    row.short
+                );
             }
         }
         if (plan.steps.length) {
@@ -1475,7 +1761,8 @@ const craftPlanner = {
             plan.steps.forEach((step) => {
                 const some = (verb, ready) =>
                     ready >= step.crafts ? `can ${verb}` : `can ${verb} ${amount(ready)} of ${amount(step.crafts)}`;
-                let state = 'waiting for materials';
+                const awaits = step.waitsFor?.some((hrid) => toBuy.has(hrid));
+                let state = awaits ? 'waiting for items to buy' : 'waiting for materials';
                 if (step.level) state = needs(step.level);
                 else if (step.behind) state = 'queued behind an endless action';
                 else if (step.startable > 0) state = some('start', step.startable);
@@ -1495,7 +1782,8 @@ const craftPlanner = {
                         step.levelUnknown ? 'level unknown' : '',
                         step.artisanUnknown ? 'Artisan unknown, counted without it' : '',
                     ],
-                    step.level ? null : step.actionHrid
+                    step.level ? null : step.actionHrid,
+                    step.short
                 );
             });
         }
@@ -1509,11 +1797,14 @@ const craftPlanner = {
                     list,
                     row.itemHrid,
                     [nameOf(row.itemHrid), counts(row)],
-                    [...onTheWay(row), row.short > 0 ? from : 'ok']
+                    [...onTheWay(row), row.short > 0 ? from : 'ok'],
+                    null,
+                    row.short
                 );
             }
         }
-        const nothing = !plan.gather.length && !plan.steps.length && !plan.other.length && !plan.unknown.length;
+        const nothing =
+            !buying.length && !plan.gather.length && !plan.steps.length && !plan.other.length && !plan.unknown.length;
         if (nothing && !plan.targets.some((entry) => entry.shrine?.colors.some((color) => !color.item))) {
             box.appendChild(panelNote('Nothing to gather or craft: your bag and queue cover these targets.'));
         }
