@@ -1902,7 +1902,7 @@ const talismanRerollAdvisor = new TalismanRerollAdvisor();
 
 /**
  * Hand the reroll advisor a target for a talisman (see {@link TalismanRerollAdvisor#aimAt}). Another bundle reaches
- * the same singleton through `Toolasha.UI.talismanRerollAdvisor.aimAt`.
+ * the same singleton through `Toolasha.Guild.talismanRerollAdvisor.aimAt`.
  * @param {number|string} talismanId
  * @param {Array<{hrid: string, minGrade: number}>} targets
  * @param {number|null} [need] - How many of the targets are needed (default: all of them)

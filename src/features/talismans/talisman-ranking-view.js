@@ -347,7 +347,7 @@ export function makeOrbSolver(abortSignal) {
 }
 
 /**
- * Hand a target to the reroll advisor in the talisman window (the ui bundle's one copy, `Toolasha.UI`).
+ * Hand a target to the reroll advisor in the talisman window (the guild bundle's one copy, `Toolasha.Guild`).
  * @param {number|string} talismanId
  * @param {Array<{hrid: string, minGrade: number, required?: boolean}>} targets
  * @param {number|null} [need] - How many of the targets are needed (default: all of them)
@@ -355,7 +355,7 @@ export function makeOrbSolver(abortSignal) {
  *   talisman); 'off': no advisor running
  */
 export function aimRerollAdvisor(talismanId, targets, need) {
-    const advisor = globalThis.window?.Toolasha?.UI?.talismanRerollAdvisor;
+    const advisor = globalThis.window?.Toolasha?.Guild?.talismanRerollAdvisor;
     if (typeof advisor?.aimAt !== 'function' || advisor.initialized === false) return 'off';
     try {
         const handed =

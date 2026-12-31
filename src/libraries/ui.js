@@ -173,14 +173,6 @@ import { combatLevelPanel } from '../features/ui/combat-level-panel.js';
 // bundle because the labyrinth-run predicate it suppresses on is already here.
 import equipmentMismatchWarning from '../features/equipment/equipment-mismatch-warning.js';
 
-// The belt-scaled value beside each line of the game's talisman window
-import talismanWindowValues from '../features/equipment/talisman-window-values.js';
-import talismanTooltip from '../features/equipment/talisman-tooltip.js';
-import talismanRollButtons from '../features/equipment/talisman-roll-buttons.js';
-
-// The reroll advisor in the game's talisman window
-import talismanRerollAdvisor from '../features/equipment/talisman-reroll-advisor.js';
-
 // Export to global namespace
 const toolashaRoot = window.Toolasha || {};
 // Shared console-only debug namespace; nothing schedules these
@@ -297,10 +289,6 @@ toolashaRoot.UI = {
     consumablesPanel,
     combatLevelPanel,
     equipmentMismatchWarning,
-    talismanWindowValues,
-    talismanTooltip,
-    talismanRollButtons,
-    talismanRerollAdvisor,
     combatText,
     dpsPanel,
     deathsPanel,

@@ -1,7 +1,7 @@
 /**
  * Guild Library
- * Guild XP, credits, roster, trials and the Guild Trial Simulator, the chat features, the achievement hints
- * and the Dungeon Shop Planner
+ * Guild XP, credits, roster, trials and the Guild Trial Simulator, the chat features, the achievement hints,
+ * the Dungeon Shop Planner and the talisman window features
  *
  * Loads after the combat library and before the ui library. It was split out of
  * the combat bundle (and the trial simulator out of the sim bundle) when both sat
@@ -66,6 +66,13 @@ import chatLeftColumn from '../features/chat/chat-left-column.js';
 import achievementFinisher from '../features/collection/achievement-finisher.js';
 import dungeonShopPlanner from '../features/inventory/dungeon-shop-planner.js';
 
+// The talisman window features, moved out of the ui bundle for the same reason. No ui module imports them; the
+// Talismans ranking (actions and simui) reaches the reroll advisor at call time through Toolasha.Guild.
+import talismanWindowValues from '../features/equipment/talisman-window-values.js';
+import talismanTooltip from '../features/equipment/talisman-tooltip.js';
+import talismanRollButtons from '../features/equipment/talisman-roll-buttons.js';
+import talismanRerollAdvisor from '../features/equipment/talisman-reroll-advisor.js';
+
 // Export to global namespace
 const toolashaRoot = window.Toolasha || {};
 window.Toolasha = toolashaRoot;
@@ -122,6 +129,10 @@ toolashaRoot.Guild = {
     chat24hrTimestamps,
     chatCalculator,
     chatLeftColumn,
+    talismanWindowValues,
+    talismanTooltip,
+    talismanRollButtons,
+    talismanRerollAdvisor,
 };
 
 // Console-driven debug tools, kept out of the feature namespaces because
