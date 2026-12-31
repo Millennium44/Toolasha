@@ -352,13 +352,16 @@ describe('readCraftPlanState', () => {
         expect(state.use.get(item('log')) || 0).toBe(logs);
     });
 
-    it('counts an upgrade craft that carries its item', () => {
+    it.each([
+        ['with a character id', hash],
+        ['without one', `/item_locations/inventory::${item('bench')}::0`],
+    ])('counts an upgrade craft that carries its item, hashed %s', (_case, primaryItemHash) => {
         const held = { itemLocationHrid: '/item_locations/inventory', enhancementLevel: 0 };
         game.inventory = [
             { ...held, itemHrid: item('lumber'), count: 3 },
             { ...held, itemHrid: item('bench'), count: 1 },
         ];
-        game.actions = [row('/actions/crafting/vise', 1, { maxCount: 1, primaryItemHash: hash })];
+        game.actions = [row('/actions/crafting/vise', 1, { maxCount: 1, primaryItemHash })];
 
         expect(readCraftPlanState().coming.get(item('vise'))).toBe(1);
     });

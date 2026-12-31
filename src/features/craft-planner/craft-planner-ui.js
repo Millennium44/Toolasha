@@ -109,7 +109,7 @@ const craftPlanner = {
     initialize() {
         if (this.panel || !config.getSetting(CRAFT_PLANNER_SETTING)) return;
         this._reset();
-        this.spriteUrl = null;
+        this.spriteUrl = undefined;
         this.panel = createPanel({
             id: 'craftPlanner',
             title: 'Craft Planner',
@@ -149,7 +149,6 @@ const craftPlanner = {
         };
         document.addEventListener('visibilitychange', shown);
         this.offs.push(() => document.removeEventListener('visibilitychange', shown));
-        this._loadSprite();
     },
 
     disable() {
@@ -179,7 +178,9 @@ const craftPlanner = {
         this.planEl = null;
     },
 
+    /** Fetched on the first draw, so a window never opened asks for nothing */
     async _loadSprite() {
+        this.spriteUrl = null;
         const url = await assetManifest.getSpriteUrl('items');
         this.spriteUrl = url;
         if (url) this._touch(0);
@@ -231,8 +232,13 @@ const craftPlanner = {
         const who = this.owner;
         const generation = this.generation;
         if (!quiet) this.loadState = 'loading';
-        const record = await loadCraftTargets(who);
-        await ensureReservationsLoaded();
+        let record = null;
+        try {
+            record = await loadCraftTargets(who);
+            await ensureReservationsLoaded();
+        } catch (error) {
+            console.error('[CraftPlanner] Loading failed:', error);
+        }
         if (generation !== this.generation || who !== dataManager.getCurrentCharacterId()) return;
         if (record === null) {
             // A reread that fails keeps the list already on screen
@@ -267,7 +273,10 @@ const craftPlanner = {
     },
 
     _targets() {
-        const unsaved = [...this.unsaved.values()].map((target) => ({ ...target, unsaved: true }));
+        // A write that answered failure can still land: what the record holds is saved
+        const unsaved = [...this.unsaved.values()]
+            .filter((target) => !this.record?.targets[target.id])
+            .map((target) => ({ ...target, unsaved: true }));
         return [...shownTargets(this.record), ...unsaved];
     },
 
@@ -278,6 +287,7 @@ const craftPlanner = {
             }
         }
         this.planEl = null;
+        if (this.spriteUrl === undefined) this._loadSprite();
         const who = dataManager.getCurrentCharacterId();
         if (!who || !dataManager.getInitClientData()) {
             body.appendChild(panelNote('Waiting for game data...'));
