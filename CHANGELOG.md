@@ -36,6 +36,10 @@ Press the box at the start of a row to highlight it and keep track of what you h
 
 A Back button left of the Marketplace title takes you to the item you had open before, at the same enhancement level. It remembers the last 20 and can be turned off in settings.
 
+### Loot log prices an enhanced item you craft with
+
+A craft made from an enhanced item, such as Explorer's Boots from +10 Collector's Boots, was costed at the +0 price and showed far too much profit. The loot log now names the level used and prices it at that level.
+
 ### Order forms leave the top prices visible
 
 The marketplace's buy and sell forms open just under the first row of prices, so the best buy and sell offer stay readable. Where that is too low, as on a phone, they open above it, and in a short window the form scrolls inside itself with its Post button always in view. Drag one and it stays where you put it until it closes. "Order forms: keep the top row of prices visible" in settings turns this off.
