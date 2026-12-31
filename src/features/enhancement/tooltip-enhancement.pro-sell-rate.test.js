@@ -233,23 +233,23 @@ describe('the pro hourly rate', () => {
     });
 
     test.each([
-        ['blank keeps the own rate', PRO, {}, { own: true, pro: false }],
-        [
-            'set replaces the own rate on the Pro path',
-            PRO,
-            { enhanceSim_proHourlyRate: '60m' },
-            { own: false, pro: true },
-        ],
-        ['set leaves your own path alone', YOURS, { enhanceSim_proHourlyRate: '60m' }, { own: true, pro: false }],
+        ['blank keeps the own rate', PRO, { own: '1m' }, { own: true, pro: false }],
+        ['blank with no rate shows neither', PRO, {}, { own: false, pro: false }],
+        ['set replaces the own rate on the Pro path', PRO, { own: '1m', pro: '60m' }, { own: false, pro: true }],
+        ['set, Iron Cow pays no tax', PRO, { pro: '60m', ironCow: true }, { own: false, pro: true }],
+        ['set leaves your own path alone', YOURS, { own: '1m', pro: '60m' }, { own: true, pro: false }],
     ])('tooltip: %s', (_name, params, rates, shown) => {
-        settings.store = { itemTooltip_enhancingHourlyRate: '1m', ...rates };
+        ironCow.on = Boolean(rates.ironCow);
+        settings.store = { itemTooltip_enhancingHourlyRate: rates.own, enhanceSim_proHourlyRate: rates.pro };
         const data = open(params);
         const text = document.body.textContent;
         expect(text.includes('Your rate:')).toBe(shown.own);
         expect(text.includes('Pro would sell at:')).toBe(shown.pro);
         if (shown.pro) {
             const { totalCost, totalTime } = data.optimalStrategy;
-            expect(text).toContain(`${formatKMB3Digits(priceAtRate(totalCost, totalTime, 60_000_000))} (ask)`);
+            const price = priceAtRate(totalCost, totalTime, 60_000_000, rates.ironCow ? 0 : 0.04);
+            expect(text).toContain(`${formatKMB3Digits(price)} (ask)`);
+            expect(text).toMatch(/\(ask\) \/ [\d.]+[KMB]? \(bid\)/);
         }
     });
 

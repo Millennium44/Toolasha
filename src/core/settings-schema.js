@@ -1846,7 +1846,7 @@ export const settingsGroups = {
                 label: 'Reset the bench below to the pro defaults',
                 type: 'button',
                 buttonLabel: 'Reset to pro defaults',
-                help: 'Puts every field below back to the built-in pro values. Pro rates read them only while "Pro rates use the settings below" is on; your own figures can read them too. The Pro ticks above are not reset.',
+                help: 'Puts every field below back to the built-in pro values. Pro rates read them only while "Pro rates use the settings below" is on. The talisman ticks and Pro hourly rate are not reset.',
             },
             // --- ENHANCING ---
             enhanceSim_enhancingLevel: {

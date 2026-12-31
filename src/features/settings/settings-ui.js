@@ -3482,7 +3482,11 @@ class SettingsUI {
             const params = getEnhancingParams();
             const fmt = (v) => (typeof v === 'number' ? v.toFixed(2).replace(/\.?0+$/, '') : v);
             return `
-                <span style="color:var(--color-text-dark-mode, #e7e7e7); font-weight:bold;">Computed Stats</span><br>
+                <span style="color:var(--color-text-dark-mode, #e7e7e7); font-weight:bold;">${
+                    this.config.settingsMap.enhanceSim_proCustom?.isTrue
+                        ? 'Your computed stats (not Pro rates)'
+                        : 'Computed Stats'
+                }</span><br>
                 Effective Level: <span style="color:#e0e0e0;">${fmt(params.enhancingLevel)}</span> &nbsp;|&nbsp;
                 Tool Success: <span style="color:#e0e0e0;">${fmt(params.toolBonus)}%</span> &nbsp;|&nbsp;
                 Speed: <span style="color:#e0e0e0;">${fmt(params.speedBonus)}%</span><br>
