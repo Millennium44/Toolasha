@@ -775,15 +775,23 @@ class TalismanRerollAdvisor {
         const { pool, requiredCount } = normalizeTarget(this.getTargets(talisman));
         const asked = Math.max(requiredCount, Math.floor(Number(value)));
         this.setNeedValue(talisman, asked >= 1 && asked < pool.length ? asked : null);
+        this.noteSuggestion('');
         this.cancelPress();
         this.cancelLuck();
         this.stepStatus = '';
         this.schedule();
     }
 
+    /** The line under the Suggest button that says which target the rows hold; '' when the player changed it */
+    noteSuggestion(text) {
+        const note = this.panel?.querySelector(`.${PANEL_CLASS}-suggest-note`);
+        if (note) note.textContent = text;
+    }
+
     /** The row's choice of J and H */
     chooseHigh(talisman, count, grade) {
         this.setHighValue(talisman, { count: Math.floor(Number(count)) || 0, grade: Math.floor(Number(grade)) || 0 });
+        this.noteSuggestion('');
         this.cancelPress();
         this.cancelLuck();
         this.stepStatus = '';
@@ -1462,14 +1470,24 @@ class TalismanRerollAdvisor {
         if (el && (note || el.firstChild)) el.replaceChildren(...(note ? [note] : []));
     }
 
-    /** Everything a listed cost stands on: the talisman as it is and the prices */
+    /** Everything the plans behind a list stand on: the talisman as it is and the rounded prices */
     targetListSignature(talisman, { weights, coreWeights }) {
         return JSON.stringify([this.targetKey(talisman), snapshotOf(talisman), weights, coreWeights]);
     }
 
-    /** A list for lines or prices that have moved on is taken away, never left with old costs */
+    /**
+     * A list for a talisman or prices that have moved on is taken away, never left with old costs. A price change too
+     * small to change a plan only redraws the coins, as the panel does with its own figure.
+     */
     checkTargetList(talisman, inputs) {
-        if (!this.targetList || this.targetList.signature === this.targetListSignature(talisman, inputs)) return;
+        const list = this.targetList;
+        if (!list) return;
+        if (list.signature === this.targetListSignature(talisman, inputs)) {
+            const moved = JSON.stringify(list.inputs) !== JSON.stringify(inputs);
+            list.inputs = inputs;
+            if (moved) list.redraw?.();
+            return;
+        }
         this.dropTargetList('The talisman or the prices changed. Press Suggest for a new list of targets.');
     }
 
@@ -1481,12 +1499,12 @@ class TalismanRerollAdvisor {
         const el = this.panel?.querySelector(`.${PANEL_CLASS}-targets`);
         if (!el) return;
         const inputs = this.planInputs(initData);
-        const list = { signature: this.targetListSignature(talisman, inputs), stopped: false };
+        const list = { signature: this.targetListSignature(talisman, inputs), inputs, stopped: false };
         this.targetList = list;
         const info = initData.talismanInfo;
         const lineCount = (talisman.modifiers || []).length;
         const maxGrade = Number(info.maxGrade) || 6;
-        const { options, unranked, ungraded } = targetOptions(record, {
+        const { options, unranked, unreal, ungraded } = targetOptions(record, {
             modifiers: talisman.modifiers,
             maxGrade,
             modifierDetailMap: initData.talismanModifierDetailMap,
@@ -1504,6 +1522,10 @@ class TalismanRerollAdvisor {
         const coreValue = weighedSum(freshCounts, inputs.coreWeights);
         const costed = [];
         let failed = 0;
+        // The panel's own solve for the suggested target goes first: the worker takes one at a time, in order
+        el.textContent = `Working out what each target costs: 1 of ${options.length}…`;
+        await new Promise((resolve) => setTimeout(resolve, RENDER_DEBOUNCE_MS + 20));
+        if (list.stopped) return;
         for (const [i, target] of options.entries()) {
             el.textContent = `Working out what each target costs: ${i + 1} of ${options.length}…`;
             const build = this.buildFor(talisman, target, initData, inputs);
@@ -1515,28 +1537,29 @@ class TalismanRerollAdvisor {
                 continue;
             }
             if (advice.status === 'met') continue;
-            const counts = advice.counts || {};
             const fresh = coreValue === null ? Infinity : coreValue + freshTalismanCost(solution).value;
             costed.push({
                 ...target,
                 value: advice.value,
-                coins: coinCost(counts, inputs.prices),
+                counts: advice.counts || {},
                 // Grades cut short or Mutation left out: the true cost can only be lower
                 upTo: solution.problem.gradeClamped === true || solution.mutationUsed === false,
                 newIsCheaper: coreValue === null ? null : fresh < advice.value,
             });
         }
-        this.drawTargetList(el, talisman, {
+        const shown = {
             rows: worthShowing(costed),
             failed,
             unranked,
-            inputs,
-            coreCoins: coinCost(freshCounts, inputs.prices),
+            unreal,
+            freshCounts,
             reference: referenceOrb(info, inputs.weights),
             itemName: (hrid) => initData.itemDetailMap?.[hrid]?.name || hrid,
             lineName: (hrid) => talismanLineName(hrid, initData.talismanModifierDetailMap),
             metric: record.metricLabel || record.metricKey || '',
-        });
+        };
+        list.redraw = () => this.drawTargetList(el, talisman, shown, list.inputs);
+        list.redraw();
     }
 
     /** One solve outside the panel's own: in the worker when there is one, else in slices here. Null when stopped */
@@ -1566,7 +1589,10 @@ class TalismanRerollAdvisor {
     }
 
     /** The finished list: target, gain, cost, gain per 1B and a button that aims at it */
-    drawTargetList(el, talisman, { rows, failed, unranked, inputs, coreCoins, reference, itemName, lineName, metric }) {
+    drawTargetList(el, talisman, shown, inputs) {
+        const { failed, unranked, unreal, freshCounts, reference, itemName, lineName, metric } = shown;
+        const rows = shown.rows.map((row) => ({ ...row, coins: coinCost(row.counts, inputs.prices) }));
+        const coreCoins = coinCost(freshCounts, inputs.prices);
         if (rows.length === 0) {
             el.textContent =
                 failed > 0
@@ -1610,7 +1636,10 @@ class TalismanRerollAdvisor {
                 'td',
                 perBillion === null
                     ? '–'
-                    : gainText(row.gainPct === null ? null : row.gainPct * perBillion, row.gain * perBillion).slice(1)
+                    : (row.upTo ? '≥' : '') +
+                          gainText(row.gainPct === null ? null : row.gainPct * perBillion, row.gain * perBillion).slice(
+                              1
+                          )
             );
             const press = document.createElement('td');
             const aim = document.createElement('button');
@@ -1622,8 +1651,7 @@ class TalismanRerollAdvisor {
                 this.fillRows?.(row.targets);
                 this.setTargets(talisman, row.targets, row.need, row.high);
                 // The note described the target just replaced
-                const note = this.panel?.querySelector(`.${PANEL_CLASS}-suggest-note`);
-                if (note) note.textContent = `Aiming at: ${row.label}.`;
+                this.noteSuggestion(`Aiming at: ${row.label}.`);
             });
             press.appendChild(aim);
             tr.append(name, gain, cost, per, press);
@@ -1649,6 +1677,11 @@ class TalismanRerollAdvisor {
         if (unranked > 0) {
             notes.push(
                 `${unranked} of this talisman's lines ${unranked === 1 ? 'is' : 'are'} not in the ranking and count${unranked === 1 ? 's' : ''} as nothing.`
+            );
+        }
+        if (unreal > 0) {
+            notes.push(
+                `${unreal} of this talisman's lines ${unreal === 1 ? 'uses' : 'use'} an item with no price, so ${unreal === 1 ? 'its' : 'their'} gain counts as nothing and the gains here are too high.`
             );
         }
         if (failed > 0) notes.push(`${failed} target${failed === 1 ? '' : 's'} could not be costed.`);

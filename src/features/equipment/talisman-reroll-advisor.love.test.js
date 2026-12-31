@@ -769,6 +769,62 @@ describe('the list of targets under Suggest', () => {
         expect(q('suggest-note').textContent).toBe(`Aiming at: ${listed.at(-1)[0]}.`);
     });
 
+    test.each([
+        ['need', '1'],
+        ['high-count', '0'],
+    ])('changing the %s row by hand after Aim takes the note about it away', async (name, value) => {
+        await list();
+        rows()
+            .find((cells) => cells[0].textContent.endsWith('one at G6'))[4]
+            .firstChild.click();
+        await finish();
+        expect(q('suggest-note').textContent).toContain('Aiming at');
+        const select = q(name).matches('select') ? q(name) : q(name).querySelector('select');
+        select.value = value;
+        select.dispatchEvent(new Event('change'));
+        expect(q('suggest-note').textContent).toBe('');
+    });
+
+    test.each([
+        ['cheap cores', 1, 'expected to cost less than rerolling this one'],
+        ['dear cores', 1e13, 'Reroll this one: cheaper than a new talisman'],
+        ['a core nobody prices', null, null],
+    ])('reroll or a new talisman, %s', async (_name, price, sentence) => {
+        priceEverything();
+        for (const tier of ['basic', 'advanced', 'expert']) {
+            if (price === null) delete game.prices[`/items/${tier}_talisman_core`];
+            else game.prices[`/items/${tier}_talisman_core`] = book(price);
+        }
+        await list();
+        expect(rows().length).toBeGreaterThan(0);
+        if (sentence) expect(q('targets').textContent).toContain(sentence);
+        else expect(q('targets').textContent).not.toContain('new talisman');
+    });
+
+    test('a price change too small for a new plan still moves the costs, as it does in the panel', async () => {
+        priceEverything();
+        await list();
+        rows()[0][4].firstChild.click();
+        await finish();
+        const before = rows().map((cells) => cells[2].textContent);
+        // Within two significant figures, so the weights of the plan stay the same
+        for (const hrid of Object.keys(game.prices)) game.prices[hrid] = book(game.prices[hrid].price * 1.004);
+        game.handlers.get('items_updated')();
+        await finish();
+        const after = rows().map((cells) => cells[2].textContent);
+        expect(after).toHaveLength(before.length);
+        expect(after).not.toEqual(before);
+        expect(detailText()).toContain(after[0]);
+    });
+
+    test('a held line whose gain rests on an unpriced item is said to count as nothing', async () => {
+        await list(
+            THREE_LINES(),
+            graded().map((r) => ({ ...r, ...(r.hrid === THREE_LINES().modifiers[0].hrid ? { gainUnreal: true } : {}) }))
+        );
+        expect(q('targets').textContent).toContain("1 of this talisman's lines uses an item with no price");
+    });
+
     test('without prices: costs in orbs, no gain per 1B, and it says so', async () => {
         await list();
         expect(rows().every((cells) => cells[2].textContent.includes('Reforging Orb'))).toBe(true);

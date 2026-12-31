@@ -107,8 +107,9 @@ export function targetLabel({ targets, need, high }) {
  * @param {Array<string>} params.optionHrids - Lines that can roll on this talisman type
  * @param {function(Array<Object>, Object|null): boolean} [params.fits] - Whether the solver takes a pool
  * @returns {{options: Array<{targets: Array<Object>, need: number, high: Object|null, label: string, gain: number,
- *   least: number, gainPct: number|null, leastPct: number|null}>, unranked: number, ungraded: boolean}} Only targets
- *   with a gain. `unranked`: lines the talisman holds that the ranking does not list, counted as nothing. `ungraded`:
+ *   least: number, gainPct: number|null, leastPct: number|null}>, unranked: number, unreal: number, ungraded: boolean}} Only targets
+ *   with a gain. `unranked`: lines the talisman holds that the ranking does not list, counted as nothing. `unreal`: held
+ *   lines whose gain rests on an unpriced input, counted as nothing too. `ungraded`:
  *   the ranking does not say what its lines are worth at each grade, so nothing can be compared
  */
 export function targetOptions(record, { modifiers, maxGrade, modifierDetailMap, optionHrids, fits = () => true }) {
@@ -120,7 +121,8 @@ export function targetOptions(record, { modifiers, maxGrade, modifierDetailMap, 
     const lines = modifiers || [];
     const current = lines.reduce((sum, m) => sum + valueAtGrade(byHrid.get(m.hrid), m.grade), 0);
     const unranked = lines.filter((m) => !byHrid.has(m.hrid)).length;
-    if (rows.length === 0) return { options: [], unranked, ungraded: ranked.length > 0 };
+    const unreal = lines.filter((m) => byHrid.get(m.hrid)?.gainUnreal).length;
+    if (rows.length === 0) return { options: [], unranked, unreal, ungraded: ranked.length > 0 };
     // One percentage scale for every line: its value and its percentage are the same reading
     const scale = rows
         .filter((row) => Number.isFinite(row.valuePct) && row.value !== 0)
@@ -178,7 +180,7 @@ export function targetOptions(record, { modifiers, maxGrade, modifierDetailMap, 
         options.push(...found);
     }
     if (base < maxGrade) options.push(...at(base, { count: 1, grade: maxGrade }));
-    return { options, unranked, ungraded: false };
+    return { options, unranked, unreal, ungraded: false };
 }
 
 /**
