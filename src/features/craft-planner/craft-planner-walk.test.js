@@ -196,6 +196,7 @@ describe('the window on a phone, hidden for the walk', () => {
 
     it.each([
         ['comes back when the walk is stopped', () => craftingPlanWalk.stop(''), true],
+        ['comes back after a walk another script started', () => {}, true, () => hook.walkItem(item('lumber'), 4)],
         ['comes back under the end line', () => [press('Skip'), press('Skip')], true],
         [
             'stays closed once the player has closed it',
@@ -203,10 +204,10 @@ describe('the window on a phone, hidden for the walk', () => {
             false,
         ],
         ['stays closed for another character', () => (game.character = 'c2'), false],
-    ])('%s', async (_case, act, back) => {
+    ])('%s', async (_case, act, back, start = () => press('▶ Walk')) => {
         game.settings = { mobileMode: 'on' };
         await open();
-        press('▶ Walk');
+        start();
         expect(shown()).toBe(false);
 
         act();
@@ -241,22 +242,37 @@ describe('the hook for another script', () => {
     });
 
     it.each([
-        ['finished', () => [press('Skip'), press('Skip')]],
-        ['stopped', () => press('Stop')],
-        ['a character change', () => game.events.get('character_switching')?.()],
-        ['the planner switched off', () => craftPlanner.disable()],
-        ['another walk', () => craftingPlanWalk.start([{ key: 'x', kind: 'craft', actionHrid: '/a', label: 'x' }])],
-    ])('tells the caller once how its walk ended: %s', async (_case, end) => {
+        ['finished', () => [press('Skip'), press('Skip')], 'Nothing queued'],
+        ['stopped', () => press('Stop'), ''],
+        ['a character change', () => game.events.get('character_switching')?.(), 'Character switched'],
+        ['the planner switched off', () => craftPlanner.disable(), ''],
+        ['another walk', () => craftingPlanWalk.start([{ key: 'x', kind: 'craft', actionHrid: '/a', label: 'x' }]), ''],
+    ])('tells the caller once how its walk ended: %s', async (_case, end, line) => {
         const ends = [];
         await open();
         hook.walkItem(item('bench'), 2, { onEnd: (result) => ends.push(result) });
 
         end();
+        await settle();
+        expect(ends).toHaveLength(1);
         craftingPlanWalk.stop('');
         await settle();
 
         expect(ends).toHaveLength(1);
-        expect(Object.keys(ends[0])).toEqual(['queued', 'skipped', 'line']);
+        expect(ends[0].line.slice(0, line.length || undefined)).toBe(line);
+    });
+
+    it('saves nothing for a character no longer on screen once the targets have loaded', async () => {
+        game.stored.set('craftPlannerTargets_c1', undefined);
+        craftPlanner.initialize();
+
+        const saving = hook.planItem(lumber, 4);
+        game.character = 'c2';
+
+        expect(await saving).toBeNull();
+        expect(
+            [...game.stored.keys()].filter((key) => key.startsWith('craftPlannerTargets') && game.stored.get(key))
+        ).toEqual([]);
     });
 
     it('says what was queued', async () => {
@@ -275,6 +291,9 @@ describe('the hook for another script', () => {
     it('saves one "more" for two presses at once and none over one saved already', async () => {
         game.stored.set('craftPlannerTargets_c1', undefined);
         craftPlanner.initialize();
+        await settle();
+        // Left open by an earlier test, it comes back by itself
+        craftPlanner.panel.hide();
 
         const [first, second] = await Promise.all([hook.planItem(lumber, 4), hook.planItem(lumber, 4)]);
         const third = await hook.planItem(lumber, 9);
@@ -283,6 +302,7 @@ describe('the hook for another script', () => {
         expect(first).toEqual({ id: saved()[0].id, added: true, count: 4 });
         expect(second).toEqual(first);
         expect(third).toEqual({ ...first, added: false });
+        expect(craftPlanner.panel.isOpen()).toBe(false);
         expect(hook.targetsState([first.id, 'gone'])).toEqual([
             { id: first.id, itemHrid: lumber, count: 4, done: false, paused: false },
         ]);

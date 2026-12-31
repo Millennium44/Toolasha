@@ -767,6 +767,20 @@ const craftPlanner = {
      *   Null while the targets are not loaded
      */
     targetsState(ids) {
+        return this._answer(() => this._targetsState(ids), null);
+    },
+
+    /** A call from outside is never thrown at: its caller gets the "no answer" one */
+    _answer(work, otherwise) {
+        try {
+            return work();
+        } catch (error) {
+            console.error('[CraftPlanner] A call from outside failed:', error);
+            return otherwise;
+        }
+    },
+
+    _targetsState(ids) {
         if (!this._ready()) return null;
         const targets = this._targets();
         const plan = buildCraftPlan(targets, undefined, { buys: boughtItems(this.record) });
@@ -785,6 +799,10 @@ const craftPlanner = {
 
     /** Walk only these saved targets */
     walkTargets(ids, options) {
+        return this._answer(() => this._walkTargets(ids, options), { started: false, why: 'not-loaded' });
+    },
+
+    _walkTargets(ids, options) {
         const refused = this._walkRefusal();
         if (refused) return refused;
         const follow = this._follow();
@@ -796,6 +814,10 @@ const craftPlanner = {
 
     /** Walk one craft and its parts, with a target that is never saved */
     walkItem(itemHrid, count, options) {
+        return this._answer(() => this._walkItem(itemHrid, count, options), { started: false, why: 'not-loaded' });
+    },
+
+    _walkItem(itemHrid, count, options) {
         const refused = this._walkRefusal();
         if (refused) return refused;
         const target = passingTarget(itemHrid, count);
@@ -813,7 +835,7 @@ const craftPlanner = {
     _walkFor(targets, buys, { onEnd } = {}) {
         if (!walkSteps(targets(), [], null, buys()).length) return { started: false, why: 'nothing' };
         if (!startCraftWalk(targets, buys, { onEnd })) return { started: false, why: 'busy' };
-        this._showActionWindow();
+        this._makeWayForWalk(this.owner);
         return { started: true, why: null };
     },
 
@@ -823,6 +845,10 @@ const craftPlanner = {
      *   queue now. `buy`: what it is short of and cannot gather or make. Null while not loaded
      */
     previewItem(itemHrid, count) {
+        return this._answer(() => this._previewItem(itemHrid, count), null);
+    },
+
+    _previewItem(itemHrid, count) {
         if (!this._ready()) return null;
         const target = passingTarget(itemHrid, count);
         if (!target) return null;
@@ -909,7 +935,11 @@ const craftPlanner = {
             this._touch(0);
             return;
         }
-        // A phone's window is hidden for the walk, and a phone has no key to call it back
+        this._makeWayForWalk(who);
+    },
+
+    _makeWayForWalk(who) {
+        // A phone's window is hidden for the walk, and a phone has no key to call it back. A closed one stays closed
         if (isMobileMode() && this.panel?.isOpen()) this.hidForWalk = who;
         this._showActionWindow();
     },
