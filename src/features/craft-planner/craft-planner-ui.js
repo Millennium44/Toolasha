@@ -65,6 +65,20 @@ const QUIET = 'rgba(232, 236, 245, 0.5)';
 
 const amount = (value) => (value < 100000 ? formatWithSeparator(value) : formatKMB(value));
 
+/** Two units under a day too ("23h 32m"), as the longer times have */
+function duration(seconds) {
+    const whole = Math.round(seconds);
+    if (whole < 3600 || whole >= 86400) return timeReadable(seconds, { maxUnits: 2 });
+    return `${Math.floor(whole / 3600)}h ${Math.floor((whole % 3600) / 60)}m`;
+}
+
+/** Every item whose name holds what was typed */
+function itemsNamed(text) {
+    return Object.entries(dataManager.getInitClientData().itemDetailMap).filter(
+        ([hrid, item]) => hrid !== '/items/coin' && item.name.toLowerCase().includes(text)
+    );
+}
+
 function el(tag, style = {}, text = '') {
     const node = document.createElement(tag);
     Object.assign(node.style, style);
@@ -127,11 +141,12 @@ const craftPlanner = {
         if (this.panel || !config.getSetting(CRAFT_PLANNER_SETTING)) return;
         this._reset();
         this.spriteUrl = undefined;
+        this.skillsUrl = null;
         this.panel = createPanel({
             id: 'craftPlanner',
             title: 'Craft Planner',
             size: {
-                width: Math.min(440, window.innerWidth - 12),
+                width: Math.min(480, window.innerWidth - 12),
                 height: Math.min(560, window.innerHeight - 80),
             },
             // Redrawn on events only
@@ -220,9 +235,11 @@ const craftPlanner = {
     /** Fetched on the first draw, so a window never opened asks for nothing */
     async _loadSprite() {
         this.spriteUrl = null;
-        const url = await assetManifest.getSpriteUrl('items');
+        // Skill sprites are the house rooms' icons
+        const [url, skills] = await Promise.all(['items', 'skills'].map((key) => assetManifest.getSpriteUrl(key)));
         this.spriteUrl = url;
-        if (url) this._touch(0);
+        this.skillsUrl = skills;
+        if (url || skills) this._touch(0);
     },
 
     _visible() {
@@ -426,13 +443,13 @@ const craftPlanner = {
                 return;
             }
             const target = newTarget(fields);
-            this.form = { ...emptyForm(), kind: form.kind };
+            this.form = { ...emptyForm(), kind: form.kind, roomHrid: form.roomHrid };
             this.addOpen = false;
             this.panel?.render();
             this._change(addTarget(target), target);
         };
         const number = (key, value, onInput) => {
-            const input = field('input', key, { width: '56px' });
+            const input = field('input', key, { width: '48px' });
             input.type = 'number';
             input.min = '1';
             input.value = value;
@@ -442,7 +459,7 @@ const craftPlanner = {
         };
 
         if (form.kind === 'item') {
-            const search = field('input', 'search', { flex: '1 1 140px' });
+            const search = field('input', 'search', { flex: '1 1 100px' });
             search.type = 'text';
             search.placeholder = 'search items';
             search.value = form.text;
@@ -516,8 +533,7 @@ const craftPlanner = {
         box.replaceChildren();
         const text = this.form.text.trim().toLowerCase();
         if (!text || this.form.itemHrid) return;
-        const items = Object.entries(dataManager.getInitClientData().itemDetailMap)
-            .filter(([hrid, item]) => hrid !== '/items/coin' && item.name.toLowerCase().includes(text))
+        const items = itemsNamed(text)
             .sort(
                 (a, b) =>
                     b[1].name.toLowerCase().startsWith(text) - a[1].name.toLowerCase().startsWith(text) ||
@@ -543,11 +559,14 @@ const craftPlanner = {
         const gameData = dataManager.getInitClientData();
         if (form.kind === 'item') {
             const text = form.text.trim().toLowerCase();
-            const itemHrid =
+            let itemHrid =
                 form.itemHrid ||
                 Object.keys(gameData.itemDetailMap).find(
                     (hrid) => gameData.itemDetailMap[hrid].name.toLowerCase() === text
                 );
+            // Part of a name is enough when only one item has it
+            const named = !itemHrid && text ? itemsNamed(text) : [];
+            if (named.length === 1) itemHrid = named[0][0];
             const count = Math.floor(Number(form.count));
             if (!itemHrid) return 'Pick an item from the list.';
             if (!(count >= 1)) return 'Enter a count of at least 1.';
@@ -674,6 +693,7 @@ const craftPlanner = {
         targets.forEach((target, index) => {
             const row = el('div', { display: 'flex', flexWrap: 'wrap', gap: '4px', alignItems: 'center' });
             row.dataset.craftTarget = target.id;
+            row.appendChild(el('span', { color: QUIET }, `${index + 1}.`));
             let label;
             if (target.type === 'item') {
                 const name = gameData.itemDetailMap[target.itemHrid]?.name || 'Unknown item';
@@ -681,19 +701,21 @@ const craftPlanner = {
                 const asked = target.mode === 'have' ? `have ${amount(target.count)}` : `${amount(target.count)} more`;
                 label = `${plan?.targets[index]?.done ? '✓ ' : ''}${name}, ${asked}`;
             } else {
-                const name = gameData.houseRoomDetailMap?.[target.roomHrid]?.name || 'Unknown house room';
+                const room = gameData.houseRoomDetailMap?.[target.roomHrid];
+                const name = room?.name || 'Unknown house room';
                 const current = dataManager.getHouseRoomLevel(target.roomHrid) || 0;
+                row.appendChild(this._icon(room?.skillHrid, this.skillsUrl));
                 label = plan?.targets[index]?.done
-                    ? `✓ ${name} ${target.targetLevel}`
-                    : `${name} ${current} > ${target.targetLevel}`;
+                    ? `✓ ${name}, level ${target.targetLevel}`
+                    : `${name}, level ${current} to ${target.targetLevel}`;
             }
-            const text = `${index + 1} ${label}${target.unsaved ? ' (not saved)' : ''}`;
+            const text = `${label}${target.unsaved ? ' (not saved)' : ''}`;
             row.appendChild(el('span', { flex: '1 1 120px' }, text));
-            const up = button('^', () => this._change(moveTarget(target.id, -1)), {
+            const up = button('▲', () => this._change(moveTarget(target.id, -1)), {
                 key: `up-${target.id}`,
                 title: 'Move up',
             });
-            const down = button('v', () => this._change(moveTarget(target.id, 1)), {
+            const down = button('▼', () => this._change(moveTarget(target.id, 1)), {
                 key: `down-${target.id}`,
                 title: 'Move down',
             });
@@ -739,18 +761,24 @@ const craftPlanner = {
             row.appendChild(this._icon(itemHrid));
             row.appendChild(el('span', { flex: '1 1 110px' }, main[0]));
             row.appendChild(el('span', {}, main[1]));
-            // A phone keeps name and have/need on one line, with the rest under it
-            const under = el('span', {
-                color: QUIET,
-                ...(isMobileMode() ? { flex: '1 0 100%' } : { flex: '0 1 auto' }),
-            });
+            const under = el('span', { color: QUIET, flex: '0 1 auto' });
             under.textContent = detail.filter(Boolean).join(' · ');
             row.appendChild(under);
+            // A phone keeps name, have/need and Go on one line, with the rest small under the name
+            if (isMobileMode()) {
+                const [icon, name, count] = row.children;
+                Object.assign(row.style, { display: 'grid', gridTemplateColumns: '16px minmax(0, 1fr) auto auto' });
+                Object.assign(icon.style, { gridColumn: '1', gridRow: '1 / span 2' });
+                Object.assign(name.style, { gridColumn: '2', gridRow: '1' });
+                Object.assign(count.style, { gridColumn: '3', gridRow: '1' });
+                Object.assign(under.style, { gridColumn: '2 / span 2', gridRow: '2', fontSize: '11px' });
+            }
             if (actionHrid) {
                 const go = button('Go', () => {
                     if (!navigateToAction(actionHrid)) under.textContent = 'could not open this action';
                 });
                 go.dataset.craftKey = `go-${actionHrid}`;
+                if (isMobileMode()) Object.assign(go.style, { gridColumn: '4', gridRow: '1 / span 2' });
                 row.appendChild(go);
             }
             parent.appendChild(row);
@@ -772,7 +800,7 @@ const craftPlanner = {
                 if (row.short > 0) {
                     if (row.level) state = needs(row.level);
                     else {
-                        const time = row.seconds === null ? 'time unknown' : timeReadable(row.seconds, { maxUnits: 2 });
+                        const time = row.seconds === null ? 'time unknown' : duration(row.seconds);
                         state = row.levelUnknown ? `level unknown · ${time}` : time;
                     }
                 }
@@ -782,7 +810,7 @@ const craftPlanner = {
         }
         if (plan.steps.length) {
             const list = section('CRAFT, in order');
-            plan.steps.forEach((step, index) => {
+            plan.steps.forEach((step) => {
                 const some = (verb, ready) =>
                     ready >= step.crafts ? `can ${verb}` : `can ${verb} ${amount(ready)} of ${amount(step.crafts)}`;
                 let state = 'waiting for materials';
@@ -792,8 +820,9 @@ const craftPlanner = {
                 line(
                     list,
                     step.itemHrid,
-                    [`${index + 1} ${nameOf(step.itemHrid)}`, `x${amount(step.output)}`],
+                    [nameOf(step.itemHrid), `x${amount(step.output)}`],
                     [
+                        ...onTheWay(step),
                         state,
                         step.levelUnknown ? 'level unknown' : '',
                         step.artisanUnknown ? 'Artisan unknown, counted without it' : '',
@@ -829,15 +858,15 @@ const craftPlanner = {
         }
     },
 
-    _icon(itemHrid) {
+    _icon(hrid, sprite = this.spriteUrl) {
         const holder = el('span', { flex: '0 0 16px', height: '16px', display: 'inline-block' });
-        if (!this.spriteUrl) return holder;
+        if (!sprite || !hrid) return holder;
         const ns = 'http://www.w3.org/2000/svg';
         const svg = document.createElementNS(ns, 'svg');
         svg.setAttribute('width', '16');
         svg.setAttribute('height', '16');
         const use = document.createElementNS(ns, 'use');
-        use.setAttribute('href', `${this.spriteUrl}#${itemHrid.split('/').pop()}`);
+        use.setAttribute('href', `${sprite}#${hrid.split('/').pop()}`);
         svg.appendChild(use);
         holder.appendChild(svg);
         return holder;
