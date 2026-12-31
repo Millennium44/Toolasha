@@ -1075,6 +1075,16 @@ describe('the window', () => {
         if (problem) expect(body()).toContain(problem);
     });
 
+    it('keeps the number box as wide as its digits', async () => {
+        save(target('a', { mode: 'have', count: 470000 }));
+        await open();
+        expect(amountField().style.width).toContain('6ch');
+
+        amountField().value = '47000000';
+        amountField().dispatchEvent(new Event('input', { bubbles: true }));
+        expect(amountField().style.width).toContain('8ch');
+    });
+
     it('saves a typed number when the title bar is pressed, which keeps the focus', async () => {
         save(item);
         await open();

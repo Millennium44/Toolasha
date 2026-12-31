@@ -1352,8 +1352,8 @@ const craftPlanner = {
         else if (way.kind === 'craft') {
             const cost =
                 materials === null ? 'materials of unknown cost' : `${coins(materials, roughMaterials)} of materials`;
-            parts.push(`make: ${time} + ${cost}`);
-            if (ungathered) parts.push('gathering time not counted');
+            parts.push(`make: ${time}${materials === 0 ? ', no coins' : ` + ${cost}`}`);
+            if (ungathered) parts.push('what you gather costs no coins');
         } else if (way.shop) parts.push(`coin shop: ${formatKMB(way.shop * units)}`);
         const counted = this._rate() ? ' with your time counted' : '';
         const verdicts = {
@@ -1630,11 +1630,15 @@ const craftPlanner = {
 
     /** A row's number: saved on Enter or on leaving the field, Escape puts the old one back */
     _amountField(target) {
-        const input = field('input', `amount-${target.id}`, { width: '56px' });
+        const input = field('input', `amount-${target.id}`, { minWidth: '56px', flexShrink: '0' });
         input.type = 'number';
         input.min = '1';
         input.step = '1';
         input.defaultValue = String(target[amountKey(target)]);
+        // As wide as its number, with room for the browser's step arrows: a cut 470000 reads as 4700
+        const fit = () => (input.style.width = `calc(${input.value.length}ch + 32px)`);
+        fit();
+        input.addEventListener('input', fit);
         input.title = target.type === 'item' ? 'How many' : 'Target level';
         input.dataset.craftKey = `amount-${target.id}`;
         input.dataset.craftAmount = target.id;
@@ -1657,6 +1661,7 @@ const craftPlanner = {
         input.addEventListener('keydown', (event) => {
             if (event.key !== 'Enter' && event.key !== 'Escape') return;
             if (event.key === 'Escape') input.value = input.defaultValue;
+            fit();
             event.preventDefault();
             input.blur();
         });
