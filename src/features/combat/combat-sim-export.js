@@ -26,6 +26,8 @@ const BATTLE_REQUEST_TIMEOUT_MS = 5000;
 const BATTLE_REQUEST_POLL_MS = 100;
 /** A second tab of the same character may answer with a later battle */
 const BATTLE_REQUEST_SETTLE_MS = 300;
+/** An unanswered import says so when its battle is older than this */
+const UNANSWERED_BATTLE_AGE_MS = 2 * 60 * 1000;
 
 /**
  * Reason the most recent ownership-checked GM-bridged read was refused, for callers that want
@@ -332,6 +334,22 @@ function profileNewerThanBattle(battleObj, profile) {
     // An empty map lists no kit either
     if (!listed && (!kit || typeof kit !== 'object' || Object.keys(kit).length === 0)) return false;
     return Number.isFinite(battleAt) && Number.isFinite(profileAt) && profileAt > battleAt;
+}
+
+/**
+ * What to tell the player after an import no game tab answered ({@link requestFreshBattle} returned
+ * false): the stored battle it used may be an old fight.
+ * @returns {{level: 'stale', text: string}|null} A warning for the import's list, or null when there is no
+ *   battle or it was received in the last two minutes
+ */
+export function unansweredBattleWarning() {
+    const battle = getBattleData();
+    if (!battle) return null;
+    const at = battleReceivedAt(battle);
+    const age = at === null ? null : Date.now() - at;
+    if (age !== null && age <= UNANSWERED_BATTLE_AGE_MS) return null;
+    const old = age === null ? 'of unknown age' : `${Math.round(age / 60000)} min old`;
+    return { level: 'stale', text: `Imported, but the fight is ${old} (game tab did not answer)` };
 }
 
 /**
