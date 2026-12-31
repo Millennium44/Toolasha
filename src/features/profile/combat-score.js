@@ -27,6 +27,7 @@ import { createMutationWatcher } from '../../utils/dom-observer-helpers.js';
 import { createTimerRegistry } from '../../utils/timer-registry.js';
 import performanceMonitor from '../../utils/performance-monitor.js';
 import { makeDraggable, makeResizable } from '../../utils/floating-panel.js';
+import { bringPanelToFront } from '../../utils/panel-z-index.js';
 import { allGeometry, clearSize, saveGeometry, restoreGeometry } from '../../utils/panel-geometry.js';
 import { CARD_LAYOUTS, followProfileWindow } from './profile-card-placement.js';
 import loadoutSnapshot from '../combat/loadout-snapshot.js';
@@ -933,15 +934,20 @@ class CombatScore {
         handle.dataset.cardHandle = '';
         panel.style.visibility = 'hidden';
         let moved = false;
-        makeDraggable(panel, handle, ({ left, top }) => {
+        // A drag or a resize: the card stays where the pointer left it, at that distance from the window
+        panel._pinSpot = (left, top, bySize) => {
             const rect = windowEl.getBoundingClientRect();
-            const dx = Math.round(parseFloat(left) - rect.left);
-            const dy = Math.round(parseFloat(top) - rect.top);
+            const dx = Math.round(left - rect.left);
+            const dy = Math.round(top - rect.top);
             if (!(rect.width > 0) || !Number.isFinite(dx) || !Number.isFinite(dy)) return;
             moved = true;
+            // Only a pin the resize itself made is dropped by resetting the size
+            panel._offsetFromSize = bySize && (!panel._offset || panel._offsetFromSize);
             panel._offset = { dx, dy };
-            saveGeometry(key, { dx, dy, offsetLayout: this.cardLayout() }).catch(() => {});
-        });
+            const offsetFromSize = panel._offsetFromSize;
+            saveGeometry(key, { dx, dy, offsetLayout: this.cardLayout(), offsetFromSize }).catch(() => {});
+        };
+        makeDraggable(panel, handle, ({ left, top }) => panel._pinSpot(parseFloat(left), parseFloat(top), false));
         handle.addEventListener('dblclick', (event) => {
             // The close, expand and breakdown controls sit in the title row
             if (event.target.closest('[id$="-btn"], [id$="-link"]')) return;
@@ -956,6 +962,7 @@ class CombatScore {
                 if (moved || record?.offsetLayout !== this.cardLayout()) return;
                 if (!Number.isFinite(record.dx) || !Number.isFinite(record.dy)) return;
                 panel._offset = { dx: record.dx, dy: record.dy };
+                panel._offsetFromSize = record.offsetFromSize === true;
                 this.cardFollower?.update();
             } catch {
                 // unreadable: the automatic place stands
@@ -1008,6 +1015,9 @@ class CombatScore {
             onResize: (size) => {
                 pin();
                 saveGeometry(key, size).catch(() => {});
+                // Put back beside the window it would grow away from the pointer
+                const { left, top } = panel.getBoundingClientRect();
+                panel._pinSpot?.(left, top, true);
             },
             onReset: () => this.resetPanelSize(panel, key),
         });
@@ -1036,6 +1046,12 @@ class CombatScore {
         panel.style.maxWidth = defaults?.maxWidth ?? '';
         panel.style.maxHeight = defaults?.maxHeight ?? '';
         if (scroller) scroller.style.overflowY = '';
+        if (panel._offsetFromSize) {
+            panel._offsetFromSize = false;
+            panel._offset = null;
+            this.forgetSpot(key);
+            this.cardFollower?.update();
+        }
         try {
             await clearSize(key);
         } catch (error) {
@@ -1606,14 +1622,16 @@ class CombatScore {
         const toggleBtn = panel.querySelector('#mwi-abilities-toggle');
         const details = panel.querySelector('#mwi-abilities-details');
         if (expandBtn) {
-            let expanded = false;
             expandBtn.addEventListener('click', () => {
                 // A dragged size would hold the panel at that height whatever the cap says, so
                 // expanding hands the sizing back to the content first
                 // The saved size stays: this only lifts the inline height for the session
                 if (panel.style.height) panel.style.height = '';
                 panel._placed = null;
-                expanded = !expanded;
+                const expanded = !panel._expanded;
+                panel._expanded = expanded;
+                // It may have to lie over the window or the other card
+                if (expanded) bringPanelToFront(panel);
                 panel.style.maxHeight = expanded ? 'none' : `${ABILITIES_DEFAULT_MAX_HEIGHT}px`;
                 expandBtn.textContent = expanded ? '⤡' : '⤢';
                 expandBtn.title = expanded ? 'Collapse' : 'Expand';

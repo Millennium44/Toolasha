@@ -6,6 +6,11 @@ const win = { left: 700, top: 100, width: 500, height: 600 };
 const score = { width: 220, height: 300, minWidth: 206 };
 const abilities = { width: 400, height: 200, minWidth: 326 };
 
+// Measured live: this window leaves 166px under it for a card 356px tall
+const live = { viewport: { width: 1880, height: 1010 }, window: { left: 740, top: 222, width: 400, height: 604 } };
+const phone = { viewport: { width: 412, height: 924 }, window: { left: 16, top: 62, width: 380, height: 800 } };
+const open = { height: 356, expanded: true };
+
 describe('placeProfileCards', () => {
     test.each([
         ['default: score left, abilities under', {}, [472, 100], [750, 708]],
@@ -26,20 +31,53 @@ describe('placeProfileCards', () => {
         ],
         ['a window filling the screen pins to the bottom', { window: { left: 5, top: 5, width: 1890, height: 990 } }],
         ['a dragged card follows the window', { score: { offset: { dx: -50, dy: 20 } } }, [650, 120], [750, 708]],
-    ])('%s', (_name, change, scoreAt, abilitiesAt) => {
+        ['expanded: beside the window', { ...live, abilities: open }, undefined, [1148, 222], 778],
+        [
+            'expanded: left of the window when the score card is on the right',
+            { ...live, score: { offset: { dx: 408, dy: 0 } }, abilities: open },
+            undefined,
+            [332, 222],
+            778,
+        ],
+        [
+            'expanded in the left layout: the free right side',
+            { ...live, layout: 'left', score: { height: 600 }, abilities: open },
+            undefined,
+            [1148, 222],
+            778,
+        ],
+        ['expanded on a phone: under the title and tabs', { ...phone, abilities: open }, undefined, [10, 558], 356],
+        [
+            'expanded after a drag: grows where it is',
+            { ...live, abilities: { ...open, offset: { dx: 0, dy: 600 } } },
+            undefined,
+            [740, 822],
+            178,
+        ],
+        [
+            'expanded after a resize: not moved',
+            { ...live, abilities: { ...open, sized: true } },
+            undefined,
+            [740, 834],
+            166,
+        ],
+    ])('%s', (_name, change, scoreAt, abilitiesAt, room) => {
         const sizes = { ...score, ...change.score };
         const view = change.viewport || desktop;
+        const shown = { ...abilities, ...change.abilities };
         const spots = placeProfileCards({
             window: change.window || win,
             viewport: view,
             layout: change.layout || 'below',
             score: sizes,
-            abilities,
+            abilities: shown,
         });
+        if (room) expect(spots.abilities.maxHeight).toBe(room);
         for (const [spot, at, card] of [
             [spots.score, scoreAt, sizes],
-            [spots.abilities, abilitiesAt, abilities],
+            [spots.abilities, abilitiesAt, shown],
         ]) {
+            if (at === undefined) continue;
             if (at) {
                 expect(spot.left).toBe(at[0]);
                 if (at[1] !== null) expect(spot.top).toBe(at[1]);

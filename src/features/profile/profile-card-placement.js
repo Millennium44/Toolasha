@@ -6,6 +6,9 @@
  *
  * A card goes to its layout's place first, then below the window, above it, and last pinned to the edge of
  * the screen where it covers least, the window's close button and tabs counting far more than the rest.
+ *
+ * An abilities card the player expanded that does not fit there goes beside the window, or where there is no
+ * side room, wherever it shows the most without covering that close button and those tabs.
  */
 
 export const CARD_LAYOUTS = { BELOW: 'below', SIDES: 'sides', LEFT: 'left' };
@@ -105,6 +108,33 @@ function pinned(card, win, viewport, obstacles) {
     return best.spot;
 }
 
+/**
+ * Where an expanded card shows more of itself than `spot` does: beside the window, else above it or over
+ * its body under the title and tabs. A spot it already fits in is kept.
+ */
+function roomier(spot, card, win, viewport, obstacles) {
+    if (card.height <= spot.maxHeight) return spot;
+    for (const side of ['right', 'left']) {
+        const found = beside(side, card, win, viewport, obstacles);
+        if (found && found.maxHeight > spot.maxHeight) return found;
+    }
+    // Over the score card too, if it comes to that: Collapse gives it back
+    const shown = (other) => (other ? Math.min(card.height, other.maxHeight) : 0);
+    const under = Math.max(MARGIN, win.top + Math.min(TOP_STRIP, win.height));
+    const room = viewport.height - MARGIN - under;
+    const width = Math.min(card.width, viewport.width - 2 * MARGIN);
+    const over = room >= MIN_HEIGHT && {
+        left: clamp(win.left + win.width / 2 - width / 2, MARGIN, viewport.width - MARGIN - width),
+        top: viewport.height - MARGIN - Math.min(card.height, room),
+        width,
+        maxHeight: Math.min(card.height, room),
+    };
+    return [stacked('above', card, win, viewport, []), over].reduce(
+        (best, other) => (shown(other) > shown(best) ? other : best),
+        spot
+    );
+}
+
 /** A card the player dragged: its remembered distance from the window, kept on screen */
 function dragged(card, win, viewport) {
     const width = Math.min(card.width, viewport.width);
@@ -118,7 +148,9 @@ function dragged(card, win, viewport) {
  * @property {number} width
  * @property {number} height - What it wants with no screen limit
  * @property {number} [minWidth] - How narrow it may be made to fit beside the window
- * @property {{dx: number, dy: number}} [offset] - Set when the player dragged it
+ * @property {{dx: number, dy: number}} [offset] - Set when the player dragged or resized it
+ * @property {boolean} [sized] - Has a size the player chose: Expand does not move it
+ * @property {boolean} [expanded] - The player asked to see all of it (abilities card)
  * @property {{left: number, top: number, width: number, height: number}} [fixed] - In the player's hand:
  *   not moved, only avoided
  */
@@ -174,7 +206,9 @@ export function placeProfileCards({ window: win, viewport, layout, score, abilit
         if (abilities.offset) spot = dragged(abilities, win, viewport);
         else if (layout === CARD_LAYOUTS.SIDES) spot = beside('right', abilities, win, viewport, obstacles);
         else if (layout === CARD_LAYOUTS.LEFT) spot = beside('left', abilities, win, viewport, obstacles, column);
-        result.abilities = spot || fallbacks(abilities);
+        spot = spot || fallbacks(abilities);
+        const movable = abilities.expanded && !abilities.offset && !abilities.sized;
+        result.abilities = movable ? roomier(spot, abilities, win, viewport, obstacles) : spot;
     }
     return result;
 }
@@ -257,6 +291,8 @@ export function followProfileWindow({ windowEl, getLayout, getCards }) {
             // A dragged size is the player's: it is not narrowed to squeeze in
             minWidth: el.style.width ? undefined : minWidth,
             offset: el._offset,
+            sized: Boolean(el.style.width || el.style.height),
+            expanded: el._expanded,
             scrolled,
         };
     }
@@ -269,7 +305,8 @@ export function followProfileWindow({ windowEl, getLayout, getCards }) {
         el.style.bottom = 'auto';
         if (spot.width < box.width) cap(el, 'maxWidth', spot.width - frame(el, FRAME_WIDTH));
         const capped = box.height > spot.maxHeight;
-        if (capped) cap(el, 'maxHeight', spot.maxHeight - frame(el, FRAME_HEIGHT));
+        // An expanded card moved somewhere narrower than it was measured wraps taller: always limit it
+        if (capped || el._expanded) cap(el, 'maxHeight', spot.maxHeight - frame(el, FRAME_HEIGHT));
         if (scroller) {
             // Visible until needed, so the score card's dropdowns can reach past it
             if (!ownScroll) scroller.style.overflowY = capped || el.style.height ? 'auto' : '';
