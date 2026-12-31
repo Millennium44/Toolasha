@@ -135,6 +135,20 @@ describe('the production page button', () => {
         );
     });
 
+    it('goes back under the count box when sections are drawn above it', async () => {
+        actionPage('Lumber', '2');
+        craftPlanner.initialize();
+        const box = document.querySelector('[class*="maxActionCountInput"]');
+        // What the quick input buttons do when they draw after the button
+        box.insertAdjacentHTML(
+            'afterend',
+            '<div class="mwi-quick-input-rows"></div><div class="mwi-collapsible-section"></div>'
+        );
+        await settle();
+
+        expect(box.nextElementSibling).toBe(plan());
+    });
+
     it('plans what a reused panel shows at the press, and goes with the setting', async () => {
         actionPage('Lumber', '2');
         craftPlanner.initialize();
@@ -175,7 +189,7 @@ describe('a press on what is saved already', () => {
         await settle();
 
         expect(targets()).toHaveLength(1);
-        expect(note()).toBe('Already planned: 3 more. To change it, remove it and add it again.');
+        expect(note()).toBe('Already planned: Lumber, 3 more. To change it, remove it and add it again.');
         craftPlanner.panel.panel.querySelector('[data-craft-target]').click();
         expect(note()).toBeUndefined();
     });

@@ -64,7 +64,12 @@ vi.mock('../../core/data-manager.js', () => {
     };
 });
 vi.mock('../../core/config.js', () => ({
-    default: { getSetting: () => true, getSettingValue: (_key, fallback) => fallback, Z_FLOATING_PANEL: 100 },
+    default: {
+        getSetting: () => true,
+        getSettingValue: (_key, fallback) => fallback,
+        Z_FLOATING_PANEL: 100,
+        Z_HUD: 10,
+    },
 }));
 vi.mock('../../core/storage.js', () => ({
     default: {
@@ -336,6 +341,30 @@ describe('the window', () => {
         expect(text('CRAFT')).toContain('needs Crafting 25');
         expect(text('ALSO')).toContain('Coin4 / 10');
         expect(game.opened).toEqual(['/actions/woodcutting/tree']);
+    });
+
+    it('goes under the action window a Go opens over it, and comes back when it closes', async () => {
+        save(target('a'));
+        game.plan = () => ({ ...emptyPlan(), gather: [row({ actionHrid: '/actions/woodcutting/tree' })] });
+        const covering = { top: 0, bottom: 500, left: 0, right: 500, width: 500, height: 500 };
+        vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(covering);
+        await open();
+        const node = craftPlanner.panel.panel;
+        const at = [node.style.left, node.style.top];
+
+        press('Go');
+        document.body.insertAdjacentHTML(
+            'beforeend',
+            '<div class="Modal_modal__a"><div class="SkillActionDetail_skillActionDetail__a"></div></div>'
+        );
+        await vi.advanceTimersByTimeAsync(400);
+        expect(node.style.zIndex).toBe('10');
+
+        document.querySelector('[class*="Modal_modal__"]').remove();
+        await vi.advanceTimersByTimeAsync(400);
+        expect(Number(node.style.zIndex)).toBeGreaterThan(100);
+        expect([node.style.left, node.style.top]).toEqual(at);
+        vi.restoreAllMocks();
     });
 
     it('adds a picked item, and keeps it on screen when the save fails', async () => {

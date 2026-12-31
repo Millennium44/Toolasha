@@ -41,7 +41,19 @@ function planButton(kind, onPress) {
     return node;
 }
 
-/** Written only when it changes: the house window is watched for changes */
+/** What other features put after the count box; none of it belongs between the box and the button */
+const SECTIONS = '.mwi-collapsible-section, .mwi-quick-input-rows, .mwi-quick-input-btn';
+
+/** Whether the button still follows the count box with no Toolasha section in between */
+function underBox(box, node) {
+    for (let next = box.nextElementSibling; next; next = next.nextElementSibling) {
+        if (next === node) return true;
+        if (next.matches(SECTIONS) || next.querySelector('.mwi-quick-input-btn')) return false;
+    }
+    return false;
+}
+
+/** Written only when it changes: both pages are watched for changes */
 function label(node, text, title) {
     if (node.textContent !== text) node.textContent = text;
     if (node.title !== title) node.title = title;
@@ -80,8 +92,9 @@ export function startPlanButtons(onPlan) {
                 const crafts = typedCount(panel);
                 if (made && crafts) onPlan({ type: 'item', itemHrid: made.itemHrid, count: crafts * made.count });
             });
-            box.insertAdjacentElement('afterend', node);
         }
+        // Sections drawn after the button go in above it, so it is put back under the box
+        if (!underBox(box, node)) box.insertAdjacentElement('afterend', node);
         const crafts = typedCount(panel);
         node.disabled = !crafts;
         label(
@@ -104,7 +117,9 @@ export function startPlanButtons(onPlan) {
             panel.addEventListener('input', now);
             panel.addEventListener('keyup', now);
             panel.addEventListener('click', later);
+            const unwatch = createMutationWatcher(panel, now, { childList: true, subtree: true });
             watched.set(panel, () => {
+                unwatch();
                 clearTimeout(timer);
                 panel.removeEventListener('input', now);
                 panel.removeEventListener('keyup', now);

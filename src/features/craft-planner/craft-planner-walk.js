@@ -77,6 +77,7 @@ function stillWaiting(targets, steps) {
                 const skill = gameData.skillDetailMap?.[step.level.skillHrid]?.name || 'level';
                 return `${name} needs ${skill} ${step.level.level}`;
             }
+            if (step.behind) return `${name} is queued behind an endless action, so it will not start`;
             if (step.waitsFor.length) return `${name} waits for ${step.waitsFor.map(itemName).join(' and ')}`;
             return `more ${name} can be queued`;
         });
@@ -97,7 +98,8 @@ function endLine(targets, steps, warn) {
     }
     if (waiting.length) {
         const more = waiting.length - NAMED_WAITING;
-        parts.push(`${waiting.slice(0, NAMED_WAITING).join('; ')}${more > 0 ? `; and ${more} more` : ''}.`);
+        const said = `${waiting.slice(0, NAMED_WAITING).join('; ')}${more > 0 ? `; and ${more} more` : ''}.`;
+        parts.push(said[0].toUpperCase() + said.slice(1));
     }
     if (warn) parts.push(`⚠ ${warn}`);
     lastLine = parts.join(' ');

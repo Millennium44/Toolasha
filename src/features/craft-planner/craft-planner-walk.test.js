@@ -27,6 +27,7 @@ const GAME = {
     actionDetailMap: {
         '/actions/crafting/lumber': craft('lumber', { log: 2 }),
         '/actions/crafting/bench': craft('bench', { lumber: 4 }),
+        '/actions/woodcutting/tree': { type: '/action_types/woodcutting', dropTable: [] },
     },
     houseRoomDetailMap: {},
     skillDetailMap: {},
@@ -141,7 +142,7 @@ describe('walk what can start', () => {
             'fewer than asked',
             4,
             'Step 2 of 2: craft 1 Bench',
-            'Queued ✓ 4 Lumber, 1 Bench. more Lumber can be queued; Bench waits for Lumber.',
+            'Queued ✓ 4 Lumber, 1 Bench. More Lumber can be queued; Bench waits for Lumber.',
             ['/actions/crafting/lumber', '/actions/crafting/bench'],
         ],
         [
@@ -165,6 +166,19 @@ describe('walk what can start', () => {
 
         expect(strip()).toContain(end);
         expect(game.opened).toEqual(opened);
+    });
+
+    it('does not offer again what is queued behind an endless action', async () => {
+        game.actions = [{ id: 99, ordinal: -1, actionHrid: '/actions/woodcutting/tree', hasMaxCount: false }];
+        await open();
+        press('▶ Walk what can start');
+
+        await queue('/actions/crafting/lumber', 8);
+
+        expect(strip()).toContain('Lumber is queued behind an endless action, so it will not start');
+        expect(document.body.textContent).toContain('queued behind an endless action');
+        await vi.advanceTimersByTimeAsync(3000);
+        expect(button('Nothing can start yet').disabled).toBe(true);
     });
 
     it('is gray with nothing to start', async () => {

@@ -541,7 +541,8 @@ function shrineDefaults(state, buffHrid, targetLevel, tokenCredits) {
  * @param {{skip?: Set<string>}} [options] - `skip`: action hrids that will not be queued, so their steps can queue
  *   nothing and no later step counts on them
  * @returns {Object} `ready` (false while the game is not loaded), `targets` (`done`: nothing asked; `covered`:
- *   nothing left to gather or obtain), `gather`, `steps`, `other`, `unknown` and `endless`. A step's `startable` is
+ *   nothing left to gather or obtain), `gather`, `steps`, `other`, `unknown` and `endless`. A step is `behind` (and
+ *   queues nothing) when a row of it waits behind an endless action. A step's `startable` is
  *   the crafts whose parts are all in the bag; `queueable` also counts materials that queued rows and earlier steps
  *   will have made, but not an upgrade item that is not held yet; `waitsFor` names the parts that keep it from
  *   queueing even one craft
@@ -808,7 +809,9 @@ function plan(targets, state, skip) {
         const startable = blocked ? 0 : craftsFrom((hrid) => startStock.get(hrid) || 0);
         // The game ties an upgrade item to the row as it is queued: it must be in the bag already
         const upgradeHeld = upgrade ? queueStock.get(upgrade) || 0 : step.crafts;
-        const queueable = blocked || skip.has(step.actionHrid) ? 0 : Math.min(craftsFrom(later), upgradeHeld);
+        // A row of it already waits behind an endless action: more would only wait behind it too
+        const behind = Boolean(state.behind?.includes(step.actionHrid));
+        const queueable = blocked || behind || skip.has(step.actionHrid) ? 0 : Math.min(craftsFrom(later), upgradeHeld);
         const waitsFor = [...perCraft]
             .filter(([hrid, units]) => units > (hrid === upgrade ? queueStock.get(hrid) || 0 : later(hrid)))
             .map(([hrid]) => hrid);
@@ -831,6 +834,7 @@ function plan(targets, state, skip) {
             collect: Math.min(state.bought?.get(step.itemHrid) || 0, taken.get(step.itemHrid) || 0),
             startable,
             queueable,
+            behind,
             waitsFor,
             level: blocked ? levelNeeded(action, check) : null,
             levelUnknown: check.status === 'unknown',

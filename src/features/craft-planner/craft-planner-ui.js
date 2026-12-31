@@ -18,7 +18,9 @@ import { ensureReservationsLoaded, onReservationsChanged } from '../../utils/inv
 import { navigateToAction } from '../../utils/item-navigation.js';
 import { hasCoarsePointer, isMobileMode } from '../../utils/mobile.js';
 import { clampPanelToViewport } from '../../utils/panel-geometry.js';
+import { bringPanelToFront } from '../../utils/panel-z-index.js';
 import { createPanel, panelNote } from '../../utils/simple-panel.js';
+import craftingPlanWalk from '../crafting-plan/crafting-plan-walk.js';
 import { buildCraftPlan, defaultShrinePays, readCraftPlanState } from './craft-plan.js';
 import { startPlanButtons } from './craft-planner-buttons.js';
 import {
@@ -31,7 +33,7 @@ import {
     shrineName,
     TOKEN_PICK,
 } from './craft-planner-shrine.js';
-import { startCraftWalk, stopCraftWalk, walkableSteps } from './craft-planner-walk.js';
+import { CRAFT_PLANNER_STARTER, startCraftWalk, stopCraftWalk, walkableSteps } from './craft-planner-walk.js';
 import {
     addTarget,
     addTargetOnce,
@@ -54,6 +56,9 @@ export const CRAFT_PLANNER_SETTING = 'craftPlanner';
 const COMMAND_NAME = 'Craft Planner';
 /** How often the lists are rebuilt for bag changes alone */
 const BAG_INTERVAL_MS = 2000;
+/** While making way: how often the action window is looked for, and how long a Go waits for it to open */
+const LOOK_MS = 300;
+const WINDOW_WAIT_MS = 2000;
 /** A move between the bag and a listing arrives as two messages: read them once both are in */
 const SETTLE_MS = 250;
 /** How often a falling start is saved, so a steadily used stock does not write every build */
@@ -95,6 +100,15 @@ function itemsNamed(text) {
     return Object.entries(dataManager.getInitClientData().itemDetailMap).filter(
         ([hrid, item]) => hrid !== '/items/coin' && item.name.toLowerCase().includes(text)
     );
+}
+
+/** The game's window holding an action page, if one is open */
+function actionWindow() {
+    for (const page of document.querySelectorAll('[class*="SkillActionDetail_skillActionDetail"]')) {
+        const modal = page.closest('[class*="Modal_modal__"]');
+        if (modal) return modal;
+    }
+    return null;
 }
 
 function el(tag, style = {}, text = '') {
@@ -166,6 +180,8 @@ const craftPlanner = {
     generation: 0,
     timer: null,
     timerDue: 0,
+    /** Watches the action window while this window makes way for it */
+    aside: null,
     /** Targets whose save failed, by character: kept until saved, removed or the page closes */
     unsavedBy: new Map(),
     /** The last "more" or "have" picked, for this session */
@@ -260,6 +276,7 @@ const craftPlanner = {
     },
 
     disable() {
+        this._endMakingWay();
         unregisterCommand(COMMAND_NAME);
         stopCraftWalk();
         for (const off of this.offs) off?.();
@@ -272,6 +289,7 @@ const craftPlanner = {
     /** Forget everything that belongs to one character */
     _reset() {
         this._flushLows();
+        this._endMakingWay();
         this.generation += 1;
         clearTimeout(this.lowTimer);
         this.lowTimer = null;
@@ -528,8 +546,11 @@ const craftPlanner = {
     },
 
     _askText(target) {
-        if (target.type === 'item') return `${amount(target.count)} more`;
         const gameData = dataManager.getInitClientData();
+        if (target.type === 'item') {
+            const name = gameData.itemDetailMap[target.itemHrid]?.name || 'Unknown item';
+            return `${name}, ${target.mode === 'have' ? `have ${amount(target.count)}` : `${amount(target.count)} more`}`;
+        }
         if (target.type === 'shrine') {
             const buff = gameData.guildBuffDetailMap?.[target.buffHrid];
             return `${buff ? shrineName(buff) : 'Unknown shrine'}, level ${target.targetLevel}`;
@@ -549,8 +570,61 @@ const craftPlanner = {
             this._touch(0);
             return;
         }
-        // A phone's window covers the action the walk opens
-        if (isMobileMode()) this.panel?.hide({ remember: false });
+        this._showActionWindow();
+    },
+
+    /** Keep this window from covering the action window a Go or a walk step opens */
+    _showActionWindow() {
+        // A phone's window covers the whole screen
+        if (isMobileMode()) {
+            this.panel?.hide({ remember: false });
+            return;
+        }
+        this._endMakingWay();
+        const since = Date.now();
+        const low = String(config.Z_HUD);
+        /** The window and walk step last made way for, so a press that brings this window back is not undone */
+        let done = null;
+        let seen = false;
+        const look = () => {
+            const node = this.panel?.panel;
+            if (!node?.isConnected) {
+                this._endMakingWay();
+                return;
+            }
+            const walking = craftingPlanWalk.active && craftingPlanWalk.starter === CRAFT_PLANNER_STARTER;
+            const modal = actionWindow();
+            if (!modal) {
+                if (done) this._comeBack();
+                done = null;
+                if (!walking && (seen || Date.now() - since > WINDOW_WAIT_MS)) this._endMakingWay();
+                return;
+            }
+            seen = true;
+            const step = walking ? craftingPlanWalk.index : 0;
+            if (done?.modal === modal && done.step === step) return;
+            const a = node.getBoundingClientRect();
+            const b = modal.getBoundingClientRect();
+            if (a.right <= b.left || a.left >= b.right || a.bottom <= b.top || a.top >= b.bottom) return;
+            done = { modal, step };
+            // Under the game's own window; neither moved nor closed
+            node.style.zIndex = low;
+        };
+        this.aside = setInterval(look, LOOK_MS);
+        look();
+    },
+
+    /** Back among the floating panels, unless a press has already brought the window back */
+    _comeBack() {
+        const node = this.panel?.panel;
+        if (node && node.style.zIndex === String(config.Z_HUD)) bringPanelToFront(node);
+    },
+
+    _endMakingWay() {
+        if (!this.aside) return;
+        clearInterval(this.aside);
+        this.aside = null;
+        this._comeBack();
     },
 
     /** The bottom bar: the walk button, or why there is nothing to walk */
@@ -563,6 +637,8 @@ const craftPlanner = {
             paddingTop: '4px',
             background: GAME_FRAME.background,
         });
+        // A phone: the list ends with room above the bar, and the body's own padding under it shows no list text
+        if (isMobileMode()) Object.assign(bar.style, { marginTop: '6px', bottom: '-8px', paddingBottom: '8px' });
         let label = `▶ Walk what can start (${count})`;
         if (!count) label = plan.steps.length ? 'Nothing can start yet' : 'Nothing to craft';
         const walk = button(label, () => this._startWalk(), { variant: count ? 'primary' : 'quiet', key: 'walk' });
@@ -1123,10 +1199,16 @@ const craftPlanner = {
                 Object.assign(name.style, { gridColumn: '2', gridRow: '1' });
                 Object.assign(count.style, { gridColumn: '3', gridRow: '1' });
                 Object.assign(under.style, { gridColumn: '2 / span 2', gridRow: '2', fontSize: '11px' });
+                // A met row has nothing more to say: it stays on the one line
+                if (under.textContent === 'ok') {
+                    count.textContent = `${main[1]} ok`;
+                    under.remove();
+                }
             }
             if (actionHrid) {
                 const go = button('Go', () => {
                     if (!navigateToAction(actionHrid)) under.textContent = 'could not open this action';
+                    else this._showActionWindow();
                 });
                 go.dataset.craftKey = `go-${actionHrid}`;
                 if (isMobileMode()) Object.assign(go.style, { gridColumn: '4', gridRow: '1 / span 2' });
@@ -1166,6 +1248,7 @@ const craftPlanner = {
                     ready >= step.crafts ? `can ${verb}` : `can ${verb} ${amount(ready)} of ${amount(step.crafts)}`;
                 let state = 'waiting for materials';
                 if (step.level) state = needs(step.level);
+                else if (step.behind) state = 'queued behind an endless action';
                 else if (step.startable > 0) state = some('start', step.startable);
                 else if (step.queueable > 0) state = some('queue', step.queueable);
                 line(
