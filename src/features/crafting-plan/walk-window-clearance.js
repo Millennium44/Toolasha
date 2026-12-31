@@ -1,15 +1,13 @@
 /**
  * Keeps the game's action window and the walk's bar apart.
  *
- * The window sits above the bar by the game's own order, and it takes nearly the whole height, so raising the bar
- * alone would cover its title or its Queue and Start buttons. While both are on the page the bar is raised and the
- * window is shortened by the height the bar takes, on the bar's side. A class and one property on the window do it,
+ * The bar stands above every panel, and the game's action window takes nearly the whole height, so the bar would
+ * cover its title or its Queue and Start buttons. While both are on the page the window is shortened by the height
+ * the bar takes, on the bar's side. A game dialog of any other kind goes over the bar. A class and one property on the window do it,
  * so it works with Action Panel Layout on or off, and both come off when the window or the bar goes.
  */
 
-import config from '../../core/config.js';
 import { addStyles, removeStyles } from '../../utils/dom.js';
-import { bringPanelToFront } from '../../utils/panel-z-index.js';
 
 const STYLE_ID = 'mwi-walk-window-clearance';
 const PANEL = '[class*="SkillActionDetail_skillActionDetail"]';
@@ -28,6 +26,8 @@ const CLICK_SLOP = 4;
 /** What Draggable Modals keeps on screen of a dragged window: a strip of its width, and its drag bar */
 const MIN_VISIBLE_WIDTH = 60;
 const DRAG_BAR_HEIGHT = 30;
+/** Under the game's dialogs */
+const BEHIND_DIALOG_Z = '150';
 const OFFSET = /translate\(\s*(-?[\d.]+)px,\s*(-?[\d.]+)px\)/;
 
 const CAP = `var(--toolasha-visual-viewport-height, 100vh) - var(${RESERVE})`;
@@ -69,9 +69,10 @@ export function planClearance(height, bar, modal, visible = height) {
  * @returns {{update: Function, release: Function, refusesSpot: Function}}
  */
 export function keepWindowClear(bar, { dock = null } = {}) {
-    const restingZ = bar.style.zIndex;
+    const walkZ = bar.style.zIndex;
     let held = null;
-    let raised = false;
+    /** A window offset moved to keep it on screen beside the bar: the player's own, and what it was moved to */
+    let nudged = null;
     /** The pointer holding the bar or a window's drag bar; nothing is looked at or moved while it is down */
     let pressed = null;
     let resume = null;
@@ -94,9 +95,15 @@ export function keepWindowClear(bar, { dock = null } = {}) {
         if (x !== dx || y !== dy) modal.style.transform = `translate(${x}px, ${y}px)`;
     };
 
+    const restoreOffset = (modal) => {
+        if (nudged && modal.style.transform === nudged.to) modal.style.transform = nudged.from;
+        nudged = null;
+    };
+
     const clear = () => {
         if (!held) return;
         const modal = held;
+        restoreOffset(modal);
         const shortened = CLASSES.some((name) => modal.classList.contains(name));
         modal.classList.remove(...CLASSES);
         modal.style.removeProperty(RESERVE);
@@ -117,12 +124,6 @@ export function keepWindowClear(bar, { dock = null } = {}) {
         docked = null;
     };
 
-    const lower = () => {
-        if (raised) bar.style.zIndex = restingZ;
-        raised = false;
-        undock();
-    };
-
     const findWindow = () => {
         for (const panel of document.querySelectorAll(PANEL)) {
             const modal = panel.closest(MODAL);
@@ -137,15 +138,13 @@ export function keepWindowClear(bar, { dock = null } = {}) {
         if (docked && !atDock()) docked = null;
         const modal = findWindow();
         if (held && held !== modal) clear();
+        // A game dialog that is no action window (a buy, a confirmation) is not to be covered
+        bar.style.zIndex = !modal && document.querySelector(MODAL) ? BEHIND_DIALOG_Z : walkZ;
         if (!modal) {
-            lower();
+            undock();
             return;
         }
-        if (!raised) {
-            raised = true;
-            bar.style.zIndex = String(config.Z_FLOATING_PANEL);
-            bringPanelToFront(bar);
-        }
+        restoreOffset(modal);
         const look = () =>
             planClearance(
                 window.innerHeight,
@@ -180,6 +179,12 @@ export function keepWindowClear(bar, { dock = null } = {}) {
             'mwi-walk-clear-panel',
             Boolean(document.getElementById('toolasha-action-panel-layout'))
         );
+        // The player's offset was taken against the full-size window: shortened, the same one can lose the drag bar
+        if (!toward) {
+            const from = modal.style.transform;
+            keepReachable(modal);
+            if (modal.style.transform !== from) nudged = { from, to: modal.style.transform };
+        }
     };
 
     // Both run before the drag's own listeners (capture on the document). Draggable Modals reads the window's
@@ -235,7 +240,8 @@ export function keepWindowClear(bar, { dock = null } = {}) {
             document.removeEventListener('pointercancel', lift, true);
             window.removeEventListener('resize', update);
             clear();
-            lower();
+            bar.style.zIndex = walkZ;
+            undock();
             removeStyles(STYLE_ID);
         },
     };

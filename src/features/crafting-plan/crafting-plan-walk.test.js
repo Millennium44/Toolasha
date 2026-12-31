@@ -92,6 +92,8 @@ vi.mock('../../utils/action-panel-helper.js', () => ({
 vi.mock('../../core/storage.js', () => ({ default: { get: async () => ({}), set: async () => true } }));
 
 const { draggableModals } = await import('../ui/draggable-modals.js');
+const { bringPanelToFront, registerFloatingPanel, unregisterFloatingPanel } =
+    await import('../../utils/panel-z-index.js');
 const {
     default: craftingPlanWalk,
     buildWalkSteps,
@@ -1376,7 +1378,7 @@ describe('the walk bar and the game’s action window', () => {
         modal().remove();
         vi.advanceTimersByTime(400);
         expect(strip().style.top).toBe('360px');
-        expect(strip().style.zIndex).toBe('150');
+        expect(strip().style.zIndex).toBe('9100');
         expect(mocks.geometry.filter(([what]) => what === 'save')).toEqual([]);
     });
 
@@ -1497,6 +1499,44 @@ describe('the walk bar and the game’s action window', () => {
         draggableModals.offsets = {};
     });
 
+    test('the bar is over a panel raised during the walk, and under a game dialog that is no action window', () => {
+        const other = document.body.appendChild(document.createElement('div'));
+        registerFloatingPanel(other);
+        craftingPlanWalk.start([step('/a')], CRAFTING_PLAN_STARTER);
+
+        for (let raise = 0; raise < 120; raise++) bringPanelToFront(other);
+
+        expect(Number(strip().style.zIndex)).toBeGreaterThan(Number(other.style.zIndex));
+        document.body.insertAdjacentHTML('beforeend', '<div class="Modal_modal__b">Buy?</div>');
+        vi.advanceTimersByTime(400);
+        expect(strip().style.zIndex).toBe('150');
+        unregisterFloatingPanel(other);
+    });
+
+    test.each([
+        ['low enough to stay on screen beside the bar', -20, 'translate(0px, -20px)'],
+        ['that would leave the screen beside the bar', -65, 'translate(0px, -40px)'],
+    ])('a window placed at an offset %s', (_case, offset, shown) => {
+        // The bar is low, so the window is shortened from below and stands higher; DM holds the saved offset on it
+        barRect = rect(700, 744, 300, 700);
+        HTMLElement.prototype.getBoundingClientRect.mockImplementation(function () {
+            if (this.id === 'mwi-crafting-walk-strip') return barRect;
+            if (!this.className.includes('Modal_modal__')) return rect(0, 0, 0, 0);
+            const natural = this.classList.contains('mwi-walk-clear-bottom') ? 40 : 90;
+            const y = Number(this.style.transform.match(/,\s*(-?[\d.]+)px/)?.[1] || 0);
+            return rect(natural + y, natural + y + 500, 370, 650);
+        });
+        craftingPlanWalk.start([step('/a')], CRAFTING_PLAN_STARTER);
+        openWindow();
+        modal().style.transform = `translate(0px, ${offset}px)`;
+        vi.advanceTimersByTime(800);
+
+        expect(modal().style.transform).toBe(shown);
+
+        press('stop');
+        expect(modal().style.transform).toBe(`translate(0px, ${offset}px)`);
+    });
+
     test('a finished walk gives the window back at once, and the next walk takes its room again', () => {
         craftingPlanWalk.start([step('/a')], CRAFTING_PLAN_STARTER);
         openWindow();
@@ -1506,14 +1546,14 @@ describe('the walk bar and the game’s action window', () => {
 
         expect(modal().className).toBe('Modal_modal__a');
         // In front of whatever else floats, so Dismiss can be reached
-        expect(Number(strip().style.zIndex)).toBeGreaterThan(9000);
+        expect(strip().style.zIndex).toBe('9100');
         craftingPlanWalk.start([step('/b')], CRAFTING_PLAN_STARTER);
         vi.advanceTimersByTime(400);
         expect(modal().className).toContain('mwi-walk-clear-top');
         // With the window gone the bar rests where the other panels do, not where its end line was raised to
         modal().remove();
         vi.advanceTimersByTime(400);
-        expect(strip().style.zIndex).toBe('150');
+        expect(strip().style.zIndex).toBe('9100');
     });
 
     test.each([

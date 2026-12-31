@@ -43,7 +43,7 @@ import { readAlchemyTabType } from '../alchemy/alchemy-tabs.js';
 import { hasCoarsePointer, isMobileMode } from '../../utils/mobile.js';
 import { makeDraggable } from '../../utils/floating-panel.js';
 import { clampPanelToViewport, clearPosition, restoreGeometry, saveGeometry } from '../../utils/panel-geometry.js';
-import { bringPanelToFront, registerFloatingPanel, unregisterFloatingPanel } from '../../utils/panel-z-index.js';
+import { PANEL_Z_CAP, registerFloatingPanel, unregisterFloatingPanel } from '../../utils/panel-z-index.js';
 import { navigateToMarketplace } from '../../utils/marketplace-tabs.js';
 import { cannotBuy } from '../../utils/ironcow-valuation.js';
 import { leafSource } from './leaf-source.js';
@@ -59,6 +59,8 @@ import { normalizePlannedSurplus } from './crafting-plan-surplus.js';
 import { keepWindowClear } from './walk-window-clearance.js';
 
 const STRIP_ID = 'mwi-crafting-walk-strip';
+/** Over the floating panels, under the confirmations that are appended later at this height or above it */
+const STRIP_Z = PANEL_Z_CAP + 1;
 
 /** Where the bar's position is remembered (the shared panel-geometry record, as for every movable panel) */
 const STRIP_GEOMETRY_KEY = 'craftingWalkStrip';
@@ -1619,7 +1621,7 @@ class CraftingPlanWalk {
         // Fixed, and placed by script (never by a centering transform) so it can be dragged and clamped. Full
         // width and not draggable on a phone; the label wraps rather than hiding the figure it asks for.
         strip.style.cssText = `
-            position: fixed; z-index: 150; display: flex; align-items: center; gap: ${mobile ? 6 : 10}px;
+            position: fixed; z-index: ${STRIP_Z}; display: flex; align-items: center; gap: ${mobile ? 6 : 10}px;
             ${mobile ? 'left: 8px; right: 8px;' : 'max-width: min(760px, calc(100vw - 24px));'}
             padding: 6px 12px; box-sizing: border-box;
             border: ${GAME_FRAME.border}; border-radius: 14px;
@@ -1707,7 +1709,8 @@ class CraftingPlanWalk {
      */
     _placeStrip(strip, mobile) {
         const cleanups = [];
-        registerFloatingPanel(strip);
+        // Above every panel, also one opened or raised during the walk: it keeps its own place in the stack
+        registerFloatingPanel(strip, { managedZ: false });
         cleanups.push(() => unregisterFloatingPanel(strip));
 
         const header = document.querySelector('[class*="Header_header"]');
@@ -1798,7 +1801,6 @@ class CraftingPlanWalk {
             }
             const strip = this._strip();
             const label = strip.querySelector('[data-role="label"]');
-            const ended = label.textContent !== this.message;
             label.textContent = this.message;
             strip.querySelector('[data-role="arrows"]').style.display = 'none';
             strip.querySelector('[data-role="skip"]').hidden = true;
@@ -1807,8 +1809,6 @@ class CraftingPlanWalk {
             // Only Dismiss is left to press: the window has its full size back
             this._clearance?.release();
             this._clearance = null;
-            // Once, when the line appears: another panel may be lying over Dismiss
-            if (ended) bringPanelToFront(strip);
             return;
         }
 
