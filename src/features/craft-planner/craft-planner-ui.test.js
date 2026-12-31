@@ -115,6 +115,7 @@ vi.mock('./craft-plan.js', () => ({
     buildCraftPlan: (targets) => game.plan(targets),
     queueBlockerLine: () => '',
     readCraftPlanState: () => ({}),
+    wayToGet: () => ({ kind: 'craft' }),
     defaultShrinePays: () => {
         if (game.payError) throw new Error('unreadable');
         return { ...game.pays };

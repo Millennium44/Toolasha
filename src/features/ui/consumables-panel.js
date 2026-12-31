@@ -169,7 +169,12 @@ import { estimateFillSeconds } from '../../utils/order-book.js';
 import { openShoppingList } from './consumables-shopping-list.js';
 import combatStatsDataCollector from '../combat-stats/combat-stats-data-collector.js';
 import { calculatePlayerStats } from '../combat-stats/combat-stats-calculator.js';
-import { expectedValueCalculator, missingMaterialsButton, queueLengthEstimator } from '../../utils/bundle-bridge.js';
+import {
+    craftPlannerHandoff,
+    expectedValueCalculator,
+    missingMaterialsButton,
+    queueLengthEstimator,
+} from '../../utils/bundle-bridge.js';
 import { DUNGEON_CHEST_CHEST_KEYS, DUNGEON_CHEST_ENTRY_KEYS } from '../../utils/dungeon-keys.js';
 import { getDrinkConcentration } from '../../utils/tea-parser.js';
 import { readScoped, readScopedChecked, writeScoped, characterKey } from '../../utils/character-key.js';
@@ -451,6 +456,11 @@ class ConsumablesPanel {
         this.buySettingsButton = null;
         /** One entry per section with a walkable shortfall, rebuilt every render */
         this._buyQueues = [];
+        /** What "Plan these" would plan: your own shortfall as the last render drew it, and whose it is */
+        this._planShort = { who: null, rows: [], unrated: 0, sections: 0 };
+        /** What the last "Plan these" press did: `{who, tab, text}` */
+        this._planNote = null;
+        this._planBusy = false;
         this._buySource = null;
         /** The walk's open item: its form, whether the game's confirm may be pressed for it. Null between items. */
         this._buyStep = null;
@@ -3621,6 +3631,7 @@ class ConsumablesPanel {
         this._buyQueues = [];
         // The first-to-run-out figure of each section this render draws, for the folded header
         this._runOutSections = [];
+        this._planShort = { who: currentCharacterId(), rows: [], unrated: 0, sections: 0 };
 
         // From the live body, not the scratch div (which has no width) and not
         // the viewport: a docked or resized panel can be narrow on a wide screen
@@ -3688,6 +3699,9 @@ class ConsumablesPanel {
             for (const player of players) scratch.appendChild(this._playerSection(player));
         }
 
+        const plan = this._planButton(tab);
+        if (plan) scratch.appendChild(plan);
+
         const buyOptions = this._renderInlineBuyWalk();
         if (buyOptions) scratch.insertBefore(buyOptions, scratch.childNodes[sectionsStart] || null);
 
@@ -3740,6 +3754,108 @@ class ConsumablesPanel {
         if (this._skillPin && offered.includes(this._skillPin)) return this._skillPin;
         if (isSkillingActionType(running)) return running;
         return offered[0] || null;
+    }
+
+    /**
+     * Keep what a section of your own is short of, for "Plan these".
+     * @param {Array<{itemHrid: string, count: number}>} rows
+     * @param {number} [unrated] - Its items with no known rate, so no amount
+     */
+    _noteShort(rows, unrated = 0) {
+        this._planShort.rows.push(...rows.map(({ itemHrid, count }) => ({ itemHrid, count })));
+        this._planShort.unrated += unrated;
+        this._planShort.sections += 1;
+    }
+
+    /**
+     * An Iron Cow cannot buy what it is short of, so it can be handed to the Craft Planner to make.
+     * @param {string} tab - The tab being drawn
+     * @returns {HTMLElement|null} Null for other characters, and without the planner
+     */
+    _planButton(tab) {
+        const planner = craftPlannerHandoff();
+        if (!isIronCowCharacter() || !planner?.planStock || !planner.isAvailable()) return null;
+        const box = document.createElement('div');
+        Object.assign(box.style, { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '6px' });
+        const button = document.createElement('button');
+        button.dataset.planShortfalls = '1';
+        styleGameButton(button, 'quiet', true);
+        applyTouchTarget(button);
+        button.textContent = 'Plan these';
+        button.title = 'Add what this tab says you are short of to the Craft Planner, to make it.';
+        button.addEventListener('click', (event) => {
+            event.stopPropagation();
+            this._planShortfalls(tab);
+        });
+        box.appendChild(button);
+        if (this._planNote?.who === currentCharacterId() && this._planNote.tab === tab) {
+            const note = this._notice(this._planNote.text);
+            note.dataset.planNote = '1';
+            Object.assign(note.style, { flex: '1 1 160px', minWidth: '0', overflowWrap: 'anywhere' });
+            box.appendChild(note);
+        }
+        return box;
+    }
+
+    /**
+     * Save the shortfall on screen as Craft Planner targets and bring the planner up.
+     * @param {string} tab
+     */
+    async _planShortfalls(tab) {
+        const planner = craftPlannerHandoff();
+        const who = currentCharacterId();
+        const shown = this._planShort;
+        if (this._planBusy) return;
+        // Drawn for another character, or the planner went away since: only redraw
+        if (shown.who !== who || !planner?.isAvailable()) {
+            this._render();
+            return;
+        }
+        // Two rows of one item are two amounts, as the footer's total counts them
+        const wanted = new Map();
+        for (const { itemHrid, count } of shown.rows) wanted.set(itemHrid, (wanted.get(itemHrid) || 0) + count);
+        const unrated = shown.unrated;
+        const sections = shown.sections;
+
+        const done = { added: [], raised: [], there: [], fewer: [], paused: [], unmade: [], failed: [] };
+        this._planBusy = true;
+        this._planNote = null;
+        try {
+            for (const [itemHrid, count] of wanted) {
+                const result = await planner.planStock(itemHrid, count);
+                // The rest of the list is the character's who pressed
+                if (currentCharacterId() !== who) return;
+                const name = dataManager.getItemDetails?.(itemHrid)?.name || itemHrid.split('/').pop();
+                if (!result) done.failed.push(name);
+                else if (result.unmade) done.unmade.push(name);
+                else if (result.added) done.added.push(name);
+                else if (result.raised) done.raised.push(name);
+                else if (result.paused) done.paused.push(name);
+                else if (result.covers) done.there.push(name);
+                else done.fewer.push(name);
+            }
+        } catch (error) {
+            console.error('[ConsumablesPanel] Planning the shortfall failed:', error);
+            done.failed.push('the rest');
+        } finally {
+            this._planBusy = false;
+        }
+
+        const parts = [];
+        if (done.added.length) parts.push(`Added ${done.added.length} to the Craft Planner.`);
+        if (done.raised.length) parts.push(`Raised ${done.raised.length} in the Craft Planner.`);
+        if (done.there.length) parts.push(`${done.there.length} already in the Craft Planner.`);
+        if (done.fewer.length) {
+            parts.push(`Planned for fewer, so change the number there: ${done.fewer.join(', ')}.`);
+        }
+        if (done.paused.length) parts.push(`Paused in the Craft Planner: ${done.paused.join(', ')}.`);
+        if (done.unmade.length) parts.push(`No recipe: ${done.unmade.join(', ')}.`);
+        if (done.failed.length) parts.push(`Not saved, press again: ${done.failed.join(', ')}.`);
+        if (!wanted.size) parts.push(sections ? 'Nothing short.' : 'Nothing here to plan yet.');
+        if (unrated) parts.push(`${unrated} left out: rate unknown.`);
+        this._planNote = { who, tab, text: parts.join(' ') };
+        if ([done.added, done.raised, done.there, done.fewer, done.paused].some((list) => list.length)) planner.open();
+        this._render();
     }
 
     /** A dim one-line notice for a tab with nothing to draw. */
@@ -3919,6 +4035,7 @@ class ConsumablesPanel {
             }))
             .filter((item) => item.count > 0);
         this._registerBuyQueue(`${view.label} teas`, shortfall);
+        this._noteShort(shortfall, forecasts.filter((entry) => !entry.rateKnown).length);
 
         const stops = document.createElement('span');
         stops.style.marginLeft = 'auto';
@@ -4077,6 +4194,7 @@ class ConsumablesPanel {
             }))
             .filter((item) => item.count > 0);
         this._registerBuyQueue('Idle plan', shortfall);
+        this._noteShort(shortfall, forecasts.filter((entry) => !entry.rateKnown).length);
 
         heading.append(name, loadoutPick, zonePick, source);
         section.appendChild(heading);
@@ -4346,6 +4464,7 @@ class ConsumablesPanel {
             })
             .filter((q) => q.count > 0);
         this._registerBuyQueue('Labyrinth', queue);
+        this._noteShort(queue);
         heading.append(name, runsBtn, basisBtn);
         section.appendChild(heading);
 
@@ -5136,7 +5255,16 @@ ${labUnpriced} item(s) could not be priced and are not in this total.`
             stops.style.color = COLORS.textDim;
         }
 
-        if (!readOnly) this._registerBuyQueue(player.name || 'You', shortfall);
+        if (!readOnly) {
+            this._registerBuyQueue(player.name || 'You', shortfall);
+            // Food and drinks only: a dungeon key is neither
+            const supplies = buyable.filter((entry) => !entry.isKey && !entry.isChestKey);
+            const hrids = new Set(supplies.map((entry) => entry.itemHrid));
+            this._noteShort(
+                shortfall.filter((item) => hrids.has(item.itemHrid)),
+                supplies.filter((entry) => !entry.rateKnown).length
+            );
+        }
         heading.append(name, stops);
         section.appendChild(heading);
 
@@ -5597,6 +5725,8 @@ for (const key of [
 ]) {
     config.onSettingChange(key, () => consumablesPanel.refreshFromSettings());
 }
+// "Plan these" follows the Craft Planner: look again once it has had the change (the tick catches a later start)
+config.onSettingChange('craftPlanner', () => setTimeout(() => consumablesPanel.refreshFromSettings(), 0));
 
 // At module scope with the rest, because the panel has no feature-registry
 // lifecycle to hang it off: it starts itself here and there is no setting
@@ -5623,6 +5753,7 @@ dataManager.on('character_switched', () => {
     // shortfall, and the arriving one's next buy form for that item would be filled with it
     consumablesPanel.autofill.clearQuantity?.();
     consumablesPanel.hide({ remember: false });
+    consumablesPanel._planNote = null;
     consumablesPanel.reloadIdlePins();
     consumablesPanel.restore();
 });

@@ -29,6 +29,7 @@ const GAME = {
         [item('lumber')]: { name: 'Lumber', isTradable: true },
         [item('bench')]: { name: 'Bench' },
         [item('vise')]: { name: 'Vise' },
+        [item('gem')]: { name: 'Gem' },
     },
     actionDetailMap: {
         '/actions/crafting/lumber': craft('lumber', { log: 2 }),
@@ -960,5 +961,91 @@ describe('walk what can start', () => {
         craftingPlanWalk.start([{ key: 'craft:x', kind: 'craft', actionHrid: '/actions/x', actions: 1, count: 1 }]);
         craftPlanner.disable();
         expect(craftingPlanWalk.active).toBe(true);
+    });
+});
+
+describe('keeping stock from outside', () => {
+    const lumber = item('lumber');
+    const saved = () => Object.values(game.stored.get('craftPlannerTargets_c1')?.targets || {});
+    const fields = () => saved().map(({ itemHrid, mode, count }) => [itemHrid, mode, count]);
+    const existing = (mode, count, extra = {}) => ({
+        id: 'old',
+        type: 'item',
+        itemHrid: lumber,
+        count,
+        mode,
+        start: 3,
+        addedAt: 1,
+        ...extra,
+    });
+    const ok = { added: false, raised: false, covers: true, paused: false };
+
+    // 3 lumber held, 5 short: "have 8"
+    it.each([
+        ['nothing saved', null, { ...ok, added: true }, [[lumber, 'have', 8]]],
+        ['a "have" for as many', existing('have', 8), ok, [[lumber, 'have', 8]]],
+        ['a "have" for fewer', existing('have', 4), { ...ok, raised: true }, [[lumber, 'have', 8]]],
+        [
+            'a paused "have"',
+            existing('have', 4, { pause: { on: true, at: 2 } }),
+            { ...ok, covers: false, paused: true },
+            [[lumber, 'have', 4]],
+        ],
+        ['an open "more"', existing('more', 6), ok, [[lumber, 'more', 6]]],
+        [
+            'a finished "more"',
+            existing('more', 1, { doneAt: 2, reached: 4 }),
+            { ...ok, added: true },
+            [
+                [lumber, 'more', 1],
+                [lumber, 'have', 8],
+            ],
+        ],
+    ])('%s', async (_name, before, answer, after) => {
+        const next = mergeCraftTargets(null, null);
+        if (before) addTarget(before)(next);
+        game.stored.set('craftPlannerTargets_c1', next);
+        game.lumber = 3;
+        craftPlanner.initialize();
+
+        const first = await hook.planStock(lumber, 5);
+        const second = await hook.planStock(lumber, 5);
+
+        expect(first).toEqual(answer);
+        expect(second).toEqual({ ...answer, added: false, raised: false });
+        expect(fields()).toEqual(after);
+    });
+
+    it.each([
+        ['a higher need raises it', 9, null, { raised: true }, 12],
+        ['a lower need leaves it', 2, null, { raised: false }, 8],
+        ['one another tab raised higher is left', 9, 20, { raised: false }, 20],
+    ])('on a later press %s', async (_name, short, elsewhere, answer, count) => {
+        game.stored.clear();
+        game.lumber = 3;
+        craftPlanner.initialize();
+        await hook.planStock(lumber, 5);
+        const [{ id, pos }] = saved();
+        // Written by another tab: this one still holds the 8
+        if (elsewhere) {
+            const next = structuredClone(game.stored.get('craftPlannerTargets_c1'));
+            next.targets[id].count = elsewhere;
+            game.stored.set('craftPlannerTargets_c1', next);
+        }
+
+        expect(await hook.planStock(lumber, short)).toEqual({ ...ok, ...answer });
+        expect(saved()).toEqual([expect.objectContaining({ id, pos, mode: 'have', count })]);
+    });
+
+    it('saves nothing for an item nothing makes, and nothing for a character that left', async () => {
+        game.stored.clear();
+        craftPlanner.initialize();
+        expect(await hook.planStock(item('gem'), 5)).toEqual({ unmade: true });
+
+        const saving = hook.planStock(lumber, 5);
+        game.character = 'c2';
+
+        expect(await saving).toBeNull();
+        expect(game.stored.size).toBe(0);
     });
 });

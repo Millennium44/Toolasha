@@ -2890,3 +2890,140 @@ describe('the header gear under a finger', () => {
         vi.unstubAllGlobals();
     });
 });
+
+describe('"Plan these" on an Iron Cow', () => {
+    /** `[hrid, held, per second]`; no rate is an item nobody has measured */
+    const eat = (rows) => {
+        game.latest = { durationSeconds: 600, players: [{ name: 'Me', isCurrentPlayer: true }] };
+        game.inventory = [...new Map(rows)].map(([name, held]) => ({ itemHrid: `/items/${name}`, count: held }));
+        game.statsByName = {
+            Me: {
+                consumableBreakdown: rows.map(([name, held, rate]) => ({
+                    itemHrid: `/items/${name}`,
+                    itemName: name,
+                    currentCount: held,
+                    inventoryAmount: held,
+                    consumptionRate: rate,
+                })),
+            },
+        };
+        for (const [name] of rows) game.items[`/items/${name}`] = { name };
+    };
+    const short = (held = 10, rate = 0.001) =>
+        Math.ceil((rate * 86400 * consumablesPanel.target.seconds) / 86400) - held;
+    const button = () => consumablesPanel.panel.querySelector('[data-plan-shortfalls]');
+    const note = () => consumablesPanel.panel.querySelector('[data-plan-note]')?.textContent;
+    let calls;
+    let opened;
+    let answer;
+    let available;
+
+    beforeEach(() => {
+        bus.gameMode = 'ironcow';
+        calls = [];
+        opened = 0;
+        available = true;
+        const planned = new Set();
+        answer = (hrid) => {
+            const added = !planned.has(hrid);
+            planned.add(hrid);
+            return { added, covers: true, paused: false };
+        };
+        window.Toolasha = {
+            Guild: {
+                craftPlannerHandoff: {
+                    isAvailable: () => available,
+                    planStock: async (hrid, count) => {
+                        calls.push([hrid, count]);
+                        return answer(hrid);
+                    },
+                    open: () => (opened += 1),
+                },
+            },
+        };
+    });
+    afterEach(() => {
+        bus.gameMode = 'standard';
+        consumablesPanel._planNote = null;
+        delete window.Toolasha.Guild;
+    });
+
+    const tea = ['tea', 10, 0.001];
+    test.each([
+        ['short', [tea], {}, () => [['/items/tea', short()]], 'Added 1 to the Craft Planner.'],
+        ['not short', [['tea', 1e9, 0.001]], {}, () => [], 'Nothing short.'],
+        [
+            'unrated',
+            [tea, ['pie', 0, null]],
+            {},
+            () => [['/items/tea', short()]],
+            'Added 1 to the Craft Planner. 1 left out: rate unknown.',
+        ],
+        ['no recipe', [tea], { reply: () => ({ unmade: true }) }, () => [['/items/tea', short()]], 'No recipe: tea.'],
+        ['two rows of one item', [tea, tea], {}, () => [['/items/tea', 2 * short()]], 'Added 1 to the Craft Planner.'],
+        [
+            'pressed twice',
+            [tea],
+            { presses: 2 },
+            () => [
+                ['/items/tea', short()],
+                ['/items/tea', short()],
+            ],
+            '1 already in the Craft Planner.',
+        ],
+        [
+            'raised',
+            [tea],
+            { reply: () => ({ added: false, raised: true, covers: true }) },
+            () => [['/items/tea', short()]],
+            'Raised 1 in the Craft Planner.',
+        ],
+        [
+            'already planned for fewer',
+            [tea],
+            { reply: () => ({ added: false, covers: false }) },
+            () => [['/items/tea', short()]],
+            'Planned for fewer, so change the number there: tea.',
+        ],
+        ['not saved', [tea], { reply: () => null }, () => [['/items/tea', short()]], 'Not saved, press again: tea.'],
+    ])('%s', async (_name, rows, { reply, presses = 1 }, expected, said) => {
+        eat(rows);
+        if (reply) answer = reply;
+        consumablesPanel.show();
+
+        for (let i = 0; i < presses; i++) {
+            button().click();
+            await settled();
+        }
+
+        expect(calls).toEqual(expected());
+        expect(note()).toBe(said);
+    });
+
+    test.each([
+        ['another character', () => (bus.gameMode = 'standard')],
+        ['with the planner off', () => (available = false)],
+    ])('is not offered to %s', (_name, change) => {
+        eat([tea]);
+        change();
+        consumablesPanel.show();
+
+        expect(button()).toBe(null);
+    });
+
+    test('a character switch during the save asks for nothing more and opens nothing', async () => {
+        eat([tea, ['pie', 0, 0.001]]);
+        answer = () => {
+            bus.characterId = 'char2';
+            return { added: true, covers: true };
+        };
+        consumablesPanel.show();
+
+        button().click();
+        await settled();
+
+        expect(calls).toHaveLength(1);
+        expect(opened).toBe(0);
+        expect(consumablesPanel._planNote).toBe(null);
+    });
+});

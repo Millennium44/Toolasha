@@ -27,7 +27,7 @@ import { clampPanelToViewport } from '../../utils/panel-geometry.js';
 import { bringPanelToFront } from '../../utils/panel-z-index.js';
 import { createPanel, panelNote } from '../../utils/simple-panel.js';
 import craftingPlanWalk from '../crafting-plan/crafting-plan-walk.js';
-import { buildCraftPlan, defaultShrinePays, readCraftPlanState } from './craft-plan.js';
+import { buildCraftPlan, defaultShrinePays, readCraftPlanState, wayToGet } from './craft-plan.js';
 import {
     BILL_OWNER,
     billLines,
@@ -70,6 +70,7 @@ import {
     markDone,
     moveTarget,
     newTarget,
+    raiseStock,
     removeTarget,
     setAmount,
     setBuys,
@@ -730,7 +731,11 @@ const craftPlanner = {
         if (this.pendingItems.has(key)) return this.pendingItems.get(key);
         // What is held now, before anything is waited for
         const start = unenhancedHeld(inventory, { worn: true }).get(itemHrid) || 0;
-        const saving = this._saveItem(who, key, { type: 'item', itemHrid, count, mode: 'more', start });
+        return this._savePending(who, key, { type: 'item', itemHrid, count, mode: 'more', start });
+    },
+
+    async _savePending(who, key, fields) {
+        const saving = this._saveItem(who, key, fields);
         this.pendingItems.set(key, saving);
         try {
             return await saving;
@@ -740,6 +745,60 @@ const craftPlanner = {
         } finally {
             this.pendingItems.delete(key);
         }
+    },
+
+    /**
+     * Keep in stock `short` more of an item than is held now: a "have" target, which asks again once they are used.
+     * No target is added beside an open one of the item. Its only open "have" is raised to the new number, never
+     * lowered; anything else is left as it is.
+     * @param {string} itemHrid
+     * @param {number} short
+     * @returns {Promise<{added: boolean, raised: boolean, covers: boolean, paused: boolean}|{unmade: true}|null>}
+     *   `covers` false: the target saved already asks for fewer. `unmade`: nothing crafts or gathers the item. Null when nothing was saved
+     */
+    async planStock(itemHrid, short) {
+        const who = dataManager.getCurrentCharacterId();
+        const inventory = dataManager.getInventory();
+        if (!this.panel || !who || !inventory || !asksFor(itemHrid, short)) return null;
+        const key = `${who}|item|${itemHrid}`;
+        // What is held now, before anything is waited for
+        const count = (unenhancedHeld(inventory, { worn: true }).get(itemHrid) || 0) + short;
+        try {
+            const state = readCraftPlanState();
+            if (!state) return null;
+            if (wayToGet(state, itemHrid).kind === 'other') return { unmade: true };
+        } catch (error) {
+            console.error('[CraftPlanner] How the item is made could not be worked out:', error);
+            return null;
+        }
+        // Another press is saving this item
+        if (this.pendingItems.has(key)) return null;
+        const result = await this._savePending(who, key, { type: 'item', itemHrid, count, mode: 'have' });
+        if (!result) return null;
+        const mine = () => who === this.owner && who === dataManager.getCurrentCharacterId();
+        const find = () => (mine() ? this._targets().find((entry) => entry.id === result.id) : null);
+        let target = find();
+        let raised = false;
+        if (!result.added && target?.mode === 'have' && !target.pause?.on && target.count < count) {
+            const met = this._metIds({ type: 'item' });
+            const saved = await this._change(raiseStock(itemHrid, count, met, () => (raised = true)));
+            if (!saved && mine()) return null;
+            target = find() || target;
+        }
+        const wanted = target?.mode === 'more' ? short : count;
+        const covers = raised || (target?.count ?? result.count) >= wanted;
+        return { added: result.added, raised, covers, paused: Boolean(target?.pause?.on) };
+    },
+
+    /** Bring up the window with its targets listed */
+    open() {
+        if (!this.panel) return;
+        this._ready();
+        this.targetsOpen = true;
+        this.panel.show();
+        this.panel.expand();
+        this.panel.render();
+        clampPanelToViewport(this.panel.panel);
     },
 
     async _saveItem(who, key, fields) {
@@ -2272,6 +2331,8 @@ export const craftPlannerHandoff = {
     isAvailable: () => Boolean(craftPlanner.panel),
     plan: (buffHrid, targetLevel) => craftPlanner.planTarget({ type: 'shrine', buffHrid, targetLevel }),
     planItem: (itemHrid, count) => craftPlanner.planItem(itemHrid, count),
+    planStock: (itemHrid, short) => craftPlanner.planStock(itemHrid, short),
+    open: () => craftPlanner.open(),
     targetsState: (ids) => craftPlanner.targetsState(ids),
     walkTargets: (ids, options) => craftPlanner.walkTargets(ids, options),
     walkItem: (itemHrid, count, options) => craftPlanner.walkItem(itemHrid, count, options),

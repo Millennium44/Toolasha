@@ -285,6 +285,24 @@ export const setAmount = (id, value) => (record) => {
     record.targets[id] = next;
 };
 
+/**
+ * Edit: raise the item's "have" to `count`, when it is the only open target of the item and is not paused. A "more" in
+ * `met` is finished, so not open. `onRaise` is told when what is stored was changed
+ */
+export const raiseStock = (itemHrid, count, met, onRaise) => (record) => {
+    const open = Object.values(record.targets).filter(
+        (entry) =>
+            entry?.type === 'item' &&
+            entry.itemHrid === itemHrid &&
+            !entry.doneAt &&
+            !(entry.mode === 'more' && met.has(entry.id))
+    );
+    const [target] = open;
+    if (open.length !== 1 || target.mode !== 'have' || target.pause?.on || !(count > target.count)) return;
+    record.targets[target.id] = withAmount(target, count);
+    onRaise();
+};
+
 /** A target paused, or counted again */
 export const withPause = (target, on) => ({ ...target, pause: { on, at: stampAfter([target.pause?.at]) } });
 
@@ -295,10 +313,10 @@ export const setPaused = (id, on) => (record) => {
 };
 
 /**
- * Whether a saved target already asks for what a new one would: an open "more" of the item, or the room or shrine to
- * that level or higher.
+ * Whether a saved target already asks for what a new one would: an open "more" of the item (for a "have" ask, any
+ * "have" of it too, as two would add up), or the room or shrine to that level or higher.
  * @param {Object} target - Saved
- * @param {Object} ask - `{type: 'item', itemHrid}`, `{type: 'house', roomHrid, targetLevel}` or
+ * @param {Object} ask - `{type: 'item', itemHrid, mode}`, `{type: 'house', roomHrid, targetLevel}` or
  *   `{type: 'shrine', buffHrid, targetLevel}`
  * @param {Set<string>} [met] - Ids the plan reports met, which may not be marked yet
  * @returns {boolean}
@@ -307,7 +325,9 @@ export function asksSame(target, ask, met = new Set()) {
     if (target?.type !== ask.type) return false;
     if (ask.type === 'house') return target.roomHrid === ask.roomHrid && target.targetLevel >= ask.targetLevel;
     if (ask.type === 'shrine') return target.buffHrid === ask.buffHrid && target.targetLevel >= ask.targetLevel;
-    return target.itemHrid === ask.itemHrid && target.mode === 'more' && !target.doneAt && !met.has(target.id);
+    if (target.itemHrid !== ask.itemHrid) return false;
+    if (target.mode === 'have') return ask.mode === 'have';
+    return target.mode === 'more' && !target.doneAt && !met.has(target.id);
 }
 
 /** Edit: {@link addTarget}, unless what is stored asks the same already */
