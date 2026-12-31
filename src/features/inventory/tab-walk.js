@@ -87,6 +87,7 @@ const CONTROLS_WIDTH = 220;
 /** Between a game dialog and the controls beside it */
 const DIALOG_GAP = 6;
 const ROOM_STYLE_ID = 'mwi-tab-walk-room';
+const LEFT_TAB = 'no longer in this tab';
 /** The game flags a message sent within 100 ms of an untrusted click: keep the walk's own well clear of a press */
 const SYNTHETIC_GAP_MS = 150;
 /** When the tile is clicked again if no popup has appeared, and how many clicks at most */
@@ -213,7 +214,7 @@ export class TabWalk {
      *   button pressed. `sorted`: `entries` are in the order a value sort shows them in, which the walk then keeps
      * @returns {{started: boolean, message: string}}
      */
-    start({ tabId = null, anchor = null, entries = [], sorted = false } = {}) {
+    start({ tabId = null, anchor = null, entries = [], sorted = false, allows = null } = {}) {
         for (const walk of WALKS) if (walk.finished) walk._giveWay();
         const running = [...WALKS].find((walk) => walk.active);
         if (running) {
@@ -233,6 +234,7 @@ export class TabWalk {
         if (items.length === 0) return { started: false, message: this.kind.nothing(skipped) };
         this._reset();
         this.tabId = tabId;
+        this.allows = allows;
         this.sorted = sorted;
         this.spot = anchor?.getBoundingClientRect() || null;
         this.characterId = dataManager.getCurrentCharacterId?.() ?? null;
@@ -339,6 +341,17 @@ export class TabWalk {
         return false;
     }
 
+    /** Whether the stack is still in the tab, for a walk given `allows`. @private */
+    _left(hrid) {
+        return Boolean(this.allows && !this.allows(hrid));
+    }
+
+    /** The stack as it is now: none of it for one that has left the tab, so nothing is done to it. @private */
+    _now(hrid) {
+        const now = this.kind.now(hrid);
+        return this._left(hrid) ? { ...now, count: 0, reason: LEFT_TAB } : now;
+    }
+
     /**
      * Show a stack and bring up its popup. A stack that can no longer be opened is skipped.
      * @param {number} index
@@ -356,7 +369,7 @@ export class TabWalk {
             this._end('done');
             return;
         }
-        const now = this.kind.now(step.hrid);
+        const now = this._now(step.hrid);
         if (now.count <= 0) {
             // A stack with books still to read ran out on its own: that is not a stack left out
             if (!step.done) this.skipped.push({ hrid: step.hrid, name: step.name, reason: now.reason });
@@ -454,7 +467,7 @@ export class TabWalk {
         if (!this.kind.single || !this.result || this.again) return null;
         for (let index = this.index + 1; index < this.steps.length; index++) {
             const { hrid, name } = this.steps[index];
-            const now = this.kind.now(hrid);
+            const now = this._now(hrid);
             if (now.count <= 0) continue;
             const probe = { ...this.steps[index], ...now, popupOnly: false };
             return this._isDirect(probe) ? { hrid, index, name } : null;
@@ -482,7 +495,7 @@ export class TabWalk {
         this.timers.scheduleTimeout(
             () => {
                 if (this.currentStep() !== step || !this.waiting || !this._sameCharacter()) return;
-                const now = this.kind.now(step.hrid);
+                const now = this._now(step.hrid);
                 if (now.count <= 0) {
                     this._drop(step, now.reason);
                     return;
@@ -544,7 +557,7 @@ export class TabWalk {
         const blocked = this.kind.blocked();
         if (blocked) return this._say(blocked);
 
-        const now = this.kind.now(step.hrid);
+        const now = this._now(step.hrid);
         if (now.count <= 0) {
             this._drop(step, now.reason);
             return false;
@@ -587,6 +600,11 @@ export class TabWalk {
         this.timers.scheduleTimeout(
             () => {
                 if (this.currentStep() !== step || !this.waiting || !this._sameCharacter()) return;
+                if (this._left(step.hrid)) {
+                    this.waiting = false;
+                    this._drop(step, LEFT_TAB);
+                    return;
+                }
                 const liveMenu = findItemMenu(step.hrid);
                 const live =
                     liveMenu && !this.kind.blocked() && Number(amountInput(liveMenu)?.value) === step.count
@@ -962,7 +980,7 @@ export class TabWalk {
             worse = info.worse;
         } else {
             const next = this.steps[this.index + 1];
-            const left = this.again ? this.kind.now(this.steps[this.index].hrid).count : 0;
+            const left = this.again ? this._now(this.steps[this.index].hrid).count : 0;
             if (left > 0) {
                 open.textContent = `${this.kind.verb} ${formatWithSeparator(left)} more · ${this.index + 1}/${this.steps.length}`;
             } else if (this.offer) {

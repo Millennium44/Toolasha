@@ -116,6 +116,7 @@ const NOT_A_PALETTE_PANEL = {
     'tasks/task-statistics.js':
         'opened from the Tasks panel’s Statistics button, and by the Task Tokens statistics command',
     'ui/draggable-modals.js': 'makes the game’s own modals draggable; not a panel',
+    'ui/order-form-placement.js': 'moves the game’s own order forms; not a panel',
     'ui/text-appearance.js': 'applies a text size to existing panels; not a panel',
 };
 

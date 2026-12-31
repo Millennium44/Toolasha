@@ -52,6 +52,7 @@ import { itemIcon, linkToMarketplace, ROW_COLORS } from '../../utils/overlay-for
 import { navigateToMarketplace } from '../../utils/marketplace-tabs.js';
 import { createPanel, panelCard, panelNote } from '../../utils/simple-panel.js';
 import { GAME_COLORS, styleGameButton } from '../../utils/game-look.js';
+import { withoutTalismansText } from './without-talismans.js';
 
 /** The convention behind every figure in the panel, said once at the top */
 const HEADER_NOTE = 'Score = what this kit would cost to buy, in millions of coins.';
@@ -232,7 +233,7 @@ function breakdownLine(entry, suffix = '') {
  * @param {Function} [definition.suffixOf] - `(row) => string`, a dim note per line
  * @param {string} [definition.note] - Something to say under the lines
  */
-function contributionSection(host, { id, title, score, rows, suffixOf = null, note = '' }) {
+function contributionSection(host, { id, title, score, rows, suffixOf = null, note = '', closing = '' }) {
     const open = sectionOpen[id] ?? false;
 
     const header = document.createElement('div');
@@ -278,6 +279,12 @@ function contributionSection(host, { id, title, score, rows, suffixOf = null, no
         footer.style.padding = '2px 0 0 12px';
         footer.style.fontSize = '11px';
         content.appendChild(footer);
+    }
+    // Said in words too: a title does not show on a phone
+    if (closing) {
+        const line = panelNote(closing);
+        line.style.padding = '2px 0 0 12px';
+        content.appendChild(line);
     }
     host.appendChild(content);
 }
@@ -351,7 +358,7 @@ function copyBar(text) {
  * @param {boolean} [incomplete] - Something in it has no price, so the figure is a floor
  * @returns {HTMLElement} The card, to add sections to
  */
-function scoreCard(body, title, total, incomplete = false) {
+function scoreCard(body, title, total, incomplete = false, hover = '') {
     const card = panelCard(body);
 
     const header = document.createElement('div');
@@ -372,6 +379,7 @@ function scoreCard(body, title, total, incomplete = false) {
     Object.assign(value.style, { color: ROW_COLORS.good, whiteSpace: 'nowrap' });
 
     header.append(label, value);
+    if (hover) header.title = hover;
     card.appendChild(header);
     return card;
 }
@@ -393,6 +401,25 @@ function shrineNote(tokens, unpricedCredits) {
         `${note} ${unpricedCredits} credit cost${unpricedCredits === 1 ? '' : 's'} could not be priced either, ` +
         'so this figure is a floor.'
     );
+}
+
+/**
+ * The talisman section of either score. Drawn at zero too: none slotted is a reading, unlike a server without them.
+ * @param {string} id - Fold key
+ * @param {number} [score]
+ * @param {Array<Object>} [rows]
+ * @returns {Object} A section definition for `contributionSection`
+ */
+function talismanSection(id, score, rows, closing) {
+    return {
+        id,
+        title: 'Talismans',
+        score: score || 0,
+        rows: rows || [],
+        suffixOf: (entry) => `slot ${entry.slot}`,
+        note: 'Cores plus the average orbs to roll grades at least this good, whatever the lines are.',
+        closing,
+    };
 }
 
 /**
@@ -440,6 +467,17 @@ function combatSections(score) {
         });
     }
 
+    if (score.talismanKnown) {
+        sections.push(
+            talismanSection(
+                'combat-talismans',
+                score.talismanCombat,
+                score.breakdown?.talismans,
+                withoutTalismansText(score, 'combat')
+            )
+        );
+    }
+
     return sections.sort((a, b) => b.score - a.score);
 }
 
@@ -470,6 +508,17 @@ function skillerSections(score) {
         });
     }
 
+    if (score.talismanKnown) {
+        sections.push(
+            talismanSection(
+                'skiller-talismans',
+                score.skillerTalisman,
+                score.skillerBreakdown?.talismans,
+                withoutTalismansText(score, 'skiller')
+            )
+        );
+    }
+
     return sections.sort((a, b) => b.score - a.score);
 }
 
@@ -489,7 +538,7 @@ export function topContributors(score) {
         for (const entry of rows || []) {
             // Keyed by section and name, so the same item reached through both
             // equipment lists lands on the same key and is kept once
-            const key = `${from}:${entry.name}`;
+            const key = `${from}:${entry.key || entry.name}`;
             if (seen.has(key)) continue;
             seen.set(key, { ...entry, from });
         }
@@ -500,6 +549,8 @@ export function topContributors(score) {
     add(score.breakdown?.abilities, 'Ability');
     add(score.breakdown?.houses, 'House');
     if (score.guildShrineKnown) add(score.breakdown?.guildShrines, 'Shrine');
+    add(score.breakdown?.talismans, 'Talisman');
+    add(score.skillerBreakdown?.talismans, 'Talisman');
 
     return [...seen.values()].sort((a, b) => rowCost(b) - rowCost(a)).slice(0, TOP_CONTRIBUTORS);
 }
@@ -527,7 +578,7 @@ export const buildScorePanel = createPanel({
     draw: (body) => {
         const note = panelNote(HEADER_NOTE);
         note.title =
-            'Houses, ability books, worn gear and shrine levels, priced at what they would cost to buy today, ' +
+            'Houses, ability books, worn gear, shrine levels and slotted talismans, priced at what they would cost today, ' +
             'divided by a million. The same figure as the one on the profile card.';
         body.appendChild(note);
 
@@ -540,10 +591,22 @@ export const buildScorePanel = createPanel({
 
         body.appendChild(copyBar(buildScoreSummaryText(score, scoreOwner)));
 
-        const combat = scoreCard(body, 'Combat Score', score.total || 0, Boolean(score.incomplete));
+        const combat = scoreCard(
+            body,
+            'Combat Score',
+            score.total || 0,
+            Boolean(score.incomplete),
+            withoutTalismansText(score, 'combat')
+        );
         for (const definition of combatSections(score)) contributionSection(combat, definition);
 
-        const skiller = scoreCard(body, 'Skiller Score', score.skillerTotal || 0, Boolean(score.skillerIncomplete));
+        const skiller = scoreCard(
+            body,
+            'Skiller Score',
+            score.skillerTotal || 0,
+            Boolean(score.skillerIncomplete),
+            withoutTalismansText(score, 'skiller')
+        );
         for (const definition of skillerSections(score)) contributionSection(skiller, definition);
 
         drawContributors(body, score);

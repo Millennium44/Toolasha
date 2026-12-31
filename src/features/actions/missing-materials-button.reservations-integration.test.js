@@ -59,7 +59,11 @@ vi.mock('../../core/data-manager.js', () => ({
 vi.mock('../../core/config.js', () => ({
     default: {
         getSetting: (key) =>
-            key === 'actions_missingMaterialsButton_ignoreQueue' ? state.ignoreQueue : state.settingsEnabled,
+            key === 'actions_missingMaterialsButton_ignoreQueue'
+                ? state.ignoreQueue
+                : key === 'actions_missingMaterialsButton_countOrders'
+                  ? state.countOrders !== false
+                  : state.settingsEnabled,
     },
 }));
 vi.mock('../../core/dom-observer.js', () => ({ default: { onClass: () => () => {} } }));

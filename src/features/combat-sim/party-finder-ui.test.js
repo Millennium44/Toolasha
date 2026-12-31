@@ -356,6 +356,10 @@ beforeEach(() => {
             '/items/blazing_trident': {},
         },
         abilityDetailMap: { '/abilities/water_strike': {} },
+        actionDetailMap: {
+            [ZONE.hrid]: { name: ZONE.name, maxPartySize: 3 },
+            [DUNGEON.hrid]: { name: DUNGEON.name, maxPartySize: 5 },
+        },
     };
     document.body.innerHTML = '';
     host = makeHost();

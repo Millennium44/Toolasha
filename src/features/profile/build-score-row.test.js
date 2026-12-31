@@ -6,6 +6,7 @@ const game = vi.hoisted(() => ({
     combined: null,
     equipment: [],
     guildBuffMap: {},
+    talismans: null,
     wsHandlers: {},
     dmHandlers: {},
     rows: {},
@@ -48,6 +49,8 @@ vi.mock('../../core/data-manager.js', () => ({
             return game.guildBuffMap;
         },
         getCombinedData: () => game.combined,
+        hasTalismansLoaded: () => Array.isArray(game.talismans),
+        getSlottedTalismans: () => (game.talismans || []).filter((t) => t.slotIndex >= 1),
         getEquipment: () => game.equipment,
         on: (event, handler) => {
             game.dmHandlers[event] = handler;
@@ -85,13 +88,16 @@ vi.mock('./build-score-panel.js', () => ({
             game.toggles += 1;
         },
         isOpen: () => game.panelOpen === true,
+        render: () => {
+            game.renders += 1;
+        },
     },
     setScoreSource: (source) => {
         game.scoreSource = source;
     },
 }));
 
-const { ownProfileData, ensureOwnScore, scorePricingStamp } = await import('./build-score-row.js');
+const { ownProfileData, buildFingerprint, ensureOwnScore, scorePricingStamp } = await import('./build-score-row.js');
 const buildScore = (await import('./build-score-row.js')).default;
 
 describe('ownProfileData', () => {
@@ -162,6 +168,56 @@ describe('ownProfileData', () => {
     });
 });
 
+describe('talismans in the own profile', () => {
+    const row = (slotIndex, grades, extra = {}) => ({
+        id: 100 + slotIndex,
+        talismanTypeHrid: '/talisman_types/combat',
+        slotIndex,
+        modifiers: grades.map((grade) => ({ hrid: '/talisman_modifiers/armor', grade })),
+        ...extra,
+    });
+    const shape = (slotIndex, grades) => {
+        const { talismanTypeHrid, modifiers } = row(slotIndex, grades);
+        return { talismanTypeHrid, modifiers, slotIndex };
+    };
+
+    beforeEach(() => {
+        game.characterData = { characterAbilities: [], combatUnit: { combatAbilities: [] } };
+        game.combined = { characterHouseRoomMap: {} };
+        game.equipment = [];
+    });
+
+    afterEach(() => {
+        game.talismans = null;
+    });
+
+    test.each([
+        ['a server without talismans sends no field', null, undefined],
+        ['none slotted is an empty list', [row(0, [3])], []],
+        [
+            'only slotted ones, in the shared shape, without the id or a pending roll',
+            [row(1, [1], { pendingModifiers: row(1, [6]).modifiers }), row(0, [2])],
+            [shape(1, [1])],
+        ],
+    ])('%s', (_name, talismans, expected) => {
+        game.talismans = talismans;
+        expect(ownProfileData().profile.slottedTalismans).toEqual(expected);
+    });
+
+    test.each([
+        ['none sent and none slotted', null, [], false],
+        ['a slotted talisman', [], [row(1, [1])], false],
+        ['a changed grade', [row(1, [1])], [row(1, [2])], false],
+        ['a moved slot', [row(1, [1])], [row(2, [1])], false],
+        ['lines in another order', [row(1, [1, 2])], [row(1, [2, 1])], true],
+    ])('the fingerprint: %s', (_name, before, after, same) => {
+        game.talismans = before;
+        const first = buildFingerprint(ownProfileData());
+        game.talismans = after;
+        expect(buildFingerprint(ownProfileData()) === first).toBe(same);
+    });
+});
+
 describe('BuildScore', () => {
     beforeEach(() => {
         game.setting = true;
@@ -197,6 +253,23 @@ describe('BuildScore', () => {
         await vi.runAllTimersAsync();
 
         expect(buildScore.score).toEqual({ total: 42 });
+    });
+
+    test('a slotted talisman is scored at once, inside the rate limit, and redraws an open panel', async () => {
+        game.talismans = [];
+        buildScore.ensureWatching();
+        await vi.advanceTimersByTimeAsync(0);
+        game.panelOpen = true;
+        game.renders = 0;
+        game.talismans = [{ slotIndex: 1, talismanTypeHrid: '/talisman_types/combat', modifiers: [{ grade: 3 }] }];
+        game.scoreResult = { total: 50 };
+        game.dmHandlers.talismans_updated();
+        await vi.advanceTimersByTimeAsync(3000);
+
+        expect(buildScore.score).toEqual({ total: 50 });
+        expect(game.renders).toBe(1);
+        game.panelOpen = false;
+        game.talismans = null;
     });
 
     test('a second ensureWatching call does not re-subscribe', () => {
@@ -632,6 +705,22 @@ describe('the Build Score tooltip marks every figure that is a floor', () => {
         vi.unstubAllGlobals();
         return container.title;
     };
+
+    test.each([
+        ['unknown', { talismanCombat: 4 }, null],
+        ['none slotted', { talismanKnown: true, talismanCombat: 0 }, null],
+        ['some', { talismanKnown: true, talismanCombat: 4 }, 'Without talismans: 38.5\n'],
+        [
+            'incomplete',
+            { talismanKnown: true, talismanCombat: 4, incomplete: true },
+            'Without talismans: \u2265 38.5\n',
+        ],
+    ])('the total without talismans: %s', (_name, extra, expected) => {
+        buildScore.score = { ...score, ...extra };
+        const title = hover();
+        if (expected) expect(title).toContain(expected);
+        else expect(title).not.toContain('Without talismans');
+    });
 
     test('an unpriced skilling piece or shrine credit marks its own line, not a whole figure', () => {
         buildScore.score = { ...score, skillerIncomplete: true, guildShrineUnpricedCredits: 2 };

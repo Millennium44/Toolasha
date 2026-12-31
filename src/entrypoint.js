@@ -905,7 +905,7 @@ function registerFeatures() {
             key: 'dungeonShopPlanner',
             name: 'Dungeon Shop Planner',
             category: 'Inventory',
-            module: Market.dungeonShopPlanner,
+            module: Guild.dungeonShopPlanner,
             async: false,
             liveStop: true,
         },
@@ -2332,6 +2332,14 @@ function registerFeatures() {
             liveStop: true,
         },
         {
+            key: 'talismanTooltip',
+            name: 'Talisman Tooltip',
+            category: 'UI',
+            module: UI.talismanTooltip,
+            async: false,
+            liveStop: true,
+        },
+        {
             key: 'talismanRollButtonNames',
             name: 'Talisman Roll Button Names',
             category: 'UI',
@@ -2556,6 +2564,15 @@ function registerFeatures() {
             liveStop: true,
         },
         {
+            key: 'orderFormTopRow',
+            name: 'Order Form Placement',
+            category: 'UI',
+            module: UI.orderFormPlacement,
+            async: false,
+            setting: 'orderFormTopRow',
+            liveStop: true,
+        },
+        {
             key: 'altClickNavigation',
             name: 'Alt+Click Navigation',
             category: 'Navigation',
@@ -2629,7 +2646,7 @@ function registerFeatures() {
             key: 'achievementFinisher',
             name: 'Achievement Hints',
             category: 'Collection',
-            module: Market.achievementFinisher,
+            module: Guild.achievementFinisher,
             async: false,
             // Always loaded: the "Toolasha hints" checkbox on the Achievements tab must exist to turn
             // the hints back on, so the module gates the card hints on the setting itself

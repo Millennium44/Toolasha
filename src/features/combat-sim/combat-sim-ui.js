@@ -261,6 +261,7 @@ import {
 import { applyMaxTierFood } from './food-optimizer.js';
 import { enhanceHandoffCopy, isSelfEnhancedItem } from './self-enhance-ladder.js';
 import { simulateZoneRate } from './zone-rate-sim.js';
+import { SOLO_ZONES_NOTE, overZoneLimitText, partyForZone, soloZoneNote, zoneName } from './zone-party.js';
 import { SimEditor } from './sim-editor.js';
 import { simEntityLabelHtml, simSkillHrid } from './sim-entity-label.js';
 import { createWipeNamer, analyzeWipe, describeWipe, describeWipeHealing, summarizeWipes } from './wipe-summary.js';
@@ -1078,12 +1079,6 @@ const ALL_ZONES_DUNGEONS_KEY = 'combatSimAllZonesIncludeDungeons';
 
 /** Dungeons run T0-T2 where an ordinary zone runs T0-T5 */
 const DUNGEON_MAX_TIER = 2;
-
-/** Largest party the game lets into an ordinary combat zone */
-const ZONE_MAX_PARTY = 3;
-
-/** Largest party the game lets into a dungeon */
-const DUNGEON_MAX_PARTY = 5;
 
 /** Why Add to queue is off with a Sim All box ticked */
 const QUEUE_SINGLE_ZONE_ONLY = 'The queue takes single-zone runs only. Untick the Sim All boxes.';
@@ -5041,6 +5036,7 @@ class CombatSimUI {
         // saying so and a saved comparison can never be read as a real-loadout run
         this._allZonesMaxTierFood = false;
         this._allZonesFoodSwaps = []; // [{playerHrid, fromName, toName}] behind the note
+        this._allZonesSoloNote = '';
         // Seek state
         this._seekItems = []; // [{itemHrid, name}] — droppable items across all combat zones
         this._seekSelectedItem = null;
@@ -7136,6 +7132,7 @@ class CombatSimUI {
         const parts = [];
         const foodNote = this._allZonesFoodNoteHtml();
         if (foodNote) parts.push(foodNote);
+        if (this._allZonesSoloNote) parts.push(`<span style="color:#ffb74d;">${this._allZonesSoloNote}</span>`);
         const name = (row) => `${row.zone} T${row.tier}${row.set ? ` (${row.set})` : ''}`;
         if (best.xp) {
             parts.push(
@@ -9138,7 +9135,26 @@ class CombatSimUI {
         }, 100);
 
         try {
-            const simZones = zones.map((z) => ({ zoneHrid: z.zoneHrid, difficultyTier: z.difficultyTier }));
+            // Each zone takes the party its own limit allows; one that cannot take it at all is left out
+            const seekPlayer = this._activePlayerTab || 'player1';
+            const simZones = [];
+            const ranZones = [];
+            let soloedZones = false;
+            let leftOut = 0;
+            for (const z of zones) {
+                const zoned = partyForZone(playerDTOs, gameData, z.zoneHrid, seekPlayer);
+                if (zoned.over) {
+                    leftOut++;
+                    continue;
+                }
+                soloedZones = soloedZones || zoned.soloed;
+                ranZones.push(z);
+                simZones.push({
+                    zoneHrid: z.zoneHrid,
+                    difficultyTier: z.difficultyTier,
+                    ...(zoned.soloed ? { playerDTOs: zoned.playerDTOs } : {}),
+                });
+            }
 
             const simResults = await runAllZonesSimulation(
                 { gameData, playerDTOs, zones: simZones, hours, communityBuffs, useEarlyExit: false },
@@ -9161,7 +9177,7 @@ class CombatSimUI {
             const seekRows = simResults
                 .map((simResult, i) => {
                     if (!simResult) return null;
-                    const zone = zones[i];
+                    const zone = ranZones[i];
                     const simHours = (simResult.simulatedTime || 0) / (3600 * 1e9) || hours;
 
                     const dropMap = calculateExpectedDrops(simResult, gameData, playerHrid);
@@ -9193,6 +9209,8 @@ class CombatSimUI {
             this._displaySeekResults(seekRows, itemName, itemHrid);
             this._setStatus(
                 `Seek complete in ${totalElapsed}: ${seekRows.length} sources found for ${itemName}` +
+                    (soloedZones ? ` · ${SOLO_ZONES_NOTE}` : '') +
+                    (leftOut ? ` · ${leftOut} zone/tiers left out: your party is over their limit.` : '') +
                     failedZonesNote([simResults])
             );
         } catch (error) {
@@ -9877,9 +9895,10 @@ class CombatSimUI {
      */
     _freezeSimInputs(setup, players) {
         const { zoneHrid, difficultyTier, hours, simData, gameData } = setup;
-        const { trueSelfHrid, selfHrid, missingMembers, profileStatus, soloNote } = players;
-        const playerDTOs = structuredClone(players.playerDTOs);
-        const playerInfo = structuredClone(players.playerInfo);
+        const { soloNote } = players;
+        let { trueSelfHrid, selfHrid, missingMembers, profileStatus } = players;
+        let playerDTOs = structuredClone(players.playerDTOs);
+        let playerInfo = structuredClone(players.playerInfo);
 
         if (!playerDTOs.length) return { refusal: { message: 'No character data available.' } };
 
@@ -9896,24 +9915,25 @@ class CombatSimUI {
             };
         }
 
-        // Enforce the game's party caps: 3 for an ordinary zone, 5 for a dungeon
-        const zones = getCombatZones(simData);
-        const selectedZone = zones.find((z) => z.hrid === zoneHrid);
-        if (selectedZone && !selectedZone.isDungeon && playerDTOs.length > ZONE_MAX_PARTY) {
+        // The zone's own party limit: a solo zone runs you alone, a larger party than any other limit is refused
+        const selectedZone = getCombatZones(simData).find((z) => z.hrid === zoneHrid);
+        const zoned = partyForZone(playerDTOs, gameData, zoneHrid, selfHrid);
+        const name = zoneName(gameData, zoneHrid);
+        if (zoned.over) {
             return {
-                refusal: {
-                    warning: true,
-                    message: `Non-dungeon zones support max ${ZONE_MAX_PARTY} players (you have ${playerDTOs.length}). Remove players to continue.`,
-                },
+                refusal: { warning: true, message: overZoneLimitText(name, zoned.max, playerDTOs.length) },
             };
         }
-        if (selectedZone?.isDungeon && playerDTOs.length > DUNGEON_MAX_PARTY) {
-            return {
-                refusal: {
-                    warning: true,
-                    message: `Dungeons support max ${DUNGEON_MAX_PARTY} players (you have ${playerDTOs.length}). Remove players to continue.`,
-                },
-            };
+        // A party member whose profile is not loaded is no more welcome in a solo zone than a loaded one
+        let zoneNote = null;
+        if (zoned.max === 1 && (zoned.soloed || missingMembers.length)) {
+            zoneNote = soloZoneNote(name);
+            playerDTOs = zoned.playerDTOs;
+            selfHrid = playerDTOs[0].hrid;
+            trueSelfHrid = trueSelfHrid === selfHrid ? selfHrid : null;
+            playerInfo = (playerInfo || []).filter((p) => p.hrid === selfHrid);
+            profileStatus = (profileStatus || []).filter((status) => status?.hrid === selfHrid);
+            missingMembers = [];
         }
 
         // Loadout lint: mistakes a party would want called out before reading
@@ -9924,6 +9944,7 @@ class CombatSimUI {
             .filter((hint) => simulated.has(hint.hrid))
             .map((hint) => escapeAttribute(hint.text));
         const partyWarnings = [
+            ...(zoneNote ? [escapeAttribute(zoneNote)] : []),
             ...(soloNote ? [soloNote] : []),
             ...profileGearHints,
             ...partyLintWarnings(playerDTOs, playerInfo, gameData),
@@ -11157,7 +11178,6 @@ class CombatSimUI {
                 .filter((z) => z.isDungeon)
                 .map((z) => z.hrid)
         );
-        const dungeonsOnly = selectedZones.every((z) => dungeonIds.has(z.zoneHrid));
         if (soloVsParty) {
             // The ordinary zones run one player; only the dungeons take the party
             if (!soloVsPartySets(playerDTOs, this._activePlayerTab)) {
@@ -11167,14 +11187,15 @@ class CombatSimUI {
                 return;
             }
         }
-        const partyCapIsDungeons = dungeonsOnly || soloVsParty;
-        const maxParty = partyCapIsDungeons ? DUNGEON_MAX_PARTY : ZONE_MAX_PARTY;
-        if (playerDTOs.length > maxParty) {
-            this._showWarning(
-                partyCapIsDungeons
-                    ? `Dungeons support max ${DUNGEON_MAX_PARTY} players (you have ${playerDTOs.length}). Remove players to continue.`
-                    : `Non-dungeon zones support max ${ZONE_MAX_PARTY} players (you have ${playerDTOs.length}). Remove players to continue.`
-            );
+        // Each zone's own party limit: a solo zone runs one player; any other limit the party passes is refused
+        const overZone = selectedZones.find(
+            (z) =>
+                !(soloVsParty && !dungeonIds.has(z.zoneHrid)) &&
+                partyForZone(playerDTOs, gameData, z.zoneHrid, this._activePlayerTab).over
+        );
+        if (overZone) {
+            const { max } = partyForZone(playerDTOs, gameData, overZone.zoneHrid, this._activePlayerTab);
+            this._showWarning(overZoneLimitText(zoneName(gameData, overZone.zoneHrid), max, playerDTOs.length));
             return;
         }
 
@@ -11264,6 +11285,29 @@ class CombatSimUI {
             }
             sweeps = [{ set: null, playerDTOs, zones: selectedZones }];
         }
+        // Solo zones run one player, the rest of a sweep the party it holds
+        let soloedZones = false;
+        sweeps = sweeps.flatMap((sweep) => {
+            let alonePlayers = null;
+            const alone = [];
+            const together = [];
+            for (const zone of sweep.zones) {
+                const zoned = partyForZone(sweep.playerDTOs, gameData, zone.zoneHrid, this._activePlayerTab);
+                if (!zoned.soloed) together.push(zone);
+                else {
+                    alonePlayers = zoned.playerDTOs;
+                    alone.push(zone);
+                }
+            }
+            if (!alone.length) return [sweep];
+            soloedZones = true;
+            const solo = { ...sweep, playerDTOs: alonePlayers, zones: alone, zoneSolo: true };
+            return together.length ? [solo, { ...sweep, zones: together }] : [solo];
+        });
+        this._allZonesSoloNote = soloedZones ? SOLO_ZONES_NOTE : '';
+        // Rows run by different party sizes: the table says which, and no one snapshot describes them
+        const mixedParties = soloVsParty || new Set(sweeps.map((sweep) => sweep.playerDTOs.length)).size > 1;
+        const isSoloSweep = (sweep) => sweep.set === 'solo' || Boolean(sweep.zoneSolo);
         this._allZonesMaxTierFood = useMaxTierFood;
         this._allZonesFoodSwaps = foodSwaps;
 
@@ -11382,12 +11426,12 @@ class CombatSimUI {
                         };
                     })
                     .filter(Boolean);
-            const zoneResults = soloVsParty
+            const zoneResults = mixedParties
                 ? mergeSoloPartySweeps(
-                      entriesFor(sweepRuns.find((run) => run.sweep.set === 'solo') || { simResults: [] }),
-                      entriesFor(sweepRuns.find((run) => run.sweep.set === 'party') || { simResults: [] })
+                      sweepRuns.filter((run) => isSoloSweep(run.sweep)).flatMap(entriesFor),
+                      sweepRuns.filter((run) => !isSoloSweep(run.sweep)).flatMap(entriesFor)
                   )
-                : entriesFor(sweepRuns[0]);
+                : sweepRuns.flatMap(entriesFor);
 
             this._allZonesSortCol = 'score';
             this._allZonesSortAsc = false;
@@ -11405,11 +11449,11 @@ class CombatSimUI {
             // (and a later re-price has no saved sweep to rewrite). A mixed
             // Solo zones + party dungeons sweep is not saved either: the
             // snapshot records one party size for the whole run, and the
-            // ranked action list reading it would take party dungeon rows for
-            // solo ones or the reverse.
+            // ranked action list reading it would take party rows for solo
+            // ones or the reverse.
             // Nor a test-server rules sweep: the action list, Consumables and dungeon boards read the snapshot as
             // this character's live forecast
-            if (soloOtherMember || soloVsParty || isTestRulesData(gameData)) {
+            if (soloOtherMember || mixedParties || isTestRulesData(gameData)) {
                 this._allZonesSnapshotMeta = null;
             } else if (this._stillSameCharacter(ownerId)) {
                 // A pricing change during the run is replayed on screen after it ends,
@@ -11452,6 +11496,7 @@ class CombatSimUI {
                 `All zones complete in ${totalElapsed}: ${zoneCount} zones · ${formatWithSeparator(hours)} hours each` +
                     (soloVsParty ? ' · solo zones + party dungeons' : '') +
                     (useMaxTierFood ? ' · max-tier food' : '') +
+                    (soloedZones ? ` · ${SOLO_ZONES_NOTE}` : '') +
                     failedZonesNote(sweepRuns.map((run) => run.simResults))
             );
         } catch (error) {
@@ -11551,7 +11596,15 @@ class CombatSimUI {
         const zoneHrid = this.panel?.querySelector('#mwi-csim-zone')?.value;
         if (!zoneHrid) return { error: 'No zone selected.' };
         const isSelf = Boolean(resolved.trueSelfHrid) && resolved.trueSelfHrid === hrid;
+        const zoned = partyForZone(resolved.playerDTOs, gameData, zoneHrid, hrid);
+        if (zoned.over) {
+            return { error: overZoneLimitText(zoneName(gameData, zoneHrid), zoned.max, resolved.playerDTOs.length) };
+        }
         const sweep = this._weaponSwitchZones();
+        // Zones that cannot take the party at all are not swept
+        const sweepZones = sweep.zones.filter(
+            (z) => !partyForZone(resolved.playerDTOs, gameData, z.zoneHrid, hrid).over
+        );
         return {
             gameData,
             playerDTOs: resolved.playerDTOs,
@@ -11568,7 +11621,12 @@ class CombatSimUI {
             communityBuffs: getCommunityBuffs(),
             // All zones: the All Zones checklist's zones (every zone when none is ticked), dungeons left out, and its
             // hours box (the panel never runs fewer than 100 hours)
-            sweepZones: sweep.zones,
+            sweepZones,
+            // Said over results where the party did not fight, for the Configure zone and for all zones
+            zoneNote: zoned.soloed ? soloZoneNote(zoneName(gameData, zoneHrid)) : null,
+            sweepZoneNote: sweepZones.some((z) => partyForZone(resolved.playerDTOs, gameData, z.zoneHrid, hrid).soloed)
+                ? SOLO_ZONES_NOTE
+                : null,
             sweepZonesSource: sweep.source,
             sweepZonesIgnored: sweep.ignored,
             // Scored as the All Zones table scores its rows, on the scale picked there
@@ -14991,6 +15049,7 @@ class CombatSimUI {
         this._gridShow = 'xp';
         this._allZonesMaxTierFood = false;
         this._allZonesFoodSwaps = [];
+        this._allZonesSoloNote = '';
         this._seekResults = null;
         this._bestiaryPlanActive = false;
         this._bestiaryPlanZones = null;
@@ -16696,6 +16755,13 @@ class CombatSimUI {
             return;
         }
 
+        const roomFor = partyForZone(playerDTOs, gameData, zoneHrid);
+        if (roomFor.over) {
+            release();
+            this._showWarning(overZoneLimitText(zoneName(gameData, zoneHrid), roomFor.max, playerDTOs.length));
+            return;
+        }
+
         const progressEl = this.panel.querySelector('#mwi-csim-upgrade-progress');
         const resultsEl = this.panel.querySelector('#mwi-csim-upgrade-results');
         const runBtn = this.panel.querySelector('#mwi-csim-upgrade-run');
@@ -16764,14 +16830,16 @@ class CombatSimUI {
                 const position = `${entry.index + 1}/${entries.length}`;
                 // Each player's run gets its own copy of the snapshot: nothing a run does to its roster reaches
                 // the next player's
-                const dtos = structuredClone(playerDTOs);
+                const zoned = partyForZone(structuredClone(playerDTOs), gameData, zoneHrid, entry.hrid);
+                const dtos = zoned.playerDTOs;
+                const runIndex = zoned.soloed ? 0 : entry.index;
                 this._setStatus(`Analyzing ${entry.label} (${position})...`);
                 entry.state = 'running';
                 series.begin();
                 let results = null;
                 try {
                     results = await runUpgradeAnalysis(
-                        { ...params, playerDTOs: dtos, playerIndex: entry.index, selfHrid },
+                        { ...params, playerDTOs: dtos, playerIndex: runIndex, selfHrid },
                         ({ current: done, total, description, remainingMs, round }) => {
                             if (this._upgradeAborted || !current()) return;
                             const fill = this.panel?.querySelector('#mwi-csim-upgrade-progress-fill');
@@ -16807,6 +16875,7 @@ class CombatSimUI {
                     superseded = true;
                     return;
                 }
+                if (zoned.soloed && results) results.soloZoneNote = soloZoneNote(zoneName(gameData, zoneHrid));
                 const completed = results?.results?.length || 0;
                 this._stampUpgradeResults(results, {
                     buildSigs,
@@ -17475,6 +17544,13 @@ class CombatSimUI {
         }
         const ownRoster = selfHrid != null;
         this._runOwnRoster = ownRoster;
+        const overZone = scenarios.find((s) => partyForZone(playerDTOs, gameData, s.zoneHrid).over);
+        if (overZone) {
+            release();
+            const { max } = partyForZone(playerDTOs, gameData, overZone.zoneHrid);
+            this._showWarning(overZoneLimitText(zoneName(gameData, overZone.zoneHrid), max, playerDTOs.length));
+            return;
+        }
         const playerHrid = playerDTOs[playerIndex].hrid;
         this._runHrid = playerHrid;
         const playerName = (this._editor?.getPlayerInfo?.() || [])[playerIndex]?.name || null;
@@ -17547,14 +17623,22 @@ class CombatSimUI {
             }
             const buildSigs = new Map(playerDTOs.map((dto) => [dto.hrid, buildDtoSignature(dto)]));
             this._zoneRunCache = this._zoneRunCache || new Map();
-            const zoneParamsOf = (entry, dtos) => ({
-                ...params,
-                zoneHrid: entry.zoneHrid,
-                difficultyTier: entry.difficultyTier,
-                playerDTOs: dtos,
-                playerIndex,
-                selfHrid,
-            });
+            // A solo zone measures the chosen player alone, whatever the other zones take
+            const zoneParamsOf = (entry, dtos) => {
+                const zoned = partyForZone(dtos, gameData, entry.zoneHrid, playerDTOs[playerIndex].hrid);
+                return {
+                    ...params,
+                    zoneHrid: entry.zoneHrid,
+                    difficultyTier: entry.difficultyTier,
+                    playerDTOs: zoned.playerDTOs,
+                    playerIndex: zoned.soloed ? 0 : playerIndex,
+                    selfHrid,
+                };
+            };
+            const soloNoteOf = (entry) =>
+                partyForZone(playerDTOs, gameData, entry.zoneHrid).soloed
+                    ? soloZoneNote(zoneName(gameData, entry.zoneHrid))
+                    : null;
             // The zones that really run: a reused one is answered at once and takes no time
             const toRun = fresh
                 ? entries
@@ -17573,6 +17657,7 @@ class CombatSimUI {
                 if (cached) {
                     entry.priceStamp = this._zonePriceStamp();
                     entry.results = cached;
+                    cached.soloZoneNote = soloNoteOf(entry);
                     entry.state = cached.results?.length ? 'done' : 'empty';
                     entry.reused = true;
                     continue;
@@ -17615,6 +17700,7 @@ class CombatSimUI {
                     entry.error = error?.message || 'unknown error';
                     break;
                 }
+                if (results) results.soloZoneNote = soloNoteOf(entry);
                 if (!current()) {
                     superseded = true;
                     return;
@@ -18132,7 +18218,7 @@ class CombatSimUI {
         const ownerId = dataManager.getCurrentCharacterId();
         // Worked out now, not at write time: a write after a character switch must not land under the new one
         const checkpointKey = characterKey(UPGRADE_CHECKPOINT_KEY);
-        const playerIndex = this._upgradePlayerIndex();
+        let playerIndex = this._upgradePlayerIndex();
         const {
             zoneHrid,
             difficultyTier,
@@ -18256,6 +18342,20 @@ class CombatSimUI {
             return;
         }
 
+        // A solo zone measures the chosen player alone; `rosterIndex` still names them in the editor
+        const rosterIndex = playerIndex;
+        const zoned = partyForZone(playerDTOs, gameData, zoneHrid, playerDTOs[playerIndex].hrid);
+        if (zoned.over) {
+            if (latchGen === this._analysisGen) this._upgradeRunning = false;
+            this._showWarning(overZoneLimitText(zoneName(gameData, zoneHrid), zoned.max, playerDTOs.length));
+            return;
+        }
+        const soloNote = zoned.soloed ? soloZoneNote(zoneName(gameData, zoneHrid)) : null;
+        if (zoned.soloed) {
+            playerDTOs = zoned.playerDTOs;
+            playerIndex = 0;
+        }
+
         // The run's inputs, read before anything on screen changes: a resume is checked against them first
         let params;
         try {
@@ -18365,7 +18465,7 @@ class CombatSimUI {
 
         // Whose build this measures and what the costs were read under, named before the awaits below: the roster
         // or the pricing can change while the checkpoint is read
-        const ranForName = (this._editor?.getPlayerInfo?.() || [])[playerIndex]?.name || null;
+        const ranForName = (this._editor?.getPlayerInfo?.() || [])[rosterIndex]?.name || null;
         const pricingLabel = config.getPricingModeDisplayLabel?.() || null;
         // Kept resumable after a reload (upgrade-checkpoint.js): one player of the owner's own roster
         const checkpointOn = selfHrid != null && checkpointsEnabled();
@@ -18576,6 +18676,7 @@ class CombatSimUI {
                 this._setStatus('Not resumed: see the line above the results.');
                 return;
             }
+            if (soloNote && results) results.soloZoneNote = soloNote;
             // Every row of a resumed run, old and new, is valued at the prices read when it first started
             if (resumeRecord && checkpointWriter) results.pricesAsOf = checkpointWriter.startedAt;
 
@@ -18781,14 +18882,46 @@ class CombatSimUI {
      *   objects for the same members, for Apply; `playerIndex` indexes both
      * @private
      */
-    async _loadTriggerParty(playerIndex) {
+    async _loadTriggerParty(playerIndex, zoneHrid) {
         const editedDTOs = this._editor?.getEditedDTOs();
         if (!editedDTOs) {
             const built = await buildAllPlayerDTOs({ selfOnly: this._editor?.ignoresParty?.() });
             const players = built.players;
-            return { simDTOs: players, liveDTOs: players, playerIndex, soloApplied: false, selfHrid: built.selfHrid };
+            const party = {
+                simDTOs: players,
+                liveDTOs: players,
+                playerIndex,
+                soloApplied: false,
+                selfHrid: built.selfHrid,
+            };
+            return this._fitTriggerParty(party, zoneHrid);
         }
-        return this._resolveEditorTriggerParty(editedDTOs, playerIndex);
+        return this._resolveEditorTriggerParty(editedDTOs, playerIndex, zoneHrid);
+    }
+
+    /**
+     * A trigger party as its zone takes it: the simulated player alone in a solo zone, `over` set when the party
+     * is larger than a zone's limit above 1.
+     * @param {{simDTOs: Array<Object>, liveDTOs: Array<Object>, playerIndex: number}} party
+     * @param {string} zoneHrid
+     * @returns {Object} The party, with `max`, `over` and `zoneSolo`
+     * @private
+     */
+    _fitTriggerParty(party, zoneHrid) {
+        const player = party.simDTOs?.[party.playerIndex];
+        // An unknown player stays unknown
+        if (!player) return party;
+        const data = this._panelClientData() ?? dataManager.getInitClientData();
+        const zoned = partyForZone(party.simDTOs, data, zoneHrid, player.hrid);
+        if (!zoned.soloed) return { ...party, max: zoned.max, over: zoned.over };
+        return {
+            ...party,
+            simDTOs: zoned.playerDTOs,
+            liveDTOs: [party.liveDTOs[party.playerIndex]],
+            playerIndex: 0,
+            max: zoned.max,
+            zoneSolo: true,
+        };
     }
 
     /**
@@ -18798,7 +18931,7 @@ class CombatSimUI {
      * @returns {{simDTOs: Array<Object>, liveDTOs: Array<Object>, playerIndex: number, soloApplied: boolean}}
      * @private
      */
-    _resolveEditorTriggerParty(editedDTOs, playerIndex) {
+    _resolveEditorTriggerParty(editedDTOs, playerIndex, zoneHrid) {
         const selectedHrid = Object.values(editedDTOs)[playerIndex]?.hrid;
         const resolved = resolveSimParty(this._editor, editedDTOs);
         const simDTOs = resolved.playerDTOs;
@@ -18806,7 +18939,7 @@ class CombatSimUI {
         let index = simDTOs.findIndex((dto) => dto.hrid === selectedHrid);
         // Solo simulates one player whatever the selector says; otherwise an unknown player stays unknown
         if (index < 0) index = resolved.soloApplied ? 0 : playerIndex;
-        return {
+        const party = {
             simDTOs,
             liveDTOs,
             playerIndex: index,
@@ -18814,6 +18947,7 @@ class CombatSimUI {
             // The live character among them, or null: the profit objective taxes everyone else as they pay it
             selfHrid: resolved.trueSelfHrid,
         };
+        return this._fitTriggerParty(party, zoneHrid);
     }
 
     /**
@@ -18988,7 +19122,10 @@ class CombatSimUI {
         if (this._triggerChoicesKey(now) !== run.choicesKey) return false;
         const edited = this._editor?.getEditedDTOs();
         if (!edited || !run.context) return true;
-        const ctx = this._triggerRunContext(now, this._resolveEditorTriggerParty(edited, now.playerIndex));
+        const ctx = this._triggerRunContext(
+            now,
+            this._resolveEditorTriggerParty(edited, now.playerIndex, now.zoneHrid)
+        );
         const then = run.context;
         if (
             ctx.zoneHrid !== then.zoneHrid ||
@@ -19050,7 +19187,8 @@ class CombatSimUI {
         const gen = (this._triggerCacheGen = (this._triggerCacheGen || 0) + 1);
         let partyLoad = null;
         const getParty = () => {
-            partyLoad ??= this._loadTriggerParty(this._readTriggerChoices().playerIndex);
+            const { playerIndex, zoneHrid } = this._readTriggerChoices();
+            partyLoad ??= this._loadTriggerParty(playerIndex, zoneHrid);
             return partyLoad;
         };
         void this._refreshTriggerEstimate(this._readTriggerChoices(), getParty);
@@ -19181,8 +19319,13 @@ class CombatSimUI {
             }
             this._setTriggerSummary(undefined);
 
-            const party = await this._loadTriggerParty(choices.playerIndex);
+            const party = await this._loadTriggerParty(choices.playerIndex, choices.zoneHrid);
             if (!isCurrent()) return;
+            if (party.over) {
+                const name = zoneName(gameData, choices.zoneHrid);
+                this._showWarning(overZoneLimitText(name, party.max, party.simDTOs.length));
+                return;
+            }
             const playerIndex = party.playerIndex;
             if (!party.simDTOs?.length || !party.simDTOs[playerIndex]) {
                 this._setStatus('No player data available. Configure a simulation first.');
@@ -19296,12 +19439,13 @@ class CombatSimUI {
             // the ones Apply would make, as the headline counts them
             const foundCount =
                 (result?.changes?.length || 0) + buildConditionEditorChanges(result?.conditions, 'x').length;
+            const solo = party.zoneSolo ? ` ${soloZoneNote(zoneName(gameData, choices.zoneHrid))}` : '';
             this._setStatus(
-                foundCount
+                (foundCount
                     ? `Trigger tuning ${this._upgradeAborted ? 'stopped' : 'complete'}: ${foundCount} change(s) found.`
                     : this._upgradeAborted
                       ? 'Trigger tuning stopped.'
-                      : 'Trigger tuning complete: nothing clearly better found.'
+                      : 'Trigger tuning complete: nothing clearly better found.') + solo
             );
         } catch (error) {
             console.error('[CombatSimUI] Trigger tuning failed:', error);
@@ -19381,7 +19525,11 @@ class CombatSimUI {
             // result (encounter rate, the party objective, the all-together check), so a different zone,
             // tier, player, Solo state or roster voids all of it, and an edit to any member voids theirs
             const nowChoices = this._readTriggerChoices();
-            const nowParty = this._resolveEditorTriggerParty(this._editor.getEditedDTOs(), nowChoices.playerIndex);
+            const nowParty = this._resolveEditorTriggerParty(
+                this._editor.getEditedDTOs(),
+                nowChoices.playerIndex,
+                nowChoices.zoneHrid
+            );
             const nowContext = this._triggerRunContext(nowChoices, nowParty);
             if (
                 runContext &&
@@ -19452,7 +19600,11 @@ class CombatSimUI {
                         choicesKey: this._triggerChoicesKey(afterChoices),
                         context: this._triggerRunContext(
                             afterChoices,
-                            this._resolveEditorTriggerParty(this._editor.getEditedDTOs(), afterChoices.playerIndex)
+                            this._resolveEditorTriggerParty(
+                                this._editor.getEditedDTOs(),
+                                afterChoices.playerIndex,
+                                afterChoices.zoneHrid
+                            )
                         ),
                     };
                 }
@@ -24563,6 +24715,12 @@ class CombatSimUI {
 
     _renderUpgradeResults(results) {
         this._renderUpgradeResultsTable(results);
+        if (results?.soloZoneNote) {
+            this._upgradeResultsTarget()?.insertAdjacentHTML(
+                'afterbegin',
+                `<div data-solo-zone-note style="color:#ffb74d; font-size:11px; padding:2px 0;">${escapeAttribute(results.soloZoneNote)}</div>`
+            );
+        }
         // Its line names the budget and the axis picked in the table's Budget section
         this._bestBuild?.onShow();
         // A zone section of a Compare zones view: a Verify, a rescore or a fold there can change what the weighted

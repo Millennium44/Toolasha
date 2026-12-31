@@ -195,13 +195,13 @@ describe.each(TYPES)('%s history: opening over slow or failing storage', (type) 
 
         expect(isShown()).toBe(true);
         expect(status()).toBe('Loading history...');
-        expect(modal().querySelectorAll('[data-mwi-alchemy-history-switch]')).toHaveLength(3);
+        expect(modal().querySelectorAll('[data-mwi-alchemy-history-switch]')).toHaveLength(4);
         expect(visiblePanes()).toEqual([]);
 
         release();
         await done;
         expect(status()).toBe('');
-        expect(visiblePanes()).toEqual(['transmute']);
+        expect(visiblePanes()).toEqual(['all']);
     });
 
     test('a read over three seconds says storage is slow, and the table replaces it', async () => {
@@ -368,6 +368,6 @@ describe('switching and disabling during a load', () => {
         expect(status()).toContain('slow right now');
         release();
         await done;
-        expect(visiblePanes()).toEqual(['transmute']);
+        expect(visiblePanes()).toEqual(['all']);
     });
 });

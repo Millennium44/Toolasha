@@ -18,6 +18,7 @@ import hideGatheringPrompts from '../features/ui/hide-gathering-prompts.js';
 import panelSizeMemory from '../features/ui/panel-size-memory.js';
 import tabReorder from '../features/ui/tab-reorder.js';
 import draggableModals from '../features/ui/draggable-modals.js';
+import orderFormPlacement from '../features/ui/order-form-placement.js';
 import overlayPanel from '../features/ui/overlay-panel.js';
 import overlayTabButton from '../features/ui/overlay-tab-button.js';
 import commandPalette from '../features/ui/command-palette.js';
@@ -174,6 +175,7 @@ import equipmentMismatchWarning from '../features/equipment/equipment-mismatch-w
 
 // The belt-scaled value beside each line of the game's talisman window
 import talismanWindowValues from '../features/equipment/talisman-window-values.js';
+import talismanTooltip from '../features/equipment/talisman-tooltip.js';
 import talismanRollButtons from '../features/equipment/talisman-roll-buttons.js';
 
 // The reroll advisor in the game's talisman window
@@ -206,6 +208,7 @@ toolashaRoot.UI = {
     panelSizeMemory,
     tabReorder,
     draggableModals,
+    orderFormPlacement,
     overlayPanel,
     skillTtlRow,
     overlayTabButton,
@@ -295,6 +298,7 @@ toolashaRoot.UI = {
     combatLevelPanel,
     equipmentMismatchWarning,
     talismanWindowValues,
+    talismanTooltip,
     talismanRollButtons,
     talismanRerollAdvisor,
     combatText,
