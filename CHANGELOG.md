@@ -6,53 +6,102 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Craft Planner
+
+A new window (Ctrl+K, "Craft Planner") for planning crafts and house rooms. Save them as targets, each item as "10 more" or "have 10", and see what to gather, what to craft in order and what else you need, based on your bag and queue. Go opens the action for you, and Iron Cows can use it too, without any prices.
+
 ### Craft Planner walks your gathering and crafts
 
 The walk opens each step with the count filled in, one press at a time: first the gathering you are short of, then the crafts behind it. Gathering counts are rounded up so the crafts seldom run short. New "Plan" buttons on craft pages and house rooms add a target and open the planner.
-
-### Craft Planner: time left, editable amounts and pausing
-
-The planner shows how long your gathering and crafting will take. Change a target's number right in its row, or untick it to pause it without removing it.
 
 ### Craft Planner: buy or make
 
 Open a material to see what buying and making it would cost, and switch it to Buy. Bought ones move to a BUY list with a total and a button that opens the market list. "Set all cheapest" picks for you, and can count your time at your own gold rate.
 
-### Go back and forward in a guided walk
+### Craft Planner: time left, editable amounts and pausing
 
-Two arrows on the walk bar move between steps, in every guided walk. A skipped step can still be queued, one already queued is marked, and the walk ends only when no step is left open.
+The planner shows how long your gathering and crafting will take. Change a target's number right in its row, or untick it to pause it without removing it.
 
 ### Guild shrines in the Craft Planner
 
 Add a shrine level as a Craft Planner target, from the planner or the shrine planner's new Plan button, and pick which items or tokens pay for each credit color. Credits, tokens and picked items you already hold are taken off, and the rest goes into your gather and craft lists.
 
-### Walk bar stays clear of the action window
+### Go back and forward in a guided walk
 
-Skip and Stop can be pressed while an action window is open, on phone and desktop. Queuing more than the walk typed is no longer reported as a short queue.
-
-### Profit/h shows what each item makes or loses
-
-Hover a Profit/h figure, or tap it on a phone, to see profit per item, items per hour, cost, tax and price, and why a faster enhancer loses more per hour at a losing price. The order-book column also updates when your gear, skills or drinks change.
+Two arrows on the walk bar move between steps, in every guided walk. A skipped step can still be queued, one already queued is marked, and the walk ends only when no step is left open.
 
 ### A second press for a far-off market price
 
 Selling far under the usual price, or buying far over it, now needs a second press of the game's button. The check is on by default, and you can change how far off a price has to be (20%) in Settings.
 
-### The craft walk waits for the item it upgrades
+### Fake sell offers no longer inflate net worth
 
-When a craft upgrades an item you are still making, the crafting walk now waits, then tells you the item is ready so you can open the craft. Before, it could be queued too early, and the game dropped it without a word. With only an enhanced copy in your bag, it asks you to pick that one yourself. Its buttons are also larger on phones.
+Net worth remembers what each item normally costs and uses that when somebody lists it at a silly price, or when nobody sells it and a few silly trades pushed up its average. A real rise is followed within hours, slower for items that rarely sell. Hours in your history where only the house value jumped and came back show the real value, so the All-Time High is right again.
 
-### Iron Cow plans say gather or get, not buy
+### Less memory used during fights
 
-For Iron Cows, the crafting plan, Goal Planner and shrine planner no longer tell you to buy materials or open the marketplace. They say what to gather, and where to get the rest when that is known.
+Your current fight is no longer saved for the combat simulators every minute, which could pile up gigabytes of memory in Firefox. It is saved when you open a simulator or press Import there, and the import says so when it had to use an older fight.
 
-### Craft Planner
+### Profit/h shows what each item makes or loses
 
-A new window (Ctrl+K, "Craft Planner") for planning crafts and house rooms. Save them as targets, each item as "10 more" or "have 10", and see what to gather, what to craft in order and what else you need, based on your bag and queue. Go opens the action for you, and Iron Cows can use it too, without any prices.
+Hover a Profit/h figure, or tap it on a phone, to see profit per item, items per hour, cost, tax and price, and why a faster enhancer loses more per hour at a losing price. The order-book column also updates when your gear, skills or drinks change.
 
-### Scroll Simulation button keeps its place
+### Build score counts talismans
 
-On a loadout, the Scroll Simulation button no longer jumps to the left after you have opened one before. It also no longer stays behind on the loadout list.
+Slotted talismans now count in the combat and skiller build scores, yours and other players'. Each is worth its cores plus the average orb cost to roll grades at least as good, whatever its lines are, so scores are higher than before for anyone wearing them. Hovering a score shows it without talismans, for comparing with older ones.
+
+### Talisman tooltips show the cost to make
+
+Hovering a talisman in chat, on a profile or in your own list shows about what it costs to make, and beside each line its value with the belt you wear. The talisman window now shows your belt's boost on special lines too. "Talisman tooltips" in settings turns the tooltip part off.
+
+### Newer Pro rates, and your own pro enhancer
+
+- Pro rates now use enhancing level 145 and refined Explorer's Gloves +10, so pro costs come down a little. Your own enhancer settings do not change.
+- "Pro rates use the settings below" lets you edit the pro setup, also with auto-detect on. Two ticks, off at first, add three G3 talismans, one of them with Conservation.
+- "Pro hourly rate" shows the price a pro would sell at in the Pro tooltip and the buy form. Blank at first.
+
+### Back button in the marketplace
+
+A Back button left of the Marketplace title takes you to the item you had open before, at the same enhancement level. It remembers the last 20 and can be turned off in settings.
+
+### Order forms leave the top prices visible
+
+The marketplace's buy and sell forms open just under the first row of prices, so the best buy and sell offer stay readable. Where that is too low, as on a phone, they open above it, and in a short window the form scrolls inside itself with its Post button always in view. Drag one and it stays where you put it until it closes. "Order forms: keep the top row of prices visible" in settings turns this off.
+
+### Alchemy history: an All tab and profit per day
+
+The history window has a new first tab, All, that lists your transmute, coinify and decompose runs together with a filter by type and one total line at the top. Every table and export there also shows Profit/d beside Profit/h. A tab you picked before is still the one that opens.
+
+### Queue alchemy can queue items again for what comes back
+
+After the normal steps, the Queue alchemy box fills your free queue slots with the tab's items most likely to come back, one press each, and says about how many it expects and how many should be left at the end. It also names items that should come back but cannot be queued because you hold none. The "Queue again what comes back" tick turns it off. Items you do not have now fold into one line.
+
+### Mark rows in Craft & Enhance
+
+Press the box at the start of a row to highlight it and keep track of what you have done. A mark belongs to the level the row shows and stays until you press it again or use "Clear marks".
+
+### Enhancing History shows cost, profit and XP
+
+Each run and item now says what it cost, the profit if you sold the piece, and the XP it gave. New runs also save the item's market price at their start and end, and "Only runs with saved prices" shows profit at those prices instead of today's. Luck is colored on every run that can be judged, and a run time too long to be real shows a dash.
+
+### Where the gold came from explains more
+
+- The panel opens with what you earned, what price changes did and what is not explained. Price moves are recorded from this version on.
+- The five price moves that mattered most are listed, with a note when no buyer is near the price.
+- Labyrinth runs have their own row, and Alchemy is split into transmute, decompose and coinify.
+- Coins are no longer counted twice in the change by asset, and chest luck shows what came out and what the boxes and keys were worth.
+
+### Synced labyrinth records keep their wins
+
+Playing the labyrinth with sync on two devices or tabs is now much less likely to count a won room as a loss, or to lose or double a win, in the accuracy record. Update every device you play on: an older version syncing with a new one can keep changing the same record until it is updated.
+
+### Combat Sim no longer takes a party into solo zones
+
+Zones like Fly let in one player, but the sim ran your whole party there. It now simulates you alone and says so, Find parties offers nothing there, and every other zone uses the game's own party limit.
+
+### Profile cards stay beside the profile
+
+The Combat Score and Abilities & Triggers cards no longer jump to a corner when you switch profile tabs. The score sits on the left and the abilities under the profile, and "Profile panel: Card placement" can put one on each side or both on the left. A long card scrolls instead of running off the screen.
 
 ### Compare talisman targets by gain and cost
 
@@ -70,83 +119,59 @@ The talisman advice, line ranking and core advisor now use the grade odds the de
 
 With buying set to buy offers, one tiny offer could make a Binding Orb look 30 times cheaper than it is and steer the advice wrong. Such offers now give way to the sell offer or the crafting cost, and the panel says which prices its cost uses. Cores can be priced by crafting too, and an ingredient nobody sells counts at its usual price instead of hiding the whole cost.
 
-### Pro rates assume a newer enhancer
+### Dots on items your queue will use
 
-Pro rates now use enhancing level 145 and refined Explorer's Gloves +10, so pro costs and times come down a little. Your own enhancer settings do not change.
+A new setting, off by default, puts a pink dot on the left of every inventory item your action queue will use: materials, the item being enhanced or alchemized, catalysts, protections and dungeon entry keys. Hover it to see how much the queue needs and how much you hold.
 
-### Your own pro enhancer
+### Missing Mats shops for the cheapest way to craft
 
-- "Pro rates use the settings below" lets you edit the pro setup, also with auto-detect on.
-- Two ticks, off at first, add three G3 talismans to Pro rates, one of them with Conservation.
-- "Pro hourly rate" shows the price a pro would sell at in the Pro tooltip and the buy form. Blank at first.
-
-### Queue alchemy can queue items again for what comes back
-
-After the normal steps, the Queue alchemy box fills your free queue slots with the tab's items most likely to come back, one press each, and says about how many it expects and how many should be left at the end. It also names items that should come back but cannot be queued because you hold none. The "Queue again what comes back" tick turns it off.
-
-### Queue alchemy box is shorter
-
-Items you do not have fold into one line under the buttons; press it for the names. The queue slots line sits beside the step.
-
-### Fake sell offers no longer inflate net worth
-
-Net worth remembers what each item normally costs and uses that when somebody lists it at a silly price, or when nobody sells it and a few silly trades pushed up its average. A real rise is followed within hours, slower for items that rarely sell. Hours in your history where only the house value jumped and came back show the real value, so the All-Time High is right again.
-
-### Mark rows in Craft & Enhance
-
-Press the box at the start of a row to highlight it and keep track of what you have done. A mark belongs to the level the row shows and stays until you press it again or use "Clear marks".
-
-### Back button in the marketplace
-
-A Back button left of the Marketplace title takes you to the item you had open before, at the same enhancement level. It remembers the last 20 and can be turned off in settings.
-
-### Loot log prices an enhanced item you craft with
-
-A craft made from an enhanced item, such as Explorer's Boots from +10 Collector's Boots, was costed at the +0 price and showed far too much profit. The loot log now names the level used and prices it at that level.
-
-### Less memory used during fights
-
-Your current fight is no longer saved for the combat simulators every minute, which could pile up gigabytes of memory in Firefox. It is saved when you open a simulator or press Import there, and the import says so when it had to use an older fight.
-
-### Order forms leave the top prices visible
-
-The marketplace's buy and sell forms open just under the first row of prices, so the best buy and sell offer stay readable. Where that is too low, as on a phone, they open above it, and in a short window the form scrolls inside itself with its Post button always in view. Drag one and it stays where you put it until it closes. "Order forms: keep the top row of prices visible" in settings turns this off.
-
-### Alchemy history: an All tab and profit per day
-
-The history window has a new first tab, All, that lists your transmute, coinify and decompose runs together with a filter by type and one total line at the top. Every table and export there also shows Profit/d beside Profit/h. A tab you picked before is still the one that opens.
-
-### Custom inventory tabs that fill themselves
-
-A custom tab can now fill by mark instead of by hand: when a companion script on the page marks items, set the tab's new Fill choice to one of its marks and those items show there while they are marked. The higher tab still wins, and the tab's buttons only touch what it shows.
-
-### Synced labyrinth records keep their wins
-
-Playing the labyrinth with sync on two devices or tabs is now much less likely to count a won room as a loss, or to lose or double a win, in the accuracy record. Update every device you play on: an older version syncing with a new one can keep changing the same record until it is updated.
+When crafting a recipe's lower-tier item or other materials is cheaper than buying them, Missing Mats lists what those need and says what to craft first. With a gold rate set, crafting must also save more than its time is worth. What you already hold counts as paid, and the card counts the same whole units as the list, so some Equipment Watch costs can go up.
 
 ### Stop counting your open buy orders
 
 Press "On order" on a missing materials tab to buy that item's full amount anyway. A new setting, "Missing materials: count my open buy orders", turns the counting off for all of those tabs.
 
+### The craft walk waits for the item it upgrades
+
+When a craft upgrades an item you are still making, the crafting walk now waits, then tells you the item is ready so you can open the craft. Before, it could be queued too early, and the game dropped it without a word. With only an enhanced copy in your bag, it asks you to pick that one yourself. Its buttons are also larger on phones.
+
+### Walk bar stays clear of the action window
+
+Skip and Stop can be pressed while an action window is open, on phone and desktop. Queuing more than the walk typed is no longer reported as a short queue.
+
+### Loot log prices an enhanced item you craft with
+
+A craft made from an enhanced item, such as Explorer's Boots from +10 Collector's Boots, was costed at the +0 price and showed far too much profit. The loot log now names the level used and prices it at that level.
+
+### Labyrinth accuracy judges more fights, and fairly
+
+- Old attempts are judged by the odds you had then, not today's gear, and the sim is only called wrong when chance is an unlikely reason.
+- "Sim past fights" in the Accuracy tab works out the odds of recorded fights that had none.
+- A new setting, off by default, also calculates the room you are in while the map is hidden, at the cost of a simulation per room.
+
+### Equipment Watch says when a craft also needs enhancing
+
+A craft route that you then enhance now reads "Craft from +0, enhance". It also checks crafting the lower-tier item yourself: when that is cheaper than buying one, the card shows a "Craft both" row with its cost and a "Cheaper by hand" line. The route the card counts stays one its buttons can shop for.
+
+### Bulk Sell says what it keeps back
+
+When some of an item is kept for queued actions or reservations, the Bulk Sell strip now says how many it leaves out and why, instead of just offering a smaller number.
+
+### Iron Cow plans say gather or get, not buy
+
+For Iron Cows, the crafting plan, Goal Planner and shrine planner no longer tell you to buy materials or open the marketplace. They say what to gather, and where to get the rest when that is known.
+
+### Scroll Simulation button keeps its place
+
+On a loadout, the Scroll Simulation button no longer jumps to the left after you have opened one before. It also no longer stays behind on the loadout list.
+
+### Custom inventory tabs that fill themselves
+
+A custom tab can now fill by mark instead of by hand: when a companion script on the page marks items, set the tab's new Fill choice to one of its marks and those items show there while they are marked. The higher tab still wins, and the tab's buttons only touch what it shows.
+
 ### Talisman reroll note names skilling actions correctly
 
 A talisman ranking measured in combat no longer says you are on a "T0" zone while you are gathering or crafting.
-
-### Build score counts talismans
-
-Slotted talismans now count in the combat and skiller build scores, yours and other players'. Each is worth its cores plus the average orb cost to roll grades at least as good, whatever its lines are, so scores are higher than before for anyone wearing them. Hovering a score shows it without talismans, for comparing with older ones.
-
-### Talisman tooltips show the cost to make
-
-Hovering a talisman in chat, on a profile or in your own list shows about what it costs to make, and beside each line its value with the belt you wear. The talisman window now shows your belt's boost on special lines too. "Talisman tooltips" in settings turns the tooltip part off.
-
-### Combat Sim no longer takes a party into solo zones
-
-Zones like Fly let in one player, but the sim ran your whole party there. It now simulates you alone and says so, Find parties offers nothing there, and every other zone uses the game's own party limit.
-
-### Profile cards stay beside the profile
-
-The Combat Score and Abilities & Triggers cards no longer jump to a corner when you switch profile tabs. The score sits on the left and the abilities under the profile, and "Profile panel: Card placement" can put one on each side or both on the left. A long card scrolls instead of running off the screen.
 
 ### Small fixes on the craft panel, Bulk Sell and the gold panel
 
@@ -162,10 +187,6 @@ On a touch screen, the loadout grid, the run queue and the Results comparison ha
 
 Reloading the page before finishing floor 1 made the run forget how many torches, shrouds and beacons it started with, so its record showed too few used. The start is now saved at once.
 
-### Missing Mats shops for the cheapest way to craft
-
-When crafting a recipe's lower-tier item or other materials is cheaper than buying them, Missing Mats lists what those need and says what to craft first. With a gold rate set, crafting must also save more than its time is worth. What you already hold counts as paid, and the card counts the same whole units as the list, so some Equipment Watch costs can go up.
-
 ### Enter in the buy form no longer counts as a purchase
 
 In the guild shrine and consumables walks, typing an amount and pressing Enter in the game's buy form marked the step as bought with nothing bought. Now only the game's own button does.
@@ -174,57 +195,13 @@ In the guild shrine and consumables walks, typing an amount and pressing Enter i
 
 When the sell offers cannot cover a Buy Now order, the fill line now says the game cancels the units left over, instead of saying they stay up as a buy order with coins held.
 
-### Enhancing History shows cost, profit and XP
-
-Each run and item now says what it cost, the profit if you sold the piece, and the XP it gave. New runs also save the item's market price at their start and end, and "Only runs with saved prices" shows profit at those prices instead of today's. Luck is colored on every run that can be judged, and a run time too long to be real shows a dash.
-
-### Dots on items your queue will use
-
-A new setting, off by default, puts a pink dot on the left of every inventory item your action queue will use: materials, the item being enhanced or alchemized, catalysts, protections and dungeon entry keys. Hover it to see how much the queue needs and how much you hold.
-
 ### Refresh a list of order books with Next
 
 Another script on the page can now hand over a list of items, and you step through their order books with the Next button, one per press, ending with Done. Your own Refresh on My Listings keeps its place.
 
-### Bulk Sell says what it keeps back
-
-When some of an item is kept for queued actions or reservations, the Bulk Sell strip now says how many it leaves out and why, instead of just offering a smaller number.
-
-### Equipment Watch says when a craft also needs enhancing
-
-A craft route that you then enhance now reads "Craft from +0, enhance". It also checks crafting the lower-tier item yourself: when that is cheaper than buying one, the card shows a "Craft both" row with its cost and a "Cheaper by hand" line. The route the card counts stays one its buttons can shop for.
-
 ### "Last: Buy | Sell" always matches the open item
 
 The line with your own last prices could keep showing the item you looked at before. It now follows the item on screen, or goes away until that item's prices arrive.
-
-### Lab accuracy judges old fights by the odds you had then
-
-Room Logs' Sim accuracy no longer holds old attempts against today's gear, and says how many had no odds at the time. Each skill and monster is also split by how likely the clear was, and the sim is only called wrong when chance is an unlikely reason.
-
-### Where the gold came from: earned, prices moved, not explained
-
-The panel now opens with your net worth change in three parts: what you earned, what price changes did, and what is not explained. Price moves are recorded from this version on, and the panel says since when.
-
-### Where the gold came from: biggest price moves
-
-The five items whose price moved your net worth most are listed, with a note when the price is one a seller asks and no buyer is near. Tap one for its old and new price, where those explain the move.
-
-### Where the gold came from: labyrinth row
-
-Labyrinth runs have their own row: what they brought, less the supplies they used. Runs without recorded rewards are left out and counted under the row.
-
-### Where the gold came from: alchemy by type
-
-The Alchemy row shows transmute, decompose and coinify separately, and now counts the essence and crates that drop on the side.
-
-### Where the gold came from: clearer totals and chests
-
-Coins are no longer counted twice in the change by asset, and a row that ran against the change no longer shows a share of it. Chest luck shows what came out and what the boxes and keys were worth.
-
-### Labyrinth accuracy can judge more of your fights
-
-"Sim past fights" in the Accuracy tab works out the odds of recorded fights that had none, from the gear saved with each. A new setting, off by default, also calculates the room you are in while the map is hidden, at the cost of a simulation per room. A fight is now judged by the gear worn as it begins.
 
 <!-- shipped in 3.110.0 -->
 
