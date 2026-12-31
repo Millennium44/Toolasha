@@ -462,8 +462,13 @@ describe('the on order switch under a finger', () => {
     test('is a real 32 px box in a tab that may grow, with nothing reaching up into the name', async () => {
         vi.stubGlobal('matchMedia', (query) => ({ matches: query === '(pointer: coarse)' }));
         state.listings = [order(15)];
-        await open([line()]);
-        const { style } = tabFor(CHEESE).querySelector('[data-mwi-order-switch]');
+        await open([line({ price: 1000 })]);
+        const words = tabFor(CHEESE).querySelector('[data-mwi-order-switch]');
+        const { style } = words;
+        // A line of its own after the cost, with no dot left hanging before it
+        expect(words.previousSibling.nodeName).toBe('BR');
+        expect(words.previousSibling.previousSibling.textContent.trim()).toMatch(/^Missing: 5 · [\d.]+K?$/);
+        expect(words.nextSibling?.textContent.trim() ?? '').toBe('');
         expect(style.minHeight).toBe('32px');
         expect(style.marginTop).toBe('');
         expect(style.paddingTop).toBe('0px');

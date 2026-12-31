@@ -275,7 +275,8 @@ const ORDER_SWITCH = '[data-mwi-order-switch]';
 /**
  * The words of a status line that switch the line's open orders off and on again. Nothing reaches above them: the
  * item name is there, and a press on it opens the item. Under a cursor the padding below is the tap area and the
- * matching negative margin keeps the tab its height; a finger needs a real 32 px box, which the tab grows for.
+ * matching negative margin keeps the tab its height; a finger needs a real 32 px box, which the tab grows for. In the
+ * middle of a line that wraps, such a box leaves a hole and a stray dot, so a finger gets it on a line of its own.
  */
 function orderSwitch(material, text) {
     if (!material.orderSwitch) return text;
@@ -310,13 +311,17 @@ function materialStatus(material) {
     }
     // Show queued amount if any materials are reserved by queue
     const queuedText = material.queued > 0 ? ` (${formatWithSeparator(material.queued)} Q'd)` : '';
-    const orderedText = ordered > 0 ? ` · ${orderSwitch(material, `${formatWithSeparator(ordered)} on order`)}` : '';
-    const offText = material.ordersOff ? ` · ${orderSwitch(material, 'not counted')}` : '';
+    const ownLine = Boolean(material.orderSwitch) && hasCoarsePointer();
+    const join = ownLine ? '<br>' : ' · ';
+    const orderedText =
+        ordered > 0 ? `${join}${orderSwitch(material, `${formatWithSeparator(ordered)} on order`)}` : '';
+    const offText = material.ordersOff ? `${join}${orderSwitch(material, 'not counted')}` : '';
+    const costText = missingCostSuffix(material);
     return {
         statusColor: '#ef4444',
         statusText:
-            `Missing: ${formatWithSeparator(material.missing - ordered)}${queuedText}${orderedText}` +
-            missingCostSuffix(material) +
+            `Missing: ${formatWithSeparator(material.missing - ordered)}${queuedText}` +
+            (ownLine ? costText + orderedText : orderedText + costText) +
             offText,
     };
 }
