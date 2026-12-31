@@ -1052,6 +1052,30 @@ function buildTopConversions(itemDetailMap, n, rankBy = 'askGPC') {
 }
 
 /**
+ * The upgrade cost table of a character that cannot buy.
+ * @param {Array<{itemName: string, required: number, owned: number}>} rows
+ * @returns {HTMLTableElement}
+ */
+function neededTable(rows) {
+    const table = document.createElement('table');
+    table.style.cssText = 'width:100%; border-collapse:collapse;';
+    const addRow = (cells, tag, color) => {
+        const tr = table.insertRow();
+        cells.forEach((text, index) => {
+            const cell = document.createElement(tag);
+            cell.style.cssText = `padding:3px 6px; text-align:${index ? 'right' : 'left'}; color:${color};`;
+            cell.textContent = text;
+            tr.appendChild(cell);
+        });
+    };
+    addRow(['Item', 'Needed', 'Held'], 'th', '#6b7280');
+    for (const row of rows) {
+        addRow([row.itemName, row.required.toLocaleString(), row.owned.toLocaleString()], 'td', '#e0e0e0');
+    }
+    return table;
+}
+
+/**
  * The raw materials to buy for a bill of still-owed credits.
  *
  * The same walk the shrine cost table does for one upgrade, applied to the
@@ -4214,6 +4238,9 @@ class GuildCreditValue {
             note.textContent = '† guild tokens still needed are not included (they have no market price)';
             wrapper.appendChild(note);
         }
+
+        // Nothing to buy: what the upgrade needs and what is held, with no gold figure
+        if (cannotBuy()) wrapper.replaceChildren(neededTable(rows));
 
         // Build missing mats list from top-1 conversion per credit row
         // Added up by item first: two credits can share their cheapest item (gold and red both take charms), and

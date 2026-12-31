@@ -36,7 +36,7 @@ import { parseItemHash } from '../../utils/item-hash.js';
 import { navigateToAction, navigateToAlchemyItem } from '../../utils/item-navigation.js';
 import { selectAlchemyTab } from '../../utils/alchemy-navigation.js';
 import { readAlchemyTabType } from '../alchemy/alchemy-tabs.js';
-import { isMobileMode } from '../../utils/mobile.js';
+import { hasCoarsePointer, isMobileMode } from '../../utils/mobile.js';
 import { makeDraggable } from '../../utils/floating-panel.js';
 import { clampPanelToViewport, clearPosition, restoreGeometry, saveGeometry } from '../../utils/panel-geometry.js';
 import { registerFloatingPanel, unregisterFloatingPanel } from '../../utils/panel-z-index.js';
@@ -326,20 +326,47 @@ async function forgetStripPosition() {
 }
 
 /**
- * Whether the bag holds a copy of a craft step's upgrade item: one is enough to queue the craft (the rest arrive
- * from the row ahead of it). Any enhancement level counts, since the game lets the player pick one; worn copies do
- * not.
+ * The enhancement levels of an item's copies in the bag (worn copies are not in it), lowest first.
+ * @param {string} itemHrid
+ * @returns {number[]}
+ */
+function bagLevels(itemHrid) {
+    return (dataManager.getInventory?.() || [])
+        .filter(
+            (item) =>
+                item.itemHrid === itemHrid && item.itemLocationHrid === '/item_locations/inventory' && item.count > 0
+        )
+        .map((item) => item.enhancementLevel || 0)
+        .sort((a, b) => a - b);
+}
+
+/**
+ * Whether a craft step can be opened. One copy of the upgrade item is enough to queue it (the rest arrive from the
+ * row ahead of it). The game picks a +0 copy by itself even when none is held, so while the queue will make one, a
+ * held +N copy does not count.
  * @param {Object} step
  * @returns {boolean} True too for a step with nothing to upgrade
  */
 function upgradeHeld(step) {
     if (step.kind !== 'craft' || !step.upgradeItemHrid || !(step.actions > 0)) return true;
-    return (dataManager.getInventory?.() || []).some(
-        (item) =>
-            item.itemHrid === step.upgradeItemHrid &&
-            item.itemLocationHrid === '/item_locations/inventory' &&
-            item.count > 0
-    );
+    const levels = bagLevels(step.upgradeItemHrid);
+    return levels.length > 0 && (levels[0] === 0 || !queueWillMake(step.upgradeItemHrid));
+}
+
+/** The name of a step's upgrade item */
+function upgradeName(step) {
+    return dataManager.getItemDetails?.(step.upgradeItemHrid)?.name || step.upgradeItemHrid.split('/').pop();
+}
+
+/**
+ * What a step opened with only an enhanced copy held asks of the player; '' once a plain copy is there.
+ * @param {Object} step
+ * @returns {string}
+ */
+function pickLine(step) {
+    if (!step.needsPick || step.done) return '';
+    const [level] = bagLevels(step.upgradeItemHrid);
+    return level > 0 ? `Pick your +${level} ${upgradeName(step)} in the game, it is not picked by itself. ` : '';
 }
 
 /**
@@ -363,11 +390,23 @@ function queueWillMake(itemHrid) {
  * @returns {string}
  */
 function waitingLine(step) {
-    const name = dataManager.getItemDetails?.(step.upgradeItemHrid)?.name || step.upgradeItemHrid.split('/').pop();
+    const name = upgradeName(step);
     if (upgradeHeld(step)) return `1 ${name} is ready`;
     return queueWillMake(step.upgradeItemHrid)
         ? `Waiting for 1 ${name}, still being made`
         : `Missing 1 ${name}: nothing queued will make it. Skip to go on`;
+}
+
+/**
+ * How many actions of a gathering spot give a count of an item, by its drop table (no bonuses, so never short).
+ * @returns {number} 0 when the table says nothing
+ */
+function gatherActions(actionHrid, itemHrid, count) {
+    const drops = dataManager.getInitClientData?.()?.actionDetailMap?.[actionHrid]?.dropTable || [];
+    const perAction = drops
+        .filter((drop) => drop.itemHrid === itemHrid)
+        .reduce((sum, drop) => sum + (drop.dropRate * (drop.minCount + drop.maxCount)) / 2, 0);
+    return perAction > 0 ? Math.ceil(count / perAction) : 0;
 }
 
 /**
@@ -383,11 +422,19 @@ function endlessGatherNote(step) {
     return endless ? ' ⚠ Queued with no count: set a count, or what follows waits behind it' : '';
 }
 
+/**
+ * The number on a step's line. A craft making one item an action shows what the count box gets, which held stock
+ * can put below the plan's demand.
+ */
+function shownCount(step) {
+    return step.kind === 'craft' && step.outputCount === 1 && step.actions > 0 ? step.actions : step.count;
+}
+
 /** Human wording for one step, e.g. `craft 40 Rough Leather`. */
 function stepLabel(step) {
     const verb = step.kind === 'craft' ? 'craft' : step.getVerb?.toLowerCase() || 'buy';
     const from = step.getVerb && step.where ? ` (${step.where})` : '';
-    const wording = `${verb} ${formatWithSeparator(step.count)} ${step.itemName}${from}`;
+    const wording = `${verb} ${formatWithSeparator(shownCount(step))} ${step.itemName}${from}`;
     // A caller's own label may say "buy": a step with a source is worded from the source
     const base = step.getVerb ? wording : step.label || wording;
     const warn = step.warn ? ` ⚠ ${step.warn}` : '';
@@ -725,6 +772,7 @@ class CraftingPlanWalk {
      * @private
      */
     _openCraft(step) {
+        step.needsPick = Boolean(step.upgradeItemHrid) && bagLevels(step.upgradeItemHrid)[0] !== 0;
         let opened = false;
         if (step.requiresItemHrid && step.alchemyType) {
             // Alchemy is one action for every item: the game's own item-menu handler opens it with the item
@@ -762,6 +810,8 @@ class CraftingPlanWalk {
         step.where = source.where;
         if (source.actionHrid && navigateToAction(source.actionHrid)) {
             step.sourceActionHrid = source.actionHrid;
+            step.actions = gatherActions(source.actionHrid, step.itemHrid, step.count);
+            this._prefillSoon(step);
             return true;
         }
         const from = source.where ? ` (${source.where})` : '';
@@ -916,7 +966,7 @@ class CraftingPlanWalk {
                 input = ready ? findActionInput(panel) : null;
             } else {
                 const panel = document.querySelector(GAME.SKILL_ACTION_DETAIL);
-                if (panel && resolveDetailPanel(panel)?.actionHrid === step.actionHrid) {
+                if (panel && resolveDetailPanel(panel)?.actionHrid === (step.actionHrid || step.sourceActionHrid)) {
                     input = findActionInput(panel);
                 }
             }
@@ -1007,6 +1057,8 @@ class CraftingPlanWalk {
         const isThisStep = (row) =>
             row?.actionHrid === step.actionHrid &&
             !this.queuedBefore.has(row.id) &&
+            // With only an enhanced copy held, a row for any other copy is one the game will not run
+            (!step.needsPick || this._usesHeldCopy(step, row)) &&
             // One alchemy action covers every item in the game, so the action
             // alone does not say this step was the one pressed.
             (!step.requiresItemHrid || parseItemHash(row.primaryItemHash).itemHrid === step.requiresItemHrid);
@@ -1014,6 +1066,17 @@ class CraftingPlanWalk {
         if (!added) {
             // What the queue will make may have changed
             if (step.waiting) this._render();
+            const unheld = rows.find(
+                (row) =>
+                    step.needsPick &&
+                    row?.actionHrid === step.actionHrid &&
+                    !this.queuedBefore.has(row.id) &&
+                    !this._usesHeldCopy(step, row)
+            );
+            if (unheld) {
+                step.warn = `That row uses no ${upgradeName(step)} you hold; remove it and pick yours`;
+                this._render();
+            }
             // A row for this action but another item is not this step's press; say what happened
             const other = rows.find(
                 (row) =>
@@ -1049,6 +1112,15 @@ class CraftingPlanWalk {
             }
         }
         this._finishStep(step);
+    }
+
+    /**
+     * Whether a queued row names an upgrade copy that is in the bag.
+     * @private
+     */
+    _usesHeldCopy(step, row) {
+        const { itemHrid, level } = parseItemHash(row.primaryItemHash);
+        return itemHrid === step.upgradeItemHrid && bagLevels(itemHrid).includes(level);
     }
 
     /**
@@ -1302,6 +1374,7 @@ class CraftingPlanWalk {
         button.textContent = text;
         styleGameButton(button, 'quiet', true);
         button.style.flexShrink = '0';
+        if (hasCoarsePointer()) button.style.minHeight = '32px';
         button.addEventListener('click', onClick);
         return button;
     }
@@ -1342,8 +1415,8 @@ class CraftingPlanWalk {
         strip.querySelector('[data-role="label"]').textContent =
             `${step.lead ? `${step.lead} ` : ''}Step ${this.index + 1} of ${this.steps.length}: ` +
             (step.waiting && !step.done
-                ? `${waitingLine(step)} (then craft ${formatWithSeparator(step.count)} ${step.itemName})`
-                : stepLabel(step) + endlessGatherNote(step));
+                ? `${waitingLine(step)} (then craft ${formatWithSeparator(shownCount(step))} ${step.itemName})`
+                : pickLine(step) + stepLabel(step) + endlessGatherNote(step));
         strip.querySelector('[data-role="skip"]').hidden = false;
         strip.querySelector('[data-role="next"]').hidden = !(step.done || (step.waiting && upgradeHeld(step)));
         strip.querySelector('[data-role="stop"]').textContent = 'Stop';
