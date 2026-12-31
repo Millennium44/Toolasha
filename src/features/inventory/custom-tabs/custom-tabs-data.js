@@ -2206,12 +2206,17 @@ export function tabClaimPlan(tab, topTabPriority) {
  * @param {Object} config
  * @param {string} tabId
  * @param {boolean} topTabPriority
+ * @param {Map<string, string>} [owners] - Filled with each claimed item and the name of the first tab claiming it
  * @returns {Set<string>|null}
  */
-export function claimedBeforeTab(config, tabId, topTabPriority) {
+export function claimedBeforeTab(config, tabId, topTabPriority, owners) {
     const claimed = new Set();
     const add = (tab) => {
-        for (const hrid of tab.items) if (hrid !== LINEBREAK_HRID) claimed.add(hrid);
+        for (const hrid of tab.items) {
+            if (hrid === LINEBREAK_HRID) continue;
+            if (!claimed.has(hrid)) owners?.set(hrid, tab.name);
+            claimed.add(hrid);
+        }
     };
     const addAll = (tab) => {
         add(tab);

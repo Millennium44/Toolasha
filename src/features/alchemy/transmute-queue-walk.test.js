@@ -600,6 +600,110 @@ describe('the walk', () => {
         expect(text()).toContain('Queue is full — 1 item not queued: Star Gem');
     });
 
+    const header = (value) => (document.querySelector('.Header_queue__x div').textContent = value);
+    const queueRow = async (rows) => {
+        press('queue');
+        await vi.advanceTimersByTimeAsync(0);
+        state.actions = rows;
+        emitWs('actions_updated', { endCharacterActions: rows });
+    };
+    /** With rounds on, queue both first rounds so the step on screen is Crystal Shard's second */
+    const reachRound = async () => {
+        state.settings.inventoryTabs_alchemyQueueRepeat = true;
+        state.characterData = { characterInfo: { actionQueueCap: 3 } };
+        await startWalk();
+        await queueRow([row(1, CRYSTAL)]);
+        press('queue');
+        await vi.advanceTimersByTimeAsync(600);
+        await queueRow([row(1, CRYSTAL), row(2, GEM)]);
+        press('queue');
+        await vi.advanceTimersByTimeAsync(600);
+    };
+    const fullAtStart = (rows) => async () => {
+        header('Queued Actions (3/3)');
+        state.actions = rows;
+        await startWalk([CRYSTAL, GEM]);
+    };
+
+    test.each([
+        [
+            'reopened while full: an item with a row is not named',
+            fullAtStart([row(1, CRYSTAL)]),
+            { message: 'Queue is full — 1 item not queued: Star Gem' },
+        ],
+        ['reopened while full, all queued', fullAtStart([row(1, CRYSTAL), row(2, GEM)]), { message: 'Queue is full.' }],
+        [
+            'full before a further round',
+            async () => {
+                await reachRound();
+                // The queue has shrunk to the two rows already in it
+                state.characterData = { characterInfo: { actionQueueCap: 2 } };
+                press('queue');
+            },
+            { message: 'Queue is full.\n1 repeat round did not fit: Crystal Shard' },
+        ],
+        [
+            'stopped before a further round',
+            async () => {
+                await reachRound();
+                press('stop');
+            },
+            { message: 'Stopped — queued 2.\n1 repeat round left: Crystal Shard' },
+        ],
+        [
+            'stopped with an item that already has a row',
+            async () => {
+                state.actions = [row(1, GEM)];
+                await startWalk([CRYSTAL, GEM]);
+                press('stop');
+            },
+            { message: 'Stopped — queued 0; not queued: Crystal Shard' },
+        ],
+        [
+            'done, all skipped, one item not held',
+            async () => {
+                state.inventory = state.inventory.filter((item) => item.itemHrid !== GEM);
+                await startWalk([CRYSTAL, CHEESE, GEM]);
+                press('skip');
+            },
+            {
+                message: 'Done — queued 0, skipped 2.',
+                skipped: ['Skipped Cheese: has no alchemy action', 'Skipped Crystal Shard'],
+                fold: '▸ 1 marked item not in your inventory',
+                names: 'Star Gem',
+            },
+        ],
+        [
+            'done, one item shown in another tab',
+            async () => {
+                const elsewhere = [
+                    { entry: GEM, tabName: 'Test Tab 1' },
+                    { entry: CHEESE, tabName: 'Test Tab 1' },
+                ];
+                walk.start({ tabName: 'Transmute', entries: [CRYSTAL], elsewhere });
+                await vi.advanceTimersByTimeAsync(600);
+                press('skip');
+            },
+            {
+                message: 'Done — queued 0, skipped 1.',
+                skipped: ['Skipped Crystal Shard'],
+                fold: '▸ 1 item shown in another tab',
+                names: 'Star Gem: shown in Test Tab 1',
+            },
+        ],
+    ])('the ending says exactly what happened: %s', async (_label, run, expected) => {
+        await run();
+        const all = (role) => [...walkPanel().querySelectorAll(`[data-role="${role}"]`)].map((el) => el.textContent);
+        expect(walk.active).toBe(false);
+        expect(all('status')).toEqual([expected.message]);
+        expect(all('skipped')).toEqual(expected.skipped || []);
+        const fold = walkPanel().querySelector('[data-role="missing-toggle"]');
+        expect(fold.hidden ? undefined : fold.textContent).toBe(expected.fold);
+        if (!expected.fold) return;
+        fold.click();
+        expect(all('missing-names')).toEqual([expected.names]);
+    });
+
     test('no new row in time says the game did not queue it; a late row then counts without a second press', async () => {
         await startWalk();
         press('queue');
@@ -658,7 +762,7 @@ describe('the walk', () => {
         press('stop');
         expect(walk.active).toBe(false);
         expect(text()).toContain('Stopped — queued 0; not queued: Star Gem');
-        expect(text()).toContain('Skipped Crystal Shard: skipped');
+        expect(text()).toContain('Skipped Crystal Shard');
         press('stop');
         expect(walkPanel()).toBeNull();
     });

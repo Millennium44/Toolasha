@@ -151,6 +151,7 @@ describe('Queue alchemy header button', () => {
             expect(state.walk.start).toHaveBeenCalledWith({
                 tabName: 'TX',
                 entries: ['/items/book', '/items/crystal_shard'],
+                elsewhere: expect.arrayContaining([{ entry: '/items/cheese', tabName: config.tabs[0].name }]),
             });
             expect(shownTabEntries(config, tx)).toEqual(['/items/book', '/items/crystal_shard']);
         });

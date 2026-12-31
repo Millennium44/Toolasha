@@ -76,6 +76,7 @@ import {
     findTab,
     getAssignedItemSet,
     shownTabEntries,
+    claimedBeforeTab,
     tabClaimPlan,
     addLoadoutBinding,
     syncLoadoutBinding,
@@ -3803,7 +3804,17 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
             const entries = shownTabEntries(this._config, tab, {
                 topTabPriority: config.getSetting('inventoryTabs_topTabPriority'),
             });
-            const result = walk?.start({ tabName: tab.name, entries: this._asShown(tab, entries).entries });
+            // What another tab shows instead, so the walk can say where it went
+            const owners = new Map();
+            claimedBeforeTab(this._config, tab.id, config.getSetting('inventoryTabs_topTabPriority'), owners);
+            const elsewhere = tab.items
+                .filter((entry) => owners.has(entry))
+                .map((entry) => ({ entry, tabName: owners.get(entry) }));
+            const result = walk?.start({
+                tabName: tab.name,
+                entries: this._asShown(tab, entries).entries,
+                ...(elsewhere.length && { elsewhere }),
+            });
             if (result && !result.started && !result.shown && result.message) {
                 button.textContent = result.message;
                 setTimeout(() => {

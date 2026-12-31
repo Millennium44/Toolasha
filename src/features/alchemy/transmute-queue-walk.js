@@ -380,6 +380,8 @@ class TransmuteQueueWalk {
         this.steps = [];
         this.index = 0;
         this.skipped = [];
+        /** Items that would be steps but that another tab shows: {name, tabName} */
+        this.elsewhere = [];
         /** Whether the names of the items not in the inventory are unfolded */
         this.missingOpen = false;
         /** "Queue again what comes back", read at start and changed only by the panel's tick */
@@ -427,11 +429,11 @@ class TransmuteQueueWalk {
      * @param {{tabName: string, entries: Array<string>, order?: 'given'}} params - `order: 'given'`: this walk queues
      *   the items in the order of `entries`, leaving the saved order choice as it is; the panel's Order control shows
      *   it and can switch away. A catalyst still in use is queued after its users all the same. Any other value is
-     *   ignored.
+     *   ignored. `elsewhere`: this tab's entries that another tab shows instead ({entry, tabName}), only named.
      * @returns {{started: boolean, shown?: boolean, message: string}} `shown`: the walk's panel says why it did not
      *   start, so the caller need not
      */
-    start({ tabName = '', entries = [], order } = {}) {
+    start({ tabName = '', entries = [], order, elsewhere = [] } = {}) {
         if (this.active) return { started: false, message: 'An alchemy walk is already running.' };
         if (craftingPlanWalk?.active) {
             return { started: false, message: 'Finish or stop the crafting walk first.' };
@@ -453,6 +455,7 @@ class TransmuteQueueWalk {
         this.skipped = [...skipped];
         this.repeat = config.getSettingValue(REPEAT_SETTING, true) !== false;
         this.marked = this._markedItems(items, skipped);
+        this.elsewhere = this._shownElsewhere(elsewhere);
         for (const [tabIndex, item] of items.entries()) {
             // An action the character's level cannot run is not offered; the item is skipped when none is left
             const reasons = [];
@@ -501,6 +504,19 @@ class TransmuteQueueWalk {
         return [...items, ...away]
             .map(({ hrid, name, actions }) => ({ hrid, name, actions: usable(hrid, actions) }))
             .filter((item) => item.actions.length > 0);
+    }
+
+    /**
+     * Of the entries another tab shows, those that would have been steps here: held, with an action that can run.
+     * @private
+     */
+    _shownElsewhere(elsewhere) {
+        const tabOf = new Map(elsewhere.map(({ entry, tabName }) => [entry, tabName]));
+        return [...tabOf].flatMap(([entry, tabName]) =>
+            classifyTransmuteEntries([entry])
+                .items.filter((item) => item.actions.some((type) => !this._actionBlock(type, item.hrid)))
+                .map((item) => ({ name: item.name, tabName }))
+        );
     }
 
     /**
@@ -1684,7 +1700,7 @@ class TransmuteQueueWalk {
         const step = this.currentStep();
         if (!step) return;
         this.declined.add(step.hrid);
-        this._skip(step, 'skipped');
+        this._skip(step, 'skipped', 'player');
     }
 
     /** The player's Stop. */
@@ -1701,9 +1717,9 @@ class TransmuteQueueWalk {
     }
 
     /** @private */
-    _skip(step, reason) {
+    _skip(step, reason, code) {
         step.status = 'skipped';
-        this.skipped.push({ hrid: step.hrid, name: stepName(step), reason });
+        this.skipped.push({ hrid: step.hrid, name: stepName(step), reason, code });
         this._requeue(this.index + 1);
         this._beginStep(this.index + 1);
     }
@@ -1848,18 +1864,57 @@ class TransmuteQueueWalk {
         this.pause = null;
         this.ending = how;
         const left = this.steps.slice(this.index).filter((step) => step.status === 'pending');
-        const names = (list) => list.map(stepName).join(', ');
         if (how === 'switched') {
             this.message = 'Character switched — the walk ended.';
         } else if (how === 'full') {
-            this.message = `Queue is full — ${left.length} item${left.length === 1 ? '' : 's'} not queued: ${names(left)}`;
+            const { names, rounds } = this._unqueued(left);
+            const items = `${names.length} item${names.length === 1 ? '' : 's'}`;
+            const head = names.length ? `Queue is full — ${items} not queued: ${names.join(', ')}` : 'Queue is full.';
+            this.message = head + this._roundsLine(rounds, 'did not fit');
         } else if (how === 'stopped') {
-            this.message =
-                `Stopped — queued ${this.queued.length}` + (left.length ? `; not queued: ${names(left)}` : '.');
+            const { names, rounds } = this._unqueued(left);
+            const tail = names.length ? `; not queued: ${names.join(', ')}` : '.';
+            this.message = `Stopped — queued ${this.queued.length}${tail}` + this._roundsLine(rounds, 'left');
         } else {
-            this.message = `Done — queued ${this.queued.length}, skipped ${this._leftOut().length}.`;
+            this.message = `Done — queued ${this.queued.length}, skipped ${this._skippedLines().length}.`;
         }
         this._render();
+    }
+
+    /**
+     * What an early end leaves behind: the items with no row in the queue, and the further rounds of items that have
+     * one. A first round of an item already in the queue is in neither, as the walk would have skipped it.
+     * @private
+     */
+    _unqueued(left) {
+        const actions = new Set(ALCHEMY_ACTION_TYPES.map(alchemyActionHrid));
+        // Rows this walk queued count too: one that has since run out was still queued
+        const inQueue = new Set(this.queued.map((item) => item.hrid));
+        for (const row of dataManager.getCurrentActions?.() || []) {
+            if (!actions.has(row?.actionHrid)) continue;
+            const { itemHrid, level } = parseItemHash(row.primaryItemHash);
+            if (!(level > 0)) inQueue.add(itemHrid);
+        }
+        const names = new Map();
+        const rounds = new Map();
+        for (const step of left) {
+            if (!inQueue.has(step.hrid)) names.set(step.hrid, step.name);
+            else if (step.extra) rounds.set(step.name, (rounds.get(step.name) || 0) + 1);
+        }
+        return { names: [...names.values()], rounds };
+    }
+
+    /** "2 repeat rounds did not fit: A, B ×2" on its own line, or nothing @private */
+    _roundsLine(rounds, what) {
+        const total = [...rounds.values()].reduce((sum, count) => sum + count, 0);
+        if (!total) return '';
+        const names = [...rounds].map(([name, count]) => (count > 1 ? `${name} ×${count}` : name));
+        return `\n${total} repeat round${total === 1 ? '' : 's'} ${what}: ${names.join(', ')}`;
+    }
+
+    /** The skipped entries that get a line each; the ones not in the inventory fold away instead @private */
+    _skippedLines() {
+        return this._leftOut().filter((item) => item.code !== 'missing');
     }
 
     /* ---------- Panel ---------- */
@@ -2004,7 +2059,7 @@ class TransmuteQueueWalk {
                 lines.push(again);
             }
         } else if (this.message) {
-            line(this.message, 'status');
+            line(this.message, 'status').style.whiteSpace = 'pre-line';
         }
         if (this.queued.length && !this.active) {
             line(
@@ -2096,7 +2151,9 @@ class TransmuteQueueWalk {
         const missing = list.filter((item) => item.code === 'missing');
         // Marked items with none held that are expected back, the most first
         const back = this.collapsed ? [] : [...this.comingBack].sort((a, b) => b[1] - a[1]);
-        footer.style.display = list.length || back.length ? 'block' : 'none';
+        const elsewhere = this.collapsed ? [] : this.elsewhere;
+        const shows = list.length || back.length || elsewhere.length;
+        footer.style.display = shows ? 'block' : 'none';
         const coming = footer.querySelector('[data-role="coming-back"]');
         coming.hidden = !back.length;
         const shown = back.slice(0, COMING_NAMES).map(([hrid]) => this.marked.find((item) => item.hrid === hrid).name);
@@ -2105,36 +2162,41 @@ class TransmuteQueueWalk {
             ? `Should come back, but you have none to queue: ${shown.join(', ')}${more}`
             : '';
         footer.querySelector('[data-role="skipped-lines"]').replaceChildren(
-            ...list
-                .filter((item) => item.code !== 'missing')
-                .map((item) => {
-                    const el = document.createElement('div');
-                    el.dataset.role = 'skipped';
-                    el.textContent = `Skipped ${item.name}: ${item.reason}`;
-                    el.style.color = GAME_COLORS.textDim;
-                    return el;
-                })
+            ...(this.collapsed ? [] : this._skippedLines()).map((item) => {
+                const el = document.createElement('div');
+                el.dataset.role = 'skipped';
+                const why = item.code === 'player' ? '' : `: ${item.reason}`;
+                el.textContent = `Skipped ${item.name}${why}`;
+                el.style.color = GAME_COLORS.textDim;
+                return el;
+            })
         );
         const fold = footer.querySelector('[data-role="missing-toggle"]');
         const names = footer.querySelector('[data-role="missing-names"]');
-        const open = this.missingOpen && missing.length > 0;
+        const folded = missing.length + elsewhere.length;
+        const open = this.missingOpen && folded > 0;
         const items = missing.length === 1 ? '1 marked item' : `${missing.length} marked items`;
         const nameOf = ({ hrid, name }) => {
             const count = this.comingBack.get(hrid);
             return count ? `${name} (about ${formatWithSeparator(roundAbout(count))} back)` : name;
         };
-        fold.hidden = !missing.length;
-        fold.textContent = missing.length ? `${open ? '▾' : '▸'} ${items} not in your inventory` : '';
+        const away = `${elsewhere.length} in another tab`;
+        const summary = !missing.length
+            ? `${elsewhere.length} item${elsewhere.length === 1 ? '' : 's'} shown in another tab`
+            : `${items} not in your inventory${elsewhere.length ? `, ${away}` : ''}`;
+        fold.hidden = !folded;
+        fold.textContent = folded ? `${open ? '▾' : '▸'} ${summary}` : '';
         fold.setAttribute('aria-expanded', String(open));
         names.hidden = !open;
         const expected = (item) => this.comingBack.get(item.hrid) || 0;
-        names.textContent = open
-            ? [...missing]
-                  .sort((a, b) => expected(b) - expected(a))
-                  .map(nameOf)
-                  .join(', ')
-            : '';
-        if (!list.length && !back.length) return;
+        const missingNames = [...missing]
+            .sort((a, b) => expected(b) - expected(a))
+            .map(nameOf)
+            .join(', ');
+        const lines = [missingNames, ...elsewhere.map((item) => `${item.name}: shown in ${item.tabName}`)];
+        names.style.whiteSpace = 'pre-line';
+        names.textContent = open ? lines.filter(Boolean).join('\n') : '';
+        if (!shows) return;
         // A long list scrolls in the room left under the buttons instead of running off the screen
         const room = (window.innerHeight || 0) - footer.getBoundingClientRect().top - 16;
         footer.style.maxHeight = `${Math.max(64, Math.round(room))}px`;
