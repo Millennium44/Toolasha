@@ -12,15 +12,19 @@ import storage from '../../core/storage.js';
 import assetManifest from '../../utils/asset-manifest.js';
 import { registerCommand, unregisterCommand } from '../../utils/command-registry.js';
 import { formatKMB, formatWithSeparator, timeReadable } from '../../utils/formatters.js';
-import { GAME_COLORS, setButtonVariant, styleGameButton } from '../../utils/game-look.js';
+import { GAME_COLORS, GAME_FRAME, setButtonVariant, styleGameButton } from '../../utils/game-look.js';
 import { ensureReservationsLoaded, onReservationsChanged } from '../../utils/inventory-reservations.js';
 import { navigateToAction } from '../../utils/item-navigation.js';
 import { hasCoarsePointer, isMobileMode } from '../../utils/mobile.js';
 import { clampPanelToViewport } from '../../utils/panel-geometry.js';
 import { createPanel, panelNote } from '../../utils/simple-panel.js';
 import { buildCraftPlan } from './craft-plan.js';
+import { startPlanButtons } from './craft-planner-buttons.js';
+import { startCraftWalk, stopCraftWalk, walkableSteps } from './craft-planner-walk.js';
 import {
     addTarget,
+    addTargetOnce,
+    asksSame,
     changeCraftTargets,
     CRAFT_TARGETS_KEY,
     loadCraftTargets,
@@ -114,6 +118,8 @@ const craftPlanner = {
     mode: 'more',
     /** Targets whose done mark is being written */
     marking: new Set(),
+    /** Targets a "Plan" press is still saving, by character and what they ask for */
+    adding: new Set(),
 
     initialize() {
         if (this.panel || !config.getSetting(CRAFT_PLANNER_SETTING)) return;
@@ -167,10 +173,12 @@ const craftPlanner = {
             document.addEventListener(event, released, true);
             this.offs.push(() => document.removeEventListener(event, released, true));
         }
+        this.offs.push(startPlanButtons((ask) => this.planTarget(ask)));
     },
 
     disable() {
         unregisterCommand(COMMAND_NAME);
+        stopCraftWalk();
         for (const off of this.offs) off?.();
         this.offs = [];
         this.panel?.destroy();
@@ -195,6 +203,9 @@ const craftPlanner = {
         this.pressing = false;
         this.lastBuilt = 0;
         this.planEl = null;
+        this.loading = null;
+        /** The target a "Plan" press brought up, marked in the list */
+        this.shownId = null;
     },
 
     /** Fetched on the first draw, so a window never opened asks for nothing */
@@ -302,6 +313,89 @@ const craftPlanner = {
         this.panel?.render();
     },
 
+    /**
+     * A "Plan" button on a game page: open the window on a target for what is there, adding one unless it is saved
+     * already.
+     * @param {Object} ask - `{type: 'item', itemHrid, count}` or `{type: 'house', roomHrid, targetLevel}`
+     */
+    async planTarget(ask) {
+        if (!this.panel) return;
+        const who = dataManager.getCurrentCharacterId();
+        // What is held now, before anything is waited for
+        const inventory = ask.type === 'item' ? dataManager.getInventory() : null;
+        const fields = inventory
+            ? { ...ask, mode: 'more', start: unenhancedHeld(inventory, { worn: true }).get(ask.itemHrid) || 0 }
+            : { ...ask };
+        this.panel.show();
+        this.panel.expand();
+        this.panel.render();
+        clampPanelToViewport(this.panel.panel);
+        const generation = this.generation;
+        const stale = () => generation !== this.generation || who !== dataManager.getCurrentCharacterId();
+        await this.loading;
+        if (stale() || this.loadState !== 'loaded') return;
+
+        const saved = () => this._targets().find((target) => asksSame(target, ask));
+        const key = `${who}|${ask.type}|${ask.itemHrid || `${ask.roomHrid}:${ask.targetLevel}`}`;
+        if (!saved()) {
+            if (this.adding.has(key)) return;
+            if (ask.type === 'item' && !inventory) {
+                this.message = 'Your bag is not loaded yet. Try again in a moment.';
+                this.panel.render();
+                return;
+            }
+            const target = newTarget(fields);
+            this.adding.add(key);
+            try {
+                await this._change(addTargetOnce(target), target);
+            } finally {
+                this.adding.delete(key);
+            }
+            if (stale()) return;
+        }
+        this.shownId = saved()?.id || null;
+        this.targetsOpen = true;
+        this.panel.render();
+        this.panel.panel
+            ?.querySelector(`[data-craft-target="${this.shownId}"]`)
+            ?.scrollIntoView?.({ block: 'nearest' });
+    },
+
+    /** The walk button's press: walk what the saved targets can queue now */
+    _startWalk() {
+        const who = dataManager.getCurrentCharacterId();
+        if (who !== this.owner) return;
+        const atPress = this._targets();
+        // The targets as the window holds them now; the ones at the press once it holds none for this character
+        const targets = () => (this.owner === who && this.loadState === 'loaded' ? this._targets() : atPress);
+        if (!startCraftWalk(targets)) {
+            this._touch(0);
+            return;
+        }
+        // A phone's window covers the action the walk opens
+        if (isMobileMode()) this.panel?.hide({ remember: false });
+    },
+
+    /** The bottom bar: the walk button, or why there is nothing to walk */
+    _buildWalkBar(plan) {
+        const count = walkableSteps(plan).length;
+        const bar = el('div', {
+            display: 'flex',
+            position: 'sticky',
+            bottom: '0',
+            paddingTop: '4px',
+            background: GAME_FRAME.background,
+        });
+        let label = `▶ Walk what can start (${count})`;
+        if (!count) label = plan.steps.length ? 'Nothing can start yet' : 'Nothing to craft';
+        const walk = button(label, () => this._startWalk(), { variant: count ? 'primary' : 'quiet', key: 'walk' });
+        walk.style.flex = '1 1 auto';
+        walk.disabled = !count;
+        if (!count) walk.style.opacity = '0.5';
+        bar.appendChild(walk);
+        return bar;
+    },
+
     _unsaved(characterId) {
         if (!this.unsavedBy.has(characterId)) this.unsavedBy.set(characterId, new Map());
         return this.unsavedBy.get(characterId);
@@ -332,7 +426,7 @@ const craftPlanner = {
             this._reset();
             this.owner = who;
         }
-        if (this.loadState === 'none') this._load();
+        if (this.loadState === 'none') this.loading = this._load();
         if (this.loadState === 'loading') {
             body.appendChild(panelNote('Loading your targets...'));
             return;
@@ -564,6 +658,7 @@ const craftPlanner = {
         else if (!plan.ready) box.appendChild(panelNote('Waiting for game data...'));
         else {
             this._buildLists(box, plan);
+            box.appendChild(this._buildWalkBar(plan));
             this._settle(targets, plan);
         }
         return box;
@@ -616,6 +711,7 @@ const craftPlanner = {
         targets.forEach((target, index) => {
             const row = el('div', { display: 'flex', flexWrap: 'wrap', gap: '4px', alignItems: 'center' });
             row.dataset.craftTarget = target.id;
+            if (target.id === this.shownId) row.style.outline = `1px solid ${GAME_COLORS.text}`;
             let label;
             if (target.type === 'item') {
                 const name = gameData.itemDetailMap[target.itemHrid]?.name || 'Unknown item';

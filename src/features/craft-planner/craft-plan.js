@@ -425,16 +425,19 @@ function leavesFirst(steps) {
  * @param {Array<Object>} targets - In priority order: `{type: 'item', itemHrid, count}` (that many more),
  *   `{type: 'house', roomHrid, targetLevel}` or `{type: 'shrine', needs: [{itemHrid, count}]}`
  * @param {Object|null} [state] - From {@link readCraftPlanState}; read now when left out
+ * @param {{skip?: Set<string>}} [options] - `skip`: action hrids that will not be queued, so their steps can queue
+ *   nothing and no later step counts on them
  * @returns {Object} `ready` (false while the game is not loaded), `targets` (`done`: nothing asked; `covered`:
  *   nothing left to gather or obtain), `gather`, `steps`, `other`, `unknown` and `endless`. A step's `startable` is
  *   the crafts whose parts are all in the bag; `queueable` also counts materials that queued rows and earlier steps
- *   will have made, but not an upgrade item that is not held yet
+ *   will have made, but not an upgrade item that is not held yet; `waitsFor` names the parts that keep it from
+ *   queueing even one craft
  */
-export function buildCraftPlan(targets, state) {
-    return withSharedActionContexts(() => plan(targets, state === undefined ? readCraftPlanState() : state));
+export function buildCraftPlan(targets, state, { skip = new Set() } = {}) {
+    return withSharedActionContexts(() => plan(targets, state === undefined ? readCraftPlanState() : state, skip));
 }
 
-function plan(targets, state) {
+function plan(targets, state, skip) {
     const empty = { ready: false, targets: [], gather: [], steps: [], other: [], unknown: [], endless: [] };
     if (!state) return empty;
     const { gameData } = state;
@@ -659,7 +662,10 @@ function plan(targets, state) {
         const startable = blocked ? 0 : craftsFrom((hrid) => startStock.get(hrid) || 0);
         // The game ties an upgrade item to the row as it is queued: it must be in the bag already
         const upgradeHeld = upgrade ? queueStock.get(upgrade) || 0 : step.crafts;
-        const queueable = blocked ? 0 : Math.min(craftsFrom(later), upgradeHeld);
+        const queueable = blocked || skip.has(step.actionHrid) ? 0 : Math.min(craftsFrom(later), upgradeHeld);
+        const waitsFor = [...perCraft]
+            .filter(([hrid, units]) => units > (hrid === upgrade ? queueStock.get(hrid) || 0 : later(hrid)))
+            .map(([hrid]) => hrid);
         for (const [hrid, units] of perCraft) {
             startStock.set(hrid, (startStock.get(hrid) || 0) - units * startable);
             // Materials come from what is on its way first; the upgrade unit can only be a held one
@@ -677,6 +683,7 @@ function plan(targets, state) {
             output: step.output,
             startable,
             queueable,
+            waitsFor,
             level: blocked ? levelNeeded(action, check) : null,
             levelUnknown: check.status === 'unknown',
             artisanUnknown: bonuses.get(action.type) === null,

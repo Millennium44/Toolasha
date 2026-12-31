@@ -122,6 +122,24 @@ export const addTarget = (target) => (record) => {
     record.targets[target.id] = { ...target, pos, posAt: target.addedAt };
 };
 
+/**
+ * Whether a saved target already asks for what a new one would: an open "more" of the item, or the room to that level
+ * or higher.
+ * @param {Object} target - Saved
+ * @param {Object} ask - `{type: 'item', itemHrid}` or `{type: 'house', roomHrid, targetLevel}`
+ * @returns {boolean}
+ */
+export function asksSame(target, ask) {
+    if (target?.type !== ask.type) return false;
+    if (ask.type === 'house') return target.roomHrid === ask.roomHrid && target.targetLevel >= ask.targetLevel;
+    return target.itemHrid === ask.itemHrid && target.mode === 'more' && !target.doneAt;
+}
+
+/** Edit: {@link addTarget}, unless what is stored asks the same already */
+export const addTargetOnce = (target) => (record) => {
+    if (!Object.values(record.targets).some((entry) => asksSame(entry, target))) addTarget(target)(record);
+};
+
 /** Edit: remove a target for good */
 export const removeTarget = (id) => (record) => {
     record.removed[id] = stampAfter([record.targets[id]?.addedAt, record.targets[id]?.posAt]);

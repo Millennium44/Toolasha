@@ -5154,7 +5154,8 @@ export const settingsGroups = {
                 default: true,
                 help:
                     'A window (Ctrl+K → Craft Planner) where you save items and house rooms as targets and see what to ' +
-                    'gather, what to craft in order and what else is needed, from your bag and queue. No prices.',
+                    'gather, what to craft in order and what else is needed, from your bag and queue. No prices. It walks ' +
+                    'the crafts that can start, and adds Plan buttons to craft pages and house rooms.',
             },
             ironCowFarm: {
                 // Display name is "Iron Bell Farming"; the setting id is kept as

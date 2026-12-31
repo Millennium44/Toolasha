@@ -501,11 +501,14 @@ class CraftingPlanWalk {
      * @param {Array<Object>} steps - From {@link buildWalkSteps}
      * @param {Object} [options]
      * @param {string} [options.finalNote] - Said at the end of the walk (for example rows waiting behind one that never ends)
+     * @param {(visited: Array<Object>) => Array<Object>} [options.replan] - The steps to follow the ones visited so
+     *   far, asked for when a step is queued or skipped; each visited step must be left out
+     * @param {(steps: Array<Object>, warn: string) => string} [options.endLine] - The end line, in place of the walk's own
      * @param {string} [starter] - Who started it. Crafting Plan's own surfaces take the default; the Iron Cow
      *   queue walk passes its own name, so turning Crafting Plan off does not end its walk
      * @returns {boolean} Whether a walk started
      */
-    start(steps, starter = CRAFTING_PLAN_STARTER, { finalNote = '' } = {}) {
+    start(steps, starter = CRAFTING_PLAN_STARTER, { finalNote = '', replan = null, endLine = null } = {}) {
         if (!Array.isArray(steps) || steps.length === 0) return false;
         if (this.refuseStart()) return false;
         // Someone wants this walk running: a deferred disable no longer applies
@@ -521,6 +524,8 @@ class CraftingPlanWalk {
         this.starter = starter;
         this.steps = steps;
         this.finalNote = finalNote;
+        this.replan = replan;
+        this.endLine = endLine;
         this.index = 0;
         this.active = true;
         this.message = '';
@@ -536,6 +541,7 @@ class CraftingPlanWalk {
      * @private
      */
     _endMessage(warn) {
+        if (this.endLine) return this.endLine(this.steps, warn);
         const names = [
             ...new Set(this.steps.filter((step) => step.skipped).map((step) => step.shortName || step.itemName)),
         ];
@@ -583,6 +589,8 @@ class CraftingPlanWalk {
         this._fillCleanup?.();
         this._fillCleanup = null;
         this.finalNote = '';
+        this.replan = null;
+        this.endLine = null;
         this.message = message;
         // The hook belonged to the walk that just ended; see its own comment
         this._stepHook = null;
@@ -932,6 +940,8 @@ class CraftingPlanWalk {
                     'queue is short. Walk it again to queue the rest';
             }
         }
+        // What the server kept, for a caller's end line: null for a row with no count
+        step.queuedCount = added.hasMaxCount ? Number(added.maxCount) : null;
         this._finishStep(step);
     }
 
@@ -949,6 +959,7 @@ class CraftingPlanWalk {
         this._fillCleanup?.();
         this._fillCleanup = null;
         this._clearHighlight();
+        this._replanRest();
         if (this.index >= this.steps.length - 1) {
             this.stop(this._endMessage(step.warn));
             return;
@@ -986,12 +997,29 @@ class CraftingPlanWalk {
         this.timerRegistry.clearAll();
         this._fillCleanup?.();
         this._fillCleanup = null;
+        this._replanRest();
         this.index += 1;
         if (this.index >= this.steps.length) {
             this.stop(this._endMessage(''));
             return;
         }
         this._runStep();
+    }
+
+    /**
+     * Replace the steps after the current one with the caller's fresh ones, when it gave a way to make them. A
+     * failure leaves none: an old count is not offered.
+     * @private
+     */
+    _replanRest() {
+        if (!this.replan) return;
+        let rest = [];
+        try {
+            rest = this.replan(this.steps.slice(0, this.index + 1));
+        } catch (error) {
+            console.error('[CraftingPlanWalk] The remaining steps could not be worked out:', error);
+        }
+        this.steps.splice(this.index + 1, Infinity, ...rest);
     }
 
     /**
