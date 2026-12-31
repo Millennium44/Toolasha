@@ -328,6 +328,17 @@ describe('saved targets', () => {
         expect(mergeCraftTargets(list, null).targets.a).toMatchObject({ count: 3, reached: 20 });
     });
 
+    it('takes no done mark worked out for a number changed since, lower or higher', () => {
+        // "10 more" and "5 more" with ten held; another tab lowers the first to 5 before its mark is written
+        const list = record(addTarget(fresh('a', 0)), addTarget(fresh('b', 0)));
+        setAmount('a', 5)(list);
+        markDone('a', 10, 10)(list);
+        expect([list.targets.a.doneAt, list.targets.b.start]).toEqual([undefined, 0]);
+
+        markDone('a', 5, 5)(list);
+        expect([list.targets.a.doneOf, list.targets.b.start]).toEqual([5, 5]);
+    });
+
     // "5 more" from 10, finished on a build that writes no `doneOf`, then raised elsewhere: its merge overwrites the count
     it.each([50, 9])('opens a target an older build finished and another device raised to %i', (raised) => {
         const base = record(addTarget(fresh('a', 10)));

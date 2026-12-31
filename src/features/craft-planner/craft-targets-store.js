@@ -358,11 +358,13 @@ export const setCountTime = (on) => (record) => {
 const withStart = (target, start) => ({ ...target, start, startAt: stampAfter([target.startAt]) });
 
 /**
- * Edit: save that a "more" target was met, once. Nothing for one paused since, or raised past the `count` it was met at
+ * Edit: save that a "more" target was met, once. Nothing for one paused since, or whose number is no
+ * longer the `count` it was met at: `reached` belongs to that number, and the next build works it out again
  */
 export const markDone = (id, reached, count) => (record) => {
     const target = record.targets[id];
-    if (!target || target.doneAt || target.pause?.on || target.count > count) return;
+    if (!target || target.doneAt || target.pause?.on) return;
+    if (count !== undefined && target.count !== count) return;
     // Past every target that was already there, which is what tells them from ones added afterwards
     const doneAt = stampAfter(Object.values(record.targets).map((entry) => entry?.madeAt));
     record.targets[id] = { ...target, doneAt, reached, doneOf: target.count };
