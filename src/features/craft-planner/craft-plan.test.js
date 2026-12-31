@@ -761,12 +761,27 @@ describe('shrine targets', () => {
         expect(shorts(plan)).toEqual({});
     });
 
-    it('starts each color with tokens where ticked, else what can be gathered, else crafted', () => {
-        // Gathering log beats milk (level 50, blocked) and gem (no source); only cheese makes purple
-        const state = shrineState({ current: 0, blocked: ['milking'] });
+    // Levels 1 and 2 cost 120 blue (180 logs, 2 milk or 120 gems) and 12 purple (3 cheese or 12 gems). Milk needs
+    // a level the player lacks, so cheese cannot be made from what they can gather
+    it.each([
+        ['something gathered; no craft with a part out of reach', {}, {}, { [BLUE]: item('log') }],
+        ['a craft of gathered parts', { blocked: [] }, {}, { [PURPLE]: item('cheese'), [BLUE]: item('milk') }],
+        ['an item held in enough copies', { bag: { gem: 120 } }, {}, { [BLUE]: item('gem'), [PURPLE]: item('gem') }],
+        ['a held item too few to cover', { bag: { gem: 11 } }, {}, { [BLUE]: item('log') }],
+        ['a held item a loadout names', { bag: { gem: 120 } }, { used: ['gem'] }, { [BLUE]: item('log') }],
+        ['tokens where ticked', {}, { tokens: [BLUE, PURPLE] }, { [BLUE]: 'tokens', [PURPLE]: 'tokens' }],
+    ])('starts with %s', (_name, holdings, { used = [], tokens = [] }, pays) => {
+        const state = shrineState({ current: 0, blocked: ['milking'], ...holdings });
+        state.inUse = () => new Set(used.map(item));
 
-        expect(defaultShrinePays(state, TEMPO, 2)).toEqual({ [BLUE]: item('log'), [PURPLE]: item('cheese') });
-        expect(defaultShrinePays(state, TEMPO, 2, new Set([BLUE]))[BLUE]).toBe('tokens');
-        expect(defaultShrinePays(shrineState({ blocked: ['cheesesmithing'] }), TEMPO, 2)[PURPLE]).toBeUndefined();
+        expect(defaultShrinePays(state, TEMPO, 2, new Set(tokens))).toEqual(pays);
+    });
+
+    it('says the level the guild has built when the target is above it', () => {
+        const state = shrineState();
+        state.shrine = () => ({ guild: 'ok', level: () => 1, built: () => 2 });
+        const [below, above] = buildCraftPlan([shrine(2), shrine(3)], state).targets;
+
+        expect([below.shrine.built, above.shrine.built]).toEqual([null, 2]);
     });
 });

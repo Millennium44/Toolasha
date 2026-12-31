@@ -18,6 +18,7 @@ const game = vi.hoisted(() => ({
     buffLevel: 0,
     buffsKnown: true,
     pays: {},
+    payError: false,
 }));
 
 vi.mock('../../core/data-manager.js', () => {
@@ -108,10 +109,10 @@ vi.mock('../../utils/inventory-reservations.js', () => ({
 vi.mock('./craft-plan.js', () => ({
     buildCraftPlan: (targets) => game.plan(targets),
     readCraftPlanState: () => ({}),
-    defaultShrinePays: (_state, _buffHrid, _level, tokens) => ({
-        ...game.pays,
-        ...Object.fromEntries([...tokens].map((c) => [c, 'tokens'])),
-    }),
+    defaultShrinePays: () => {
+        if (game.payError) throw new Error('unreadable');
+        return { ...game.pays };
+    },
 }));
 
 const { default: craftPlanner, craftPlannerHandoff } = await import('./craft-planner-ui.js');
@@ -186,6 +187,18 @@ describe('saved targets', () => {
         expect(merged.targets.c.type).toBe('from a newer build');
         expect(ids(mergeCraftTargets(merged, both))).toEqual(['b']);
         expect(mergeCraftTargets(other, one)).toEqual(merged);
+    });
+
+    it('keeps a restored pick over one the gist holds', () => {
+        const shrine = { id: 's', type: 'shrine', buffHrid: 'b', targetLevel: 2, addedAt: 1, pays: {} };
+        const backup = record(addTarget(shrine), setPick('s', 'blue', 'backup'));
+        vi.advanceTimersByTime(10);
+        const gist = record(addTarget(shrine), setPick('s', 'blue', 'later'));
+        vi.advanceTimersByTime(1000);
+
+        const restored = restampRestoredRecord('craftPlannerTargets_c1', backup);
+
+        expect(mergeCraftTargets(restored, gist).targets.s.pays).toEqual({ blue: 'backup' });
     });
 
     it('keeps the newest pick of each color from two devices', () => {
@@ -646,6 +659,79 @@ describe('the window', () => {
         expect(stored()).toHaveLength(1);
         expect(stored()[0].pays).toEqual({ [BLUE]: 'tokens' });
         delete window.Toolasha;
+    });
+
+    it('leaves nothing for the next press to lose after a pick', async () => {
+        game.plan = shrinePlan;
+        await open();
+        chooseShrine();
+        press('Add');
+        await settle();
+        const select = document.querySelector('[data-craft-target] select');
+        select.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+        expect(craftPlanner.pressing).toBe(false);
+
+        select.focus();
+        select.value = '/items/silk';
+        select.dispatchEvent(new Event('change'));
+        expect(document.activeElement).not.toBe(select);
+        await settle();
+
+        // A press elsewhere that takes the focus off the list keeps its button until it ends
+        const list = document.querySelector('[data-craft-target] select');
+        list.focus();
+        craftPlanner.stale = true;
+        const remove = document.querySelector('[data-craft-target] button[title="Remove"]');
+        remove.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+        list.blur();
+        await vi.advanceTimersByTimeAsync(5000);
+        expect(remove.isConnected).toBe(true);
+    });
+
+    it('saves a shrine target for the character of the press after a switch', async () => {
+        let answer;
+        window.Toolasha = {
+            Guild: { shrinePlanner: { tokenPicks: () => new Promise((resolve) => (answer = resolve)) } },
+        };
+        game.plan = shrinePlan;
+        game.pays = { [BLUE]: '/items/silk' };
+        await open();
+        chooseShrine();
+        press('Add');
+        await settle();
+
+        game.character = 'c2';
+        craftPlanner.panel.render();
+        await settle();
+        answer([BLUE]);
+        await settle();
+
+        // The other character's ticks are not this one's
+        expect(stored()[0].pays).toEqual({ [BLUE]: '/items/silk' });
+        expect(game.stored.has('craftPlannerTargets_c2')).toBe(false);
+        game.pays = {};
+        delete window.Toolasha;
+    });
+
+    it.each([
+        [
+            'the form',
+            () => {
+                chooseShrine();
+                press('Add');
+            },
+        ],
+        ['a "Plan" press', () => craftPlannerHandoff.plan('/guild_buffs/tempo_skilling', 1)],
+    ])('keeps a shrine target from %s whose picks cannot be worked out', async (_case, add) => {
+        vi.spyOn(console, 'error').mockImplementation(() => {});
+        game.payError = true;
+        game.plan = shrinePlan;
+        await open();
+        add();
+        await settle();
+
+        expect(stored()[0]).toMatchObject({ type: 'shrine', pays: {} });
+        game.payError = false;
     });
 
     it.each([

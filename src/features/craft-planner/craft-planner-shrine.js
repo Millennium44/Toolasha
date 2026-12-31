@@ -7,6 +7,7 @@
  */
 
 import dataManager from '../../core/data-manager.js';
+import { shrinePlanner } from '../../utils/bundle-bridge.js';
 import { maxGuildShrineLevel } from '../../utils/game-maximums.js';
 import { defaultTokenRate, exchangesFromClientData, isGuildTokenHrid } from '../guild/guild-token-value.js';
 
@@ -33,8 +34,11 @@ export const guildTokenHrid = (gameData) => Object.keys(gameData.itemDetailMap).
 
 /**
  * Whether the character has a guild and, for a buff, the level they have bought. The level is null until the game has
- * sent the buff levels: an unsent map says nothing, and 0 would bill every level again.
- * @returns {{guild: 'ok'|'none'|'unloaded', level: (buffHrid: string) => number|null}}
+ * sent the buff levels: an unsent map says nothing, and 0 would bill every level again. It is the level the shrine
+ * planner shows, which counts a buy the stored map has not caught up with. `built` is the level the guild has built
+ * a shrine to, null while no shrine's level has arrived (0 may only mean nothing has said).
+ * @returns {{guild: 'ok'|'none'|'unloaded', level: (buffHrid: string) => number|null,
+ *   built: (shrineHrid: string) => number|null}}
  */
 export function readShrineState() {
     const guild = dataManager.characterData?.guild;
@@ -43,8 +47,15 @@ export function readShrineState() {
     else if (guild === null || Object.keys(guild).length === 0) status = 'none';
     return {
         guild: status,
-        level: (buffHrid) =>
-            dataManager.isGuildBuffMapKnown() ? dataManager.getCharacterGuildBuffLevel(buffHrid) : null,
+        level: (buffHrid) => {
+            if (!dataManager.isGuildBuffMapKnown()) return null;
+            return shrinePlanner()?.level?.(buffHrid) ?? dataManager.getCharacterGuildBuffLevel(buffHrid);
+        },
+        built: (shrineHrid) => {
+            const buffs = Object.values(dataManager.getInitClientData()?.guildBuffDetailMap || {});
+            const known = buffs.some((buff) => dataManager.getGuildBuildingLevel(buff.shrineHrid) > 0);
+            return known ? dataManager.getGuildBuildingLevel(shrineHrid) : null;
+        },
     };
 }
 
@@ -107,7 +118,8 @@ export function convertingItems(gameData, creditHrid) {
  * @param {Object} state - `gameData`, and `shrine()` as {@link readShrineState}
  * @param {Object} shared - What the targets above leave: `planned` (buff → level asked for), `spare` (credits left over
  *   from their exchanges) and `draw(creditHrid, units)`, which takes held credits and answers how many it got
- * @returns {Object} `{reason}`, or `{roots, done, shrine: {colors}}` where a color with no `item` is unpaid
+ * @returns {Object} `{reason}`, or `{roots, done, shrine: {colors, built}}` where a color with no `item` is unpaid
+ *   and `built` is the guild's level of the shrine when the target is above it, else null
  */
 export function resolveShrine(target, state, { planned, spare, draw }) {
     const { gameData } = state;
@@ -141,5 +153,8 @@ export function resolveShrine(target, state, { planned, spare, draw }) {
         }
         colors.push({ creditHrid, owed, pick: pick || null, item: paid?.itemHrid || null });
     }
-    return { roots: [...roots], done: current >= target.targetLevel, shrine: { colors } };
+    const done = current >= target.targetLevel;
+    const level = shrine.built?.(buff.shrineHrid) ?? null;
+    const built = !done && level !== null && level < target.targetLevel ? level : null;
+    return { roots: [...roots], done, shrine: { colors, built } };
 }

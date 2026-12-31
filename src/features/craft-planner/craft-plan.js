@@ -264,6 +264,18 @@ function runQueue(gameData, actions, held) {
     return { coming, crafts, behind };
 }
 
+/** The items worn now or named by any saved loadout */
+function itemsInUse(worn) {
+    const used = new Set([...worn].filter(([, count]) => count > 0).map(([itemHrid]) => itemHrid));
+    for (const loadout of Object.values(dataManager.characterData?.characterLoadoutMap || {})) {
+        for (const hash of Object.values(loadout?.wearableMap || {})) used.add(parseItemHash(hash).itemHrid);
+        for (const itemHrid of [...(loadout?.foodItemHrids || []), ...(loadout?.drinkItemHrids || [])]) {
+            used.add(itemHrid);
+        }
+    }
+    return used;
+}
+
 /**
  * Everything the plan reads from the game, in one place.
  * @returns {Object|null} Null while the character or game data is not loaded
@@ -315,6 +327,7 @@ export function readCraftPlanState() {
         behind,
         endlessInputs: unlimitedRowInputs(),
         shrine: readShrineState,
+        inUse: () => itemsInUse(worn),
         houseLevel: (roomHrid) => (loaded ? dataManager.getHouseRoomLevel(roomHrid) : null),
         eligibility: (action) => actionStartEligibility(action),
         artisanBonus: (actionType) => artisanFor(gameData, actionType),
@@ -440,8 +453,9 @@ function leavesFirst(steps) {
 
 /**
  * What a new shrine target pays each credit color with, without prices: tokens where the player chose them, else an
- * item they can gather now, else one they can craft now (not an upgrade), the fewest units first. A color with no
- * such item is left for the player to pick.
+ * item held in enough copies already (not one that is worn or in a loadout; enhanced copies are never counted), else
+ * one they can gather now, else one they can craft from nothing but what they can gather. A color with no such item
+ * is left for the player to pick.
  * @param {Object} state - From {@link readCraftPlanState}
  * @param {string} buffHrid
  * @param {number} targetLevel
@@ -457,12 +471,40 @@ function shrineDefaults(state, buffHrid, targetLevel, tokenCredits) {
     const buff = gameData.guildBuffDetailMap?.[buffHrid];
     if (!buff) return {};
     const costs = shrineCosts(buff, state.shrine().level(buffHrid) || 0, targetLevel);
-    const waysTo = (itemHrid) => {
+    const gathered = (itemHrid) => {
         const spot = spotFor(state, itemHrid);
-        if (spot && !spot.level && !spot.levelUnknown) return 0;
+        return Boolean(spot && !spot.level && !spot.levelUnknown);
+    };
+    const known = new Map();
+    /** Raw items it takes to make one, all of them gathered; null when some part cannot be got that way */
+    const rawUnits = (itemHrid, making = new Set()) => {
+        if (gathered(itemHrid)) return 1;
+        if (known.has(itemHrid)) return known.get(itemHrid);
         const made = findProducingAction(itemHrid, { actionDetailMap: gameData.actionDetailMap });
-        if (!made || made.action.upgradeItemHrid) return null;
-        return state.eligibility(made.action).status === 'available' ? 1 : null;
+        if (!made || making.has(itemHrid) || state.eligibility(made.action).status !== 'available') return null;
+        making.add(itemHrid);
+        const parts = [...(made.action.inputItems || [])];
+        if (made.action.upgradeItemHrid) parts.push({ itemHrid: made.action.upgradeItemHrid, count: 1 });
+        let total = parts.length ? 0 : null;
+        for (const part of parts) {
+            const units = rawUnits(part.itemHrid, making);
+            total = units === null || total === null ? null : total + units * part.count;
+        }
+        making.delete(itemHrid);
+        const each = total === null ? null : total / (made.output.count || 1);
+        known.set(itemHrid, each);
+        return each;
+    };
+    const inUse = state.inUse?.() || new Set();
+    /** @returns {{rank: number, effort: number}|null} */
+    const waysTo = (itemHrid, units) => {
+        if ((state.bag.get(itemHrid) || 0) >= units && !inUse.has(itemHrid)) {
+            const gear = gameData.itemDetailMap[itemHrid]?.equipmentDetail ? 1 : 0;
+            return { rank: 0, effort: gear };
+        }
+        if (gathered(itemHrid)) return { rank: 1, effort: units };
+        const raw = rawUnits(itemHrid);
+        return raw === null ? null : { rank: 2, effort: raw * units };
     };
     const pays = {};
     for (const [creditHrid, owed] of costs.credits || []) {
@@ -471,13 +513,18 @@ function shrineDefaults(state, buffHrid, targetLevel, tokenCredits) {
             continue;
         }
         const [best] = convertingItems(gameData, creditHrid)
-            .map((itemHrid) => ({
-                itemHrid,
-                rank: waysTo(itemHrid),
-                units: payWith(gameData, creditHrid, itemHrid, owed).units,
-            }))
-            .filter((entry) => entry.rank !== null)
-            .sort((a, b) => a.rank - b.rank || a.units - b.units || a.itemHrid.localeCompare(b.itemHrid));
+            .map((itemHrid) => {
+                const { units } = payWith(gameData, creditHrid, itemHrid, owed);
+                return { itemHrid, units, way: waysTo(itemHrid, units) };
+            })
+            .filter((entry) => entry.way)
+            .sort(
+                (a, b) =>
+                    a.way.rank - b.way.rank ||
+                    a.way.effort - b.way.effort ||
+                    a.units - b.units ||
+                    a.itemHrid.localeCompare(b.itemHrid)
+            );
         if (best) pays[creditHrid] = best.itemHrid;
     }
     return pays;

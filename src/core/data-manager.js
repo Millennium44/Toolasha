@@ -2963,6 +2963,8 @@ class DataManager {
         // guild_shrine_levels_updated event — with every listener's redraw
         // behind it — for state that had not moved.
         let changed = false;
+        // Even an empty map is news the first time: until then every level reads as unknown
+        const firstWord = captured.characterGuildBuffMap !== undefined && !this.isGuildBuffMapKnown();
         if (captured.characterGuildBuffMap !== undefined) {
             this._guildBuffMapKnown = true;
             if (!shallowEqualMaps(this.characterGuildBuffMap, captured.characterGuildBuffMap)) {
@@ -2977,7 +2979,15 @@ class DataManager {
                 changed = true;
             }
         }
-        if (!changed) return false;
+        if (!changed) {
+            if (firstWord) {
+                this.emit('guild_shrine_levels_updated', {
+                    capturedAt: this.guildShrineCapturedAt,
+                    fromStorage: false,
+                });
+            }
+            return false;
+        }
 
         this._guildShrineLiveReadings = (this._guildShrineLiveReadings || 0) + 1;
         this.guildShrineCapturedAt = this._messageTime();

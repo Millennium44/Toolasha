@@ -154,6 +154,14 @@ function restampCraftTargets(record, now) {
                       addedAt: atLeast(target.addedAt, floor),
                       // The backup's start, not one the gist changed since
                       ...(target.startAt ? { startAt: atLeast(target.startAt, floor) } : {}),
+                      // A shrine target's picks too, each by its own stamp
+                      ...(target.pays
+                          ? {
+                                paysAt: Object.fromEntries(
+                                    Object.keys(target.pays).map((key) => [key, atLeast(target.paysAt?.[key], floor)])
+                                ),
+                            }
+                          : {}),
                   }
                 : target,
         ])

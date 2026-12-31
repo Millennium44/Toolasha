@@ -66,7 +66,6 @@ const NOW_EVENTS = [
     'consumables_updated',
     'buffs_updated',
     'talismans_updated',
-    'guild_shrine_levels_updated',
 ];
 const SUGGESTIONS = 8;
 const SOURCE_NAMES = {
@@ -147,6 +146,8 @@ const emptyForm = () => ({
     level: '',
 });
 
+const GUILD_UNLOADED = 'Guild data is not loaded yet. Open your guild in the game.';
+
 /** The level of a shrine buff the character has; null while it cannot be told */
 function shrineLevel(buffHrid) {
     const shrine = readShrineState();
@@ -156,7 +157,7 @@ function shrineLevel(buffHrid) {
 /** Why no shrine target can be added now, or null */
 function shrineBlock(buffHrid) {
     if (readShrineState().guild === 'none') return 'You are not in a guild.';
-    return shrineLevel(buffHrid) === null ? 'Guild data is not loaded yet. Open your guild in the game.' : null;
+    return shrineLevel(buffHrid) === null ? GUILD_UNLOADED : null;
 }
 
 const craftPlanner = {
@@ -215,6 +216,14 @@ const craftPlanner = {
             this.offs.push(() => dataManager.off(event, handler));
         };
         for (const event of NOW_EVENTS) listen(event, () => this._touch(0));
+        // What a shrine press was refused for has just arrived
+        listen('guild_shrine_levels_updated', () => {
+            if (this.message === GUILD_UNLOADED) {
+                this.message = null;
+                this.panel?.render();
+            }
+            this._touch(0);
+        });
         listen('items_updated', () => {
             const gear = dataManager.getBuffStateVersion?.() !== this.builtVersion;
             this._touch(gear ? 0 : BAG_INTERVAL_MS, SETTLE_MS);
@@ -442,9 +451,13 @@ const craftPlanner = {
             }
             this.adding.add(key);
             try {
-                if (ask.type === 'shrine') fields.pays = await this._shrinePays(ask);
-                if (stale()) return;
+                if (ask.type === 'shrine') fields.pays = await this._shrinePays(ask, who);
                 const target = newTarget(fields);
+                // The press was this character's, so the target is saved for them whoever is shown by now
+                if (stale()) {
+                    await this._saveFor(who, target, addTargetOnce(target));
+                    return;
+                }
                 addedId = target.id;
                 await this._change(addTargetOnce(target, met), target);
             } finally {
@@ -464,18 +477,34 @@ const craftPlanner = {
             ?.scrollIntoView?.({ block: 'nearest' });
     },
 
-    /** What a new shrine target pays with: the shrine planner's token choices, and items the player can get */
-    async _shrinePays({ buffHrid, targetLevel }) {
-        const buff = dataManager.getInitClientData().guildBuffDetailMap[buffHrid];
-        const colors = [...(shrineCosts(buff, shrineLevel(buffHrid) || 0, targetLevel).credits?.keys() || [])];
-        let tokens = [];
+    /**
+     * What a new shrine target pays with: the shrine planner's token choices, and items the player can get. The items
+     * are read at the press, before anything is waited for; a read that fails leaves the colors for the player.
+     */
+    async _shrinePays({ buffHrid, targetLevel }, who) {
+        let pays = {};
+        let colors = [];
         try {
-            tokens = (await shrinePlanner()?.tokenPicks?.(colors)) || [];
+            const buff = dataManager.getInitClientData().guildBuffDetailMap[buffHrid];
+            colors = [...(shrineCosts(buff, shrineLevel(buffHrid) || 0, targetLevel).credits?.keys() || [])];
+            const state = readCraftPlanState();
+            if (state) pays = defaultShrinePays(state, buffHrid, targetLevel);
+        } catch (error) {
+            console.error('[CraftPlanner] What pays for the shrine could not be worked out:', error);
+        }
+        try {
+            const tokens = (await shrinePlanner()?.tokenPicks?.(colors)) || [];
+            // After a switch the plan read is another character's
+            if (who === dataManager.getCurrentCharacterId()) for (const color of tokens) pays[color] = TOKEN_PICK;
         } catch (error) {
             console.error('[CraftPlanner] The saved shrine plan could not be read:', error);
         }
-        const state = readCraftPlanState();
-        return state ? defaultShrinePays(state, buffHrid, targetLevel, new Set(tokens)) : {};
+        return pays;
+    },
+
+    /** Save a new target for a character that is no longer the one on screen */
+    async _saveFor(who, target, edit) {
+        if (!(await changeCraftTargets(who, edit))) this._unsaved(who).set(target.id, target);
     },
 
     /** Save a pick; a target not saved yet keeps it with itself */
@@ -657,13 +686,14 @@ const craftPlanner = {
             // A shrine target's picks are its rows: a phone's folded list would hide them
             if (fields.type === 'shrine') this.targetsOpen = true;
             this.panel?.render();
-            if (fields.type === 'shrine') {
-                const who = this.owner;
-                const generation = this.generation;
-                fields.pays = await this._shrinePays(fields);
-                if (generation !== this.generation || who !== dataManager.getCurrentCharacterId()) return;
-            }
+            const who = this.owner;
+            const generation = this.generation;
+            if (fields.type === 'shrine') fields.pays = await this._shrinePays(fields, who);
             const target = newTarget(fields);
+            if (generation !== this.generation || who !== dataManager.getCurrentCharacterId()) {
+                this._saveFor(who, target, addTarget(target));
+                return;
+            }
             this._change(addTarget(target), target);
         };
         const number = (key, value, onInput) => {
@@ -994,8 +1024,11 @@ const craftPlanner = {
                 const text = unknown.plain ? unknown.reason : `Unknown: ${unknown.reason}`;
                 row.appendChild(el('span', { flex: '1 0 100%', color: QUIET }, text));
             }
-            for (const color of plan?.targets[index]?.shrine?.colors || []) {
-                row.appendChild(this._pickRow(target, color));
+            const shrine = plan?.targets[index]?.shrine;
+            for (const color of shrine?.colors || []) row.appendChild(this._pickRow(target, color));
+            if (Number.isFinite(shrine?.built)) {
+                const text = `Your guild has built this shrine to level ${shrine.built}`;
+                row.appendChild(el('span', { flex: '1 0 100%', color: QUIET }, text));
             }
             list.appendChild(row);
         });
@@ -1032,14 +1065,17 @@ const craftPlanner = {
             .sort((a, b) => a.label.localeCompare(b.label));
         for (const entry of options) select.append(option(entry.label, entry.hrid));
         select.value = item ? pick : '';
-        // A native choice list may swallow the pointerup that ends a press, which would hold every later redraw
+        // A native choice list may swallow the pointerup that ends a press: a press on it holds no redraw
+        select.addEventListener('pointerdown', (event) => event.stopPropagation());
         select.addEventListener('change', () => {
-            this.pressing = false;
-            this._pick(target.id, creditHrid, select.value);
+            const pick = select.value;
+            // A list that kept focus would hold the redraw back until the next press, and take that press with it
+            select.blur();
+            this._pick(target.id, creditHrid, pick);
         });
         select.addEventListener('blur', () => {
-            this.pressing = false;
-            if (this.stale) this._touch(0);
+            // A press that took the focus redraws once it ends
+            if (this.stale && !this.pressing) this._touch(0);
         });
         box.appendChild(select);
         if (!item) {

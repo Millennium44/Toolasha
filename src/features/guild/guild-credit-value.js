@@ -4575,6 +4575,8 @@ export const shrinePlanner = {
     isAvailable: (buffHrid) => guildCreditValue.canPlan(buffHrid),
     openFor: (buffHrid, targetLevel) => guildCreditValue.openPlannerFor(buffHrid, targetLevel),
     tokenPicks: savedTokenPicks,
+    // The level the planner shows, which counts a buy the stored map has not caught up with
+    level: (buffHrid) => guildCreditValue._walker?.levelOf(buffHrid, dataManager.getCharacterGuildBuffLevel(buffHrid)),
 };
 
 /**
