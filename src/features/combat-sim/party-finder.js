@@ -25,9 +25,7 @@ import { calculateSimRevenue, recomputeLevelGapDebuffs } from './combat-sim-adap
 import { capProfitRateCached } from '../../utils/liquidity-cap.js';
 import { isAuraAbility } from '../../utils/party-lint.js';
 import { buildFingerprint } from './party-roster.js';
-
-/** Largest party the game lets into an ordinary combat zone */
-export const ZONE_MAX_PARTY = 3;
+import { zoneMaxPlayers } from './zone-party.js';
 
 /** Largest party the game lets into a dungeon */
 export const DUNGEON_MAX_PARTY = 5;
@@ -80,15 +78,6 @@ export function blendedScore(shown, weight = DEFAULT_SCORE_WEIGHT) {
     const profit = Number(shown.profitPerHour);
     if (!Number.isFinite(xp) || !Number.isFinite(profit)) return null;
     return xp + normalizeScoreWeight(weight) * profit;
-}
-
-/**
- * Party cap for a zone.
- * @param {{isDungeon?: boolean}} zone
- * @returns {number}
- */
-export function zoneMaxParty(zone) {
-    return zone?.isDungeon ? DUNGEON_MAX_PARTY : ZONE_MAX_PARTY;
 }
 
 /**
@@ -365,7 +354,8 @@ export function enumerateCompositions(pool, mustInclude, maxMembers) {
  * @param {Array<Object>} options.roster - Saved teammates
  * @param {Object} [options.choices] - Include/exclude by teammate id
  * @param {number} [options.maxPartySize] - Largest party to try, you included; capped by each zone's own
- * @param {Object|null} [options.gameData] - Judges aura options
+ *   `maxPartySize` from `gameData`. A solo zone has nothing to search: its entry is `solo` and gets no tasks
+ * @param {Object|null} [options.gameData] - Judges aura options and gives each zone's party limit
  * @param {Array<{hrid: string, level: number}>} [options.selfAuras] - Auras YOU may wear: each adds a variant of
  *   you, tried solo and in every party, beside you as worn (see {@link buildSelfVariants})
  * @param {Object|null} [options.selfDto] - Your build, to tell which aura option is already worn
@@ -401,7 +391,14 @@ export function planSweep({
     const perZone = [];
     let bound = 0;
     for (const zone of uniqueZones) {
-        const maxMembers = Math.max(0, Math.min(Number(maxPartySize) || DUNGEON_MAX_PARTY, zoneMaxParty(zone)) - 1);
+        const zoneMax = zoneMaxPlayers(gameData, zone.zoneHrid);
+        if (zoneMax === 1) {
+            const note = `${zone.name} is a solo zone: nothing to search`;
+            perZone.push({ zone, zoneKey: zoneTierKey(zone), maxMembers: 0, count: 0, solo: true, note });
+            continue;
+        }
+        const searchMax = Number(maxPartySize) || DUNGEON_MAX_PARTY;
+        const maxMembers = Math.max(0, Math.min(searchMax, zoneMax ?? DUNGEON_MAX_PARTY) - 1);
         bound += countCompositionsUpperBound(variantCounts, mustFlags, maxMembers, selfVariants.length);
         perZone.push({ zone, zoneKey: zoneTierKey(zone), maxMembers, count: 0, note: null });
     }
@@ -421,6 +418,7 @@ export function planSweep({
     const parties = [];
     const compsByCap = new Map();
     for (const entry of perZone) {
+        if (entry.solo) continue;
         if (mustInclude.length > entry.maxMembers) {
             entry.note =
                 `${mustInclude.map((m) => m.name).join(', ')} cannot all fit in a ` +

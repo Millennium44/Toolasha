@@ -425,6 +425,9 @@ export function showFilterPopup(viewer, columnKey, buttonElement) {
         case 'startTime':
             popup = viewer.createDateFilterPopup();
             break;
+        case 'historyType':
+            popup = viewer.createTypeFilterPopup();
+            break;
         case 'inputItemHrid':
             popup = viewer.createInputItemFilterPopup();
             break;

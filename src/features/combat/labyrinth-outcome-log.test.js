@@ -13,7 +13,9 @@ import {
     accuracyReport,
     totalsSince,
     rotateCohortForFingerprint,
+    judgeLateEntries,
 } from './labyrinth-outcome-log.js';
+import { mergeOutcomeDocuments, stampOutcomeUpdates } from './labyrinth-outcomes.js';
 import { FINGERPRINT_VERSION } from './labyrinth-fingerprint.js';
 import { wilsonInterval } from '../combat-sim/engine/wilson.js';
 
@@ -1701,5 +1703,170 @@ describe('how long a fight ran', () => {
 
     test('and a skilling room has no fights at all', () => {
         expect(length([fight({ fights: 0, fightSeconds: 0, fightSquares: 0 })])).toBeNull();
+    });
+});
+
+describe('merging a copy that had not judged an entry yet', () => {
+    const rules = { sighting: 'r1', keyFor: () => 'r1' };
+    const options = { scope: 'run|1', predictedFor: () => 0.5, rules, hold: true };
+    const fold = (state, room, now) => {
+        // A cleared room arrives stripped of its monster and its entry count
+        const shape = room.isCleared ? clearedRoom() : combat(room);
+        const next = foldFloorOutcomes(state.totals, state.seen, readFloorRooms(grid([shape])), options);
+        return { version: 2, totals: stampOutcomeUpdates(state.totals, next.totals, now), seen: next.seen };
+    };
+    const unjudged = fold(fold({ totals: {}, seen: {} }, {}, 500), { entryCount: 1 }, 1000);
+    const entry = {
+        key: MIMIC,
+        scope: 'run|1',
+        coord: '0,0',
+        subjectHrid: '/monsters/mimic',
+        entryCount: 1,
+        entries: 1,
+        won: 0,
+        rulesKey: 'r1',
+    };
+    const late = judgeLateEntries(unjudged.totals, unjudged.seen, entry, 0.5, null);
+    const judged = { version: 2, totals: stampOutcomeUpdates(unjudged.totals, late.totals, 4000), seen: late.seen };
+
+    const square = (doc, over) => ({ ...doc, seen: { '0,0': { ...doc.seen['0,0'], ...over } } });
+    const bucket = (doc, over) => ({ ...doc, totals: { [MIMIC]: { ...doc.totals[MIMIC], ...over } } });
+    /** Another fight of this room, judged and lost, that only the unjudged side counted */
+    const heavier = bucket(unjudged, { attempts: 2, fullKitJudged: 1, fullKitJudgedClears: 0, fullKitExpected: 0.5 });
+    const absent = (doc) => {
+        const { judged: _judged, ...rest } = doc.seen['0,0'];
+        return { ...doc, seen: { '0,0': rest } };
+    };
+
+    const cleared = (doc, now) => fold(doc, { isCleared: true }, now);
+    const clearedHere = cleared(judged, 8000);
+    const heavierCleared = bucket(clearedHere, { attempts: 2 });
+    /** [attempts, clears, judged, judged clears] */
+    const figures = (count) => [count.attempts, count.clears, count.fullKitJudged ?? 0, count.fullKitJudgedClears ?? 0];
+    const won = [1, 1, 1, 1];
+
+    // [what, this device's copy, the incoming copy, the note kept, the bucket and its rules share after the clear]
+    const cases = [
+        ['judged here, the unjudged copy pulled', judged, unjudged, true, won, won],
+        ['unjudged here, the judged copy pulled', unjudged, judged, true, won, won],
+        // The phone's clear, its copy stamped before this device's judgement of the same entry
+        ['cleared there, judged here afterwards', judged, cleared(unjudged, 3000), false, [1, 1, 0, 0], [1, 1, 0, 0]],
+        [
+            'cleared here, the other copy stamped later by a fast clock',
+            bucket(unjudged, { updatedAt: 90000 }),
+            cleared(unjudged, 3000),
+            false,
+            [1, 1, 0, 0],
+            [1, 1, 0, 0],
+        ],
+        ['cleared here, the unjudged copy pulled', clearedHere, unjudged, true, won, won],
+        ['cleared here with a heavier bucket', heavierCleared, unjudged, true, [2, 1, 1, 1], won],
+        ['unjudged here, the cleared copy pulled', unjudged, clearedHere, true, won, won],
+        ['a heavier unjudged bucket beside the judged note', heavier, judged, true, [2, 1, 1, 1], won],
+        ['a heavier unjudged bucket under the unjudged note', judged, heavier, true, [2, 1, 1, 0], won],
+        [
+            'a reset the judged bucket did not outlive',
+            bucket(unjudged, { updatedAt: 9000 }),
+            { ...judged, clearedAt: 5000 },
+            true,
+        ],
+        ['a reset the judged bucket outlived', judged, { ...unjudged, clearedAt: 2000 }, true, won, won],
+        ['the other copy knows only an earlier try', judged, square(unjudged, { entryCount: 2 }), true],
+        ['the other copy knows only another run', judged, square(unjudged, { scope: 'run2|1' }), true],
+        ['another subject on the square', judged, square(unjudged, { subjectHrid: '/monsters/imp' }), false],
+        ['the square missing from this copy', { ...judged, seen: {} }, unjudged, true, won, won],
+        ['the square missing from the incoming copy', judged, { ...unjudged, seen: { '1,0': {} } }, undefined],
+        ['no note on the incoming copy, its bucket judged', unjudged, absent(judged), undefined],
+        ['no note on this copy, the judged one kept', absent(unjudged), judged, true, won, won],
+    ];
+
+    test.each(cases)('%s', (_what, stored, incoming, note, main, share) => {
+        const merged = mergeOutcomeDocuments(stored, incoming);
+
+        expect(merged.seen['0,0']?.judged).toBe(note);
+        if (!main) return;
+        // The floor as a reloaded page reads it, the room cleared
+        const after = cleared(merged, 10000).totals[MIMIC];
+        expect(figures(after)).toEqual(main);
+        expect(figures(after.byRules.r1)).toEqual(share);
+    });
+
+    test('a share-only judgement keeps its qualifier when merged again', () => {
+        const again = mergeOutcomeDocuments(mergeOutcomeDocuments(judged, heavier), heavier);
+
+        expect(figures(cleared(again, 10000).totals[MIMIC])).toEqual([2, 1, 1, 0]);
+    });
+
+    test('a late judgement leaves a fight unjudged when the clear it never saw was brought in', () => {
+        const floor = (state, rooms, now, extra = {}) => {
+            const shown = rooms.map((room) => (room.isCleared ? clearedRoom() : combat(room)));
+            const next = foldFloorOutcomes(state.totals, state.seen, readFloorRooms(grid(shown)), {
+                ...options,
+                ...extra,
+            });
+            const totals = stampOutcomeUpdates(state.totals, next.totals, now);
+            return { version: 2, totals, seen: next.seen, fights: next.fights };
+        };
+        const won2 = { isCleared: true };
+        // Room 0 is lost, its judgement waiting for a sim; room 1, in the same bucket, is won unjudged
+        let here = floor({ totals: {}, seen: {} }, [{}, {}], 1);
+        here = floor(here, [{}, { entryCount: 1 }], 2);
+        here = floor(here, [{}, won2], 3);
+        here = floor(here, [{ entryCount: 1 }, won2], 4);
+        const lost = { ...here.fights[0], entries: 1, won: 0 };
+        // The other device shrouds room 0, and this one pulls
+        const there = floor(here, [won2, won2], 5, { shroudOnly: true });
+        const merged = mergeOutcomeDocuments(there, here);
+
+        expect(merged.seen['0,0'].isCleared).toBe(true);
+        expect(judgeLateEntries(merged.totals, merged.seen, lost, 0.5, null)).toBeNull();
+    });
+
+    // The phone takes over mid-fight: it counts the entry itself, under no rules, and wins
+    const phone = cleared(fold({ totals: {}, seen: {} }, { entryCount: 1 }, 5000), 6000);
+    const pulled = () => mergeOutcomeDocuments(judged, phone);
+
+    // A copy merged back into the result changes nothing: neither the counts, nor a note on an entry both know
+    test.each([...cases, ['the phone took over mid-fight', judged, phone]])(
+        'merging again is stable: %s',
+        (_what, stored, incoming) => {
+            const merged = mergeOutcomeDocuments(stored, incoming);
+            const entry = (doc) => doc.seen['0,0'];
+            const notes = (square) => [
+                square?.judged === true,
+                !!square?.bucketUnjudged,
+                !!square?.isCleared,
+                !!square?.bucketCleared,
+            ];
+
+            for (const side of [stored, incoming]) {
+                const same = ['scope', 'subjectHrid', 'entryCount'].every(
+                    (field) => entry(side)?.[field] === entry(merged)?.[field]
+                );
+                for (const [a, b] of [
+                    [merged, side],
+                    [side, merged],
+                ]) {
+                    const again = mergeOutcomeDocuments(a, b);
+                    expect(again.totals).toEqual(merged.totals);
+                    // The seen-set of the second argument is taken whole: another try or run replaces the square
+                    if (!same && a === merged) continue;
+                    const expected = notes(entry(merged));
+                    // Judged is never withdrawn, so a copy that says so restores it on a square already cleared
+                    if (b === side && entry(merged)?.isCleared && entry(side)?.judged) expected[0] = true;
+                    expect(notes(entry(again))).toEqual(expected);
+                }
+            }
+        }
+    );
+
+    test.each([
+        ['reads the next floor with the page open', () => mergeOutcomeDocuments(pulled(), judged)],
+        ['reads the next floor after a reload', pulled],
+    ])('a win on the other device reaches the rules share when this one %s', (_what, merged) => {
+        const after = cleared(merged(), 10000).totals[MIMIC];
+
+        expect(figures(after)).toEqual([1, 1, 0, 0]);
+        expect(figures(after.byRules.r1)).toEqual(won);
     });
 });

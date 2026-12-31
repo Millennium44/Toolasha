@@ -14,9 +14,45 @@ After the normal steps, the Queue alchemy box fills your free queue slots with t
 
 Items you do not have fold into one line under the buttons; press it for the names. The queue slots line sits beside the step.
 
+### Order forms leave the top prices visible
+
+The marketplace's buy and sell forms open just under the first row of prices, so the best buy and sell offer stay readable. Where that is too low, as on a phone, they open above it, and in a short window the form scrolls inside itself with its Post button always in view. Drag one and it stays where you put it until it closes. "Order forms: keep the top row of prices visible" in settings turns this off.
+
+### Alchemy history: an All tab and profit per day
+
+The history window has a new first tab, All, that lists your transmute, coinify and decompose runs together with a filter by type and one total line at the top. Every table and export there also shows Profit/d beside Profit/h. A tab you picked before is still the one that opens.
+
 ### Custom inventory tabs that fill themselves
 
 A custom tab can now fill by mark instead of by hand: when a companion script on the page marks items, set the tab's new Fill choice to one of its marks and those items show there while they are marked. The higher tab still wins, and the tab's buttons only touch what it shows.
+
+### Synced labyrinth records keep their wins
+
+Playing the labyrinth with sync on two devices or tabs is now much less likely to count a won room as a loss, or to lose or double a win, in the accuracy record. Update every device you play on: an older version syncing with a new one can keep changing the same record until it is updated.
+
+### Stop counting your open buy orders
+
+Press "On order" on a missing materials tab to buy that item's full amount anyway. A new setting, "Missing materials: count my open buy orders", turns the counting off for all of those tabs.
+
+### Talisman reroll note names skilling actions correctly
+
+A talisman ranking measured in combat no longer says you are on a "T0" zone while you are gathering or crafting.
+
+### Build score counts talismans
+
+Slotted talismans now count in the combat and skiller build scores, yours and other players'. Each is worth its cores plus the average orb cost to roll grades at least as good, whatever its lines are, so scores are higher than before for anyone wearing them. Hovering a score shows it without talismans, for comparing with older ones.
+
+### Talisman tooltips show the cost to make
+
+Hovering a talisman in chat, on a profile or in your own list shows about what it costs to make, and beside each line its value with the belt you wear. The talisman window now shows your belt's boost on special lines too. "Talisman tooltips" in settings turns the tooltip part off.
+
+### Combat Sim no longer takes a party into solo zones
+
+Zones like Fly let in one player, but the sim ran your whole party there. It now simulates you alone and says so, Find parties offers nothing there, and every other zone uses the game's own party limit.
+
+### Profile cards stay beside the profile
+
+The Combat Score and Abilities & Triggers cards no longer jump to a corner when you switch profile tabs. The score sits on the left and the abilities under the profile, and "Profile panel: Card placement" can put one on each side or both on the left. A long card scrolls instead of running off the screen.
 
 ### Small fixes on the craft panel, Bulk Sell and the gold panel
 

@@ -2332,6 +2332,14 @@ function registerFeatures() {
             liveStop: true,
         },
         {
+            key: 'talismanTooltip',
+            name: 'Talisman Tooltip',
+            category: 'UI',
+            module: UI.talismanTooltip,
+            async: false,
+            liveStop: true,
+        },
+        {
             key: 'talismanRollButtonNames',
             name: 'Talisman Roll Button Names',
             category: 'UI',
@@ -2553,6 +2561,15 @@ function registerFeatures() {
             // first, and everything it touches happens when a modal opens,
             // long after any startup batch.
             concurrent: true,
+            liveStop: true,
+        },
+        {
+            key: 'orderFormTopRow',
+            name: 'Order Form Placement',
+            category: 'UI',
+            module: UI.orderFormPlacement,
+            async: false,
+            setting: 'orderFormTopRow',
             liveStop: true,
         },
         {

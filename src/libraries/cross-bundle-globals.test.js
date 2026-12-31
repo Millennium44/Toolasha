@@ -422,3 +422,26 @@ describe('a stateful singleton behind the bundle bridge', () => {
         // Reads every source file, so a busy machine, not a bug, is what takes it past the default limit
     }, 60_000);
 });
+
+describe('what Toolasha.Sim publishes for other scripts on the page', () => {
+    const library = () => sourceOf('src/libraries/simui.js').replace(/\s+/g, ' ');
+
+    test('the party, talisman and belt modules are there', () => {
+        for (const name of [
+            'partyFinder',
+            'partyTemplates',
+            'talismanBeltAdvisor',
+            'talismanCoreAdvisor',
+            'talismanLineRanking',
+        ]) {
+            expect(library()).toContain(` ${name},`);
+        }
+        expect(library()).toContain('partyTemplateTuner: { tuneTemplate, matchCombatLevels },');
+    });
+
+    test('the roster and saved parties carry their readers and nothing that writes', () => {
+        expect(library()).toContain('partyRoster: { loadRoster },');
+        expect(library()).toContain('partySaved: { loadSavedParties, usableMembers },');
+        expect(library()).not.toMatch(/\* as \w+ from '[^']*party-(roster|saved|template-tuner)\.js'/);
+    });
+});

@@ -166,6 +166,8 @@ export const IRON_COW_SETTINGS = new Set([
  * Cow valuations still feed).
  */
 export const IRON_COW_UNLOCKED_PRICED = new Set([
+    // Half of it is the belt-scaled line values, which need no price
+    'talismanTooltip',
     'profitCalc_craftUpgradeItems',
     'itemTooltip_artisanPrices',
     'expectedValue_includeCowbells',

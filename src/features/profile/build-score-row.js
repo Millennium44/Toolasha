@@ -11,8 +11,8 @@
  * ## Assembling a profile for yourself
  *
  * `calculateCombatScore` takes a `profile_shared` payload, and reads exactly
- * three things out of it: the house rooms, the equipped abilities, and the worn
- * items. All three are already known for the current character, so rather than
+ * these things out of it: the house rooms, the equipped abilities, the worn
+ * items, the guild shrines and the slotted talismans. All are already known for the current character, so rather than
  * waiting for the game to share your profile with you, the same shape is built
  * from what the client already holds. The same function then gives the same
  * answer as the card.
@@ -22,7 +22,7 @@
  * Not on the overlay's timer. Scoring a build prices every worn item, and prices
  * a +13 by simulating what it cost to get there — a worker-pool job, not
  * something to repeat once a second for a figure that changes when you change
- * gear. So it recomputes on equipment, ability, house and guild shrine changes and when a
+ * gear. So it recomputes on equipment, ability, house, guild shrine and talisman changes and when a
  * new set of market prices lands, debounced, and holds the last answer in between.
  * Prices and shrine levels can arrive after the login's first score, which would
  * otherwise stay short of them until the next item moved.
@@ -40,6 +40,7 @@ import { getEnhancingParams } from '../../utils/enhancement-config.js';
 import { registerRow } from '../../utils/overlay-rows.js';
 import { calculateCombatScore } from './score-calculator.js';
 import { buildScorePanel, setScoreSource } from './build-score-panel.js';
+import { withoutTalismansText } from './without-talismans.js';
 import { registerCommand } from '../../utils/command-registry.js';
 
 /** Equipment changes arrive in bursts — a loadout swap is one event per slot */
@@ -87,8 +88,19 @@ export function ownProfileData() {
             level: levels[ability.abilityHrid] || ability.level || 1,
         }));
 
+    // Only the slotted ones and their settled lines, the shape a shared profile has. Left out where the server
+    // sends no talismans; a pending roll is not one of the lines
+    const slottedTalismans = dataManager.hasTalismansLoaded?.()
+        ? dataManager.getSlottedTalismans().map(({ talismanTypeHrid, modifiers, slotIndex }) => ({
+              talismanTypeHrid,
+              modifiers,
+              slotIndex,
+          }))
+        : undefined;
+
     return {
         profile: {
+            ...(slottedTalismans ? { slottedTalismans } : {}),
             characterHouseRoomMap: combined.characterHouseRoomMap || {},
             equippedAbilities,
             wearableItemMap,
@@ -133,7 +145,7 @@ export function scorePricingStamp() {
 
 /**
  * Everything `calculateCombatScore` reads for the own profile, as one string: worn items with their enhancement,
- * equipped abilities with their levels, house rooms and guild shrine levels. Two builds with the same fingerprint
+ * equipped abilities with their levels, house rooms, guild shrine levels and slotted talismans' grades. Two builds with the same fingerprint
  * score the same; a swap of gear changes it before the debounced refresh has run.
  * @param {{profile: Object}|null} profileData - {@link ownProfileData}
  * @returns {string|null} null before the character has loaded
@@ -147,6 +159,16 @@ export function buildFingerprint(profileData) {
         (p.equippedAbilities || []).map((a) => [a.abilityHrid, a.level]),
         sortedEntries(p.characterHouseRoomMap),
         sortedEntries(p.characterGuildBuffMap),
+        // null (none sent) is told apart from [] (none slotted); only grades move the score
+        p.slottedTalismans
+            ? [...p.slottedTalismans]
+                  .sort((a, b) => a.slotIndex - b.slotIndex)
+                  .map((t) => [
+                      t.slotIndex,
+                      t.talismanTypeHrid,
+                      (t.modifiers || []).map((m) => m.grade).sort((a, b) => a - b),
+                  ])
+            : null,
     ]);
 }
 
@@ -165,7 +187,9 @@ function isZeroAnswer(result, profileData) {
         Object.keys(wearableItemMap).length === 0 &&
         equippedAbilities.length === 0 &&
         !result.breakdown?.houses?.length &&
-        !result.breakdown?.guildShrines?.length
+        !result.breakdown?.guildShrines?.length &&
+        !result.breakdown?.talismans?.length &&
+        !result.skillerBreakdown?.talismans?.length
     );
 }
 
@@ -186,6 +210,8 @@ class BuildScore {
         this.inflight = null;
         this.pending = null;
         this.running = false;
+        /** A talisman changed what is slotted: the next score is not held back by MIN_INTERVAL_MS */
+        this.urgent = false;
         // Bumped by disable(). calculateCombatScore prices every worn item and
         // can simulate enhancement chains, so a refresh can still be awaiting
         // it when the character switches; the generation it captured before
@@ -217,6 +243,14 @@ class BuildScore {
         dataManager.on?.('guild_shrine_levels_updated', onChange);
         // Equipping or unequipping an ability moves no item, so items_updated does not cover it
         dataManager.on?.('abilities_updated', onChange);
+        // Slotting or rerolling a talisman moves no item either
+        // Not so often as gear bursts that it needs the rate limit, and an open panel is watched while it is done.
+        // A pending roll leaves the build as it was, and waits like any other change
+        const onTalismans = () => {
+            if (buildFingerprint(ownProfileData()) !== this.fingerprint) this.urgent = true;
+            this.schedule();
+        };
+        dataManager.on?.('talismans_updated', onTalismans);
         this.detach = () => {
             webSocketHook.off('items_updated', onChange);
             webSocketHook.off('house_rooms_updated', onChange);
@@ -224,6 +258,7 @@ class BuildScore {
             dataManager.off?.('guild_buffs_updated', onChange);
             dataManager.off?.('guild_shrine_levels_updated', onChange);
             dataManager.off?.('abilities_updated', onChange);
+            dataManager.off?.('talismans_updated', onTalismans);
         };
 
         this.refresh();
@@ -237,7 +272,8 @@ class BuildScore {
     schedule(delay = DEBOUNCE_MS) {
         clearTimeout(this.pending);
         this.pending = setTimeout(() => {
-            const wait = this.running ? DEBOUNCE_MS : this.score ? this.computedAt + MIN_INTERVAL_MS - Date.now() : 0;
+            const held = this.score && !this.urgent;
+            const wait = this.running ? DEBOUNCE_MS : held ? this.computedAt + MIN_INTERVAL_MS - Date.now() : 0;
             if (wait > 0) this.schedule(wait);
             else this.refresh();
         }, delay);
@@ -252,7 +288,7 @@ class BuildScore {
 
     /** @private */
     async _refresh() {
-        if (this.score && Date.now() - this.computedAt < MIN_INTERVAL_MS) return;
+        if (this.score && !this.urgent && Date.now() - this.computedAt < MIN_INTERVAL_MS) return;
 
         const profileData = ownProfileData();
         if (!profileData) return;
@@ -261,6 +297,8 @@ class BuildScore {
         const stamp = scorePricingStamp();
         const fingerprint = buildFingerprint(profileData);
         this.running = true;
+        const urgent = this.urgent;
+        this.urgent = false;
         try {
             const result = await calculateCombatScore(profileData);
             // disable() bumps `generation` on a character switch; a result that
@@ -279,6 +317,8 @@ class BuildScore {
             } else {
                 this.zeroScore = isZeroAnswer(result, profileData) ? result : null;
             }
+            // Without waiting for the panel's own timer
+            if (urgent && buildScorePanel.isOpen()) buildScorePanel.render?.();
         } catch (error) {
             console.error('[BuildScore] Scoring the build failed:', error);
         } finally {
@@ -298,6 +338,7 @@ class BuildScore {
         this.stamp = null;
         this.fingerprint = null;
         this.running = false;
+        this.urgent = false;
         this.inflight = null;
         this.generation += 1;
     }
@@ -415,6 +456,8 @@ registerRow({
             score.skillerTotal,
             score.guildShrine,
             score.guildShrineTokens,
+            score.talismanCombat,
+            score.skillerTalisman,
         ]
             .map((value) => Number(value || 0).toFixed(1))
             .join('|');
@@ -451,9 +494,13 @@ registerRow({
             score.guildShrine > 0
                 ? `Guild shrines ${score.guildShrineUnpricedCredits > 0 ? '≥ ' : ''}${score.guildShrine.toFixed(1)} (+${score.guildShrineTokens} tokens, unpriced)\n`
                 : '';
+        const bare = withoutTalismansText(score, 'combat');
         container.title =
             `Equipment ${score.equipment.toFixed(1)} · Abilities ${score.ability.toFixed(1)} · ` +
-            `House ${score.house.toFixed(1)} · Shrines ${(score.guildShrineCombat || 0).toFixed(1)}\n` +
+            `House ${score.house.toFixed(1)} · Shrines ${(score.guildShrineCombat || 0).toFixed(1)}` +
+            (score.talismanKnown ? ` · Talismans ${(score.talismanCombat || 0).toFixed(1)}` : '') +
+            '\n' +
+            (bare ? `${bare}\n` : '') +
             `Skiller ${score.skillerIncomplete ? '≥ ' : ''}${score.skillerTotal.toFixed(1)}\n` +
             shrineLine +
             (score.incomplete ? 'At least this much: something in the build has no price.\n' : '') +

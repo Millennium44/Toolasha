@@ -11,6 +11,7 @@ import { getItemPriceInfo, onProfitPriceInputsChange } from './market-data.js';
 import { isIronCowCharacter } from './ironcow-valuation.js';
 import { GAME } from './selectors.js';
 import { addStyles } from './dom.js';
+import { hasCoarsePointer } from './mobile.js';
 
 /**
  * What this module's API supports, for an outside caller to check before it
@@ -187,6 +188,8 @@ const POLL_MS = 3000;
  *   `data-mwi-tab-owner` so `removeMaterialTabs({ owner })` can clear this caller's
  *   tabs without also clearing every other feature's — see that function's doc for
  *   why an owner-less tab is still swept by an owner-less (global) clear.
+ * @param {Function} [options.onToggleOrders] - Called with `material` when the "on order" words of a line with
+ *   `orderSwitch` are pressed. That press does nothing else
  * @returns {HTMLElement} Created tab element
  */
 /**
@@ -267,9 +270,32 @@ export function materialTabName(material) {
     return level > 0 && !titleCase.endsWith(` +${level}`) ? `${titleCase} +${level}` : titleCase;
 }
 
+const ORDER_SWITCH = '[data-mwi-order-switch]';
+
+/**
+ * The words of a status line that switch the line's open orders off and on again. Nothing reaches above them: the
+ * item name is there, and a press on it opens the item. Under a cursor the padding below is the tap area and the
+ * matching negative margin keeps the tab its height; a finger needs a real 32 px box, which the tab grows for. In the
+ * middle of a line that wraps, such a box leaves a hole and a stray dot, so a finger gets it on a line of its own.
+ */
+function orderSwitch(material, text) {
+    if (!material.orderSwitch) return text;
+    const title = material.ordersOff
+        ? 'Press to count your buy orders for this item again'
+        : 'Press to stop counting your buy orders for this item on this list';
+    const area = hasCoarsePointer()
+        ? 'min-height:32px; line-height:32px; padding:0 6px; vertical-align:top;'
+        : 'padding:0 6px 12px; margin:0 -6px -12px;';
+    return (
+        `<span data-mwi-order-switch role="button" tabindex="0" title="${title}" style="display:inline-block; ` +
+        `position:relative; ${area} cursor:pointer; text-decoration:underline dotted;">${text}</span>`
+    );
+}
+
 /**
  * The colored status line of a material tab. `orderedUnits` is how many of the missing units are already on the
- * player's own buy orders, for a line that counts them.
+ * player's own buy orders, for a line that counts them. `orderSwitch` makes the words about orders pressable, and
+ * `ordersOff` says open orders are being left out.
  * @param {Object} material - A material line
  * @returns {{statusColor: string, statusText: string}}
  */
@@ -280,16 +306,23 @@ function materialStatus(material) {
     }
     const ordered = material.orderedUnits || 0;
     if (ordered >= material.missing) {
-        return { statusColor: '#60a5fa', statusText: `On order: ${formatWithSeparator(material.missing)}` };
+        const words = `On order: ${formatWithSeparator(material.missing)}`;
+        return { statusColor: '#60a5fa', statusText: orderSwitch(material, words) };
     }
     // Show queued amount if any materials are reserved by queue
     const queuedText = material.queued > 0 ? ` (${formatWithSeparator(material.queued)} Q'd)` : '';
-    const orderedText = ordered > 0 ? ` · ${formatWithSeparator(ordered)} on order` : '';
+    const ownLine = Boolean(material.orderSwitch) && hasCoarsePointer();
+    const join = ownLine ? '<br>' : ' · ';
+    const orderedText =
+        ordered > 0 ? `${join}${orderSwitch(material, `${formatWithSeparator(ordered)} on order`)}` : '';
+    const offText = material.ordersOff ? `${join}${orderSwitch(material, 'not counted')}` : '';
+    const costText = missingCostSuffix(material);
     return {
         statusColor: '#ef4444',
         statusText:
-            `Missing: ${formatWithSeparator(material.missing - ordered)}${queuedText}${orderedText}` +
-            missingCostSuffix(material),
+            `Missing: ${formatWithSeparator(material.missing - ordered)}${queuedText}` +
+            (ownLine ? costText + orderedText : orderedText + costText) +
+            offText,
     };
 }
 
@@ -297,6 +330,11 @@ function materialStatus(material) {
 function markMaterialTab(tab, material) {
     if (material.orderedUnits > 0) tab.setAttribute('data-on-order', String(material.orderedUnits));
     else tab.removeAttribute('data-on-order');
+    // The game gives a tab a fixed height, which would cut off the finger-sized switch
+    if (material.orderSwitch && hasCoarsePointer()) {
+        tab.style.height = 'auto';
+        tab.style.maxHeight = 'none';
+    }
     // Only a tooltip this put there is taken away again: a caller's own stays
     if (material.lineTitle) {
         tab.title = material.lineTitle;
@@ -354,6 +392,12 @@ export function createMaterialTab(material, referenceTab, onClickCallback, optio
         e.preventDefault();
         e.stopPropagation();
 
+        if (e.target.closest?.(ORDER_SWITCH)) {
+            // The second click of a double click would only switch it back
+            if (!(e.detail > 1)) options.onToggleOrders?.(material);
+            return;
+        }
+
         if (!material.isTradeable) {
             // Not tradeable - do nothing
             return;
@@ -363,6 +407,16 @@ export function createMaterialTab(material, referenceTab, onClickCallback, optio
         if (onClickCallback) {
             onClickCallback(e, material);
         }
+    });
+
+    tab.addEventListener('keydown', (e) => {
+        if ((e.key !== 'Enter' && e.key !== ' ') || !e.target.closest?.(ORDER_SWITCH)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        if (e.repeat) return;
+        options.onToggleOrders?.(material);
+        // The redraw replaced the words that had focus
+        tab.querySelector(ORDER_SWITCH)?.focus();
     });
 
     attachDismissButton(tab, material, options.onDismiss);
