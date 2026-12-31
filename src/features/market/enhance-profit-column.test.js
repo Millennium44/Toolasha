@@ -73,6 +73,7 @@ const {
     computeProfitPerHour,
     buildLevelCandidates,
     describeRow,
+    cellFigure,
     pickRoute,
     ENHANCE_PROFIT_SETTING,
     BENCH_STORAGE_KEY,
@@ -789,6 +790,69 @@ test('disabling the column takes the scroll marker and shared styles with it', a
     column.disable();
     expect(document.querySelector('[data-mwi-listing-scroll]')).toBeNull();
     expect(document.getElementById('mwi-market-mobile-layout')).toBeNull();
+});
+
+describe('the per-item figures on hover', () => {
+    const LOSS_LINE = 'Each one loses coins, so a faster enhancer loses more per hour.';
+    const quoteOf = (candidate, bench) => ({
+        ok: true,
+        candidates: [candidate],
+        bench,
+        benchNote: bench === 'pro' ? 'pro rates' : null,
+    });
+
+    test.each([
+        ['a loss', 'yours', 5_000_000, 3, '-5.20M', '0.33'],
+        ['a gain', 'yours', 30_000_000, 3, '+18.80M', '0.33'],
+        ['a Pro loss on a fast route', 'pro', 5_000_000, 42 / 3600, '-5.20M', '85.71'],
+        ['a Pro gain on a route of hundreds of hours', 'pro', 30_000_000, 500, '+18.80M', '0.0020'],
+    ])('%s', (_name, bench, price, hours, perItem, perHour) => {
+        const figure = cellFigure(quoteOf(route({ hours }), bench), price);
+        const { profit, profitPerHour } = figure.picked.result;
+
+        expect(profit * (1 / figure.picked.route.hours)).toBeCloseTo(profitPerHour, 4);
+        expect(figure.text).toBe(formatKMB(profitPerHour, 2));
+        const lines = figure.title.split('\n');
+        expect(lines.slice(0, 5)).toEqual([
+            `Profit per item: ${perItem}`,
+            `Items per hour: ${perHour}`,
+            'Cost to make one: 10.00M',
+            `Tax taken: ${formatKMB(price * MARKET_TAX, 2)}`,
+            `Price: ${formatKMB(price, 2)} (${bench === 'pro' ? 'Pro' : 'Yours'})`,
+        ]);
+        expect(lines[5] === LOSS_LINE).toBe(profit < 0);
+        expect(figure.title.includes(LOSS_LINE)).toBe(profit < 0);
+    });
+
+    test('a dash cell keeps its reason and gets no figures', () => {
+        const figure = cellFigure({ ok: false, reason: 'No enhancing route could be fully priced' }, 5_000_000);
+        expect(figure.title).toBe('No enhancing route could be fully priced');
+    });
+
+    test('a reused table follows a new price, the bench chip and new gear', () => {
+        const { container, sellTable, buyTable } = buildMarket({ level: 7, askRows: 1 });
+        const hover = () => sellTable.querySelector('.mwi-enh-profit-cell').title;
+        const bidHover = () => buyTable.querySelector('.mwi-enh-profit-cell').title;
+        feedBook('/items/iron_sword', 7, [30_000_000], [20_000_000]);
+        column.processContainer(container);
+        expect(hover()).toContain('Price: 30.00M (Yours)');
+        expect(bidHover()).toContain('Price: 20.00M (Yours)');
+
+        feedBook('/items/iron_sword', 7, [5_000_000]);
+        column.processContainer(container);
+        expect(hover()).toContain('Price: 5.00M (Yours)');
+        expect(hover()).toContain(LOSS_LINE);
+
+        column.flipBench();
+        expect(hover()).toContain('(Pro)');
+        column.flipBench();
+
+        world.routes = routesFixture([route({ hours: 2 })]);
+        world.experienceBonus = 0.5;
+        dataManager.on.mock.calls.find(([event]) => event === 'items_updated')[1]();
+        vi.advanceTimersByTime(100);
+        expect(hover()).toContain('Items per hour: 0.50');
+    });
 });
 
 describe('the Y/P bench switch', () => {

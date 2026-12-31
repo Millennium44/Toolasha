@@ -176,21 +176,42 @@ export function pickRoute(candidates, price) {
 }
 
 /**
- * The tooltip for one row.
+ * Items per hour on a route, with enough digits that a route of hundreds of hours does not read as 0.00.
+ * @param {number} hours - Expected hours for one item
+ * @returns {string} The rate
+ */
+function itemsPerHourText(hours) {
+    const rate = 1 / hours;
+    return rate >= 0.1 ? rate.toFixed(2) : rate.toPrecision(2);
+}
+
+/**
+ * The tooltip for one row: the per-item figures behind the rate first, then the route.
  * @param {Object} route - The chosen route
  * @param {Object} result - {@link computeProfitPerHour}
  * @param {string|null} [bench=null] - benchNote() text when the figures use the pro bench
+ * @param {number} [price] - The row's price before tax, which `result` came from
+ * @param {boolean} [pro] - Whether the figures are the Pro bench's
  * @returns {string} Multi-line breakdown
  */
-export function describeRow(route, result, bench = null) {
+export function describeRow(route, result, bench = null, price = null, pro = Boolean(bench)) {
     const lines = [
+        `Profit per item: ${result.profit > 0 ? '+' : ''}${formatKMB(result.profit, 2)}`,
+        `Items per hour: ${itemsPerHourText(route.hours)}`,
+        `Cost to make one: ${formatKMB(route.totalCost, 2)}`,
+    ];
+    if (price > 0) {
+        lines.push(`Tax taken: ${formatKMB(price - result.revenue, 2)}`);
+        lines.push(`Price: ${formatKMB(price, 2)} (${pro ? 'Pro' : 'Yours'})`);
+    }
+    if (result.profit < 0) lines.push('Each one loses coins, so a faster enhancer loses more per hour.');
+    if (bench) lines.push(`Bench: ${bench}`);
+    lines.push(
         `Revenue after tax: ${formatWithSeparator(Math.round(result.revenue))}`,
-        `Expected cost from +0: ${formatWithSeparator(Math.round(route.totalCost))}`,
-        `Profit per item: ${formatWithSeparator(Math.round(result.profit))}`,
         `Expected time: ${timeReadable(route.hours * 3600)}`,
         `Expected attempts: ${formatWithSeparator(Math.round(route.attempts))}`,
-        `Expected protections: ${formatWithSeparator(Math.round(route.protections))}`,
-    ];
+        `Expected protections: ${formatWithSeparator(Math.round(route.protections))}`
+    );
     if (route.kind === 'mirror') {
         lines.push(`Philosopher's Mirrors: ${Math.round(route.mirrors * 10) / 10}`);
         if (route.mirrorFromLevel) lines.push(`Mirror from: +${route.mirrorFromLevel} (switch level)`);
@@ -209,7 +230,6 @@ export function describeRow(route, result, bench = null) {
             ? `the Philosopher's Mirror plan${route.mirrorFromLevel ? ` switching at +${route.mirrorFromLevel}` : ''} (best profit per hour at this price)`
             : 'best route at this price';
     if (bench) {
-        lines.unshift(`Bench: ${bench}`);
         lines.push(`Pro bench; ${routeNote}`);
     } else {
         lines.push(`Your enhancing stats; ${routeNote}`);
@@ -232,7 +252,7 @@ export function cellFigure(quote, price) {
     const { route, result } = picked;
     return {
         text: formatKMB(result.profitPerHour, 2),
-        title: describeRow(route, result, quote.benchNote || null),
+        title: describeRow(route, result, quote.benchNote || null, price, quote.bench === 'pro'),
         color: result.profitPerHour >= 0 ? config.COLOR_PROFIT : config.COLOR_LOSS,
         picked,
     };
@@ -406,6 +426,11 @@ class EnhanceProfitColumn {
         marketAPI.on(priceHandler);
         const unsubscribePricing = onPricingSettingChange(() => this.scheduleRepaint());
 
+        // The enhancing parameters move with gear, skill levels and drinks
+        const paramsHandler = () => this.scheduleRepaint();
+        const paramEvents = ['items_updated', 'skills_updated', 'consumables_updated'];
+        paramEvents.forEach((event) => dataManager.on(event, paramsHandler));
+
         const unregisterObserver = domObserver.onClass(
             'EnhanceProfitColumn',
             'MarketplacePanel_orderBooksContainer',
@@ -416,6 +441,7 @@ class EnhanceProfitColumn {
             dataManager.off('market_item_order_books_updated', bookHandler);
             marketAPI.off(priceHandler);
             unsubscribePricing();
+            paramEvents.forEach((event) => dataManager.off(event, paramsHandler));
             unregisterObserver();
             clearTimeout(this._repaintTimer);
             this._repaintTimer = null;
@@ -619,7 +645,7 @@ class EnhanceProfitColumn {
                   ])
               )
             : quote.reason;
-        const stamp = `${this.bench}|${side}|${itemHrid}|${level}|${askSignature}|${routesSignature}`;
+        const stamp = `${this.bench}|${quote.benchNote}|${side}|${itemHrid}|${level}|${askSignature}|${routesSignature}`;
         const complete =
             table.getAttribute(STAMP_ATTR) === stamp &&
             theadRow.querySelectorAll(`.${HEADER_CLASS}`).length === 1 &&
