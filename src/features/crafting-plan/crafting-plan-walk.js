@@ -667,6 +667,8 @@ class CraftingPlanWalk {
      * @param {(step: Object) => string} [options.nothingLine] - Why the plan has no count for a step any more, in place
      *   of the walk's own line; '' when the caller has no reason of its own
      * @param {() => string} [options.standing] - A warning kept after the step's line while it applies, '' when it does not
+     * @param {(steps: Array<Object>, line: string) => void} [options.onEnd] - Told once when this walk ends, however it
+     *   ends, with its steps and its end line ('' for none). After the call that ended it has returned
      * @param {string} [starter] - Who started it. Crafting Plan's own surfaces take the default; the Iron Cow
      *   queue walk passes its own name, so turning Crafting Plan off does not end its walk
      * @returns {boolean} Whether a walk started
@@ -674,7 +676,7 @@ class CraftingPlanWalk {
     start(
         steps,
         starter = CRAFTING_PLAN_STARTER,
-        { finalNote = '', replan = null, endLine = null, nothingLine = null, standing = null } = {}
+        { finalNote = '', replan = null, endLine = null, nothingLine = null, standing = null, onEnd = null } = {}
     ) {
         if (!Array.isArray(steps) || steps.length === 0) return false;
         if (this.refuseStart()) return false;
@@ -697,6 +699,7 @@ class CraftingPlanWalk {
         this.endLine = endLine;
         this.nothingLine = nothingLine;
         this.standing = standing;
+        this.ended = onEnd;
         this.index = 0;
         this.active = true;
         this.message = '';
@@ -796,6 +799,18 @@ class CraftingPlanWalk {
                     } catch (error) {
                         console.error('[CraftingPlanWalk] An end listener failed:', error);
                     }
+                }
+            });
+        }
+        const ended = this.active ? this.ended : null;
+        this.ended = null;
+        if (ended) {
+            const steps = this.steps;
+            queueMicrotask(async () => {
+                try {
+                    await ended(steps, message);
+                } catch (error) {
+                    console.error('[CraftingPlanWalk] The end callback failed:', error);
                 }
             });
         }

@@ -259,6 +259,18 @@ function shrineBlock(buffHrid) {
     return shrineLevel(buffHrid) === null ? GUILD_UNLOADED : null;
 }
 
+/** Whether an item and a count can be asked for */
+const asksFor = (itemHrid, count) =>
+    Boolean(dataManager.getInitClientData()?.itemDetailMap?.[itemHrid]) && Number.isSafeInteger(count) && count > 0;
+
+/** "count more" of an item as a target that is never saved, counted from the copies held now */
+function passingTarget(itemHrid, count) {
+    const inventory = dataManager.getInventory();
+    if (!inventory || !asksFor(itemHrid, count)) return null;
+    const start = unenhancedHeld(inventory, { worn: true }).get(itemHrid) || 0;
+    return { id: 'passing', type: 'item', itemHrid, count, mode: 'more', start };
+}
+
 const craftPlanner = {
     panel: null,
     offs: [],
@@ -275,6 +287,8 @@ const craftPlanner = {
     marking: new Set(),
     /** Targets a "Plan" press is still saving, by character and what they ask for */
     adding: new Set(),
+    /** `planItem` calls still saving, so a second press answers with the first one's target */
+    pendingItems: new Map(),
     /** Lower starts not saved yet, by character then target: `{start, startAt}` */
     lows: new Map(),
     lowTimer: null,
@@ -672,6 +686,155 @@ const craftPlanner = {
         this.panel.panel
             ?.querySelector(`[data-craft-target="${this.shownId}"]`)
             ?.scrollIntoView?.({ block: 'nearest' });
+    },
+
+    /**
+     * Whether this character's targets are loaded, for a caller that has no window open. Asks for them when not.
+     * @returns {boolean}
+     */
+    _ready() {
+        const who = dataManager.getCurrentCharacterId();
+        if (!this.panel || !who || !dataManager.getInitClientData()) return false;
+        if (who !== this.owner) {
+            this._reset();
+            this.owner = who;
+            this.panel.render();
+        }
+        if (this.loadState === 'none') this.loading = this._load();
+        return this.loadState === 'loaded';
+    },
+
+    /**
+     * Save "count more" of an item as a "Plan" press does, without bringing up the window.
+     * @param {string} itemHrid
+     * @param {number} count
+     * @returns {Promise<{id: string, added: boolean, count: number}|null>} `added` false: saved already, and left as
+     *   it is. Null when nothing was saved
+     */
+    async planItem(itemHrid, count) {
+        const who = dataManager.getCurrentCharacterId();
+        const inventory = dataManager.getInventory();
+        if (!this.panel || !who || !inventory || !asksFor(itemHrid, count)) return null;
+        const key = `${who}|item|${itemHrid}`;
+        if (this.pendingItems.has(key)) return this.pendingItems.get(key);
+        // A "Plan" press is saving the same
+        if (this.adding.has(key)) return null;
+        // What is held now, before anything is waited for
+        const start = unenhancedHeld(inventory, { worn: true }).get(itemHrid) || 0;
+        const saving = this._saveItem(who, key, { type: 'item', itemHrid, count, mode: 'more', start });
+        this.pendingItems.set(key, saving);
+        try {
+            return await saving;
+        } catch (error) {
+            console.error('[CraftPlanner] The target could not be saved:', error);
+            return null;
+        } finally {
+            this.pendingItems.delete(key);
+        }
+    },
+
+    async _saveItem(who, key, fields) {
+        this._ready();
+        const generation = this.generation;
+        const stale = () => generation !== this.generation || who !== dataManager.getCurrentCharacterId();
+        await this.loading;
+        if (stale() || this.loadState !== 'loaded') return null;
+
+        const met = this._metIds(fields);
+        const saved = () => this._targets().find((target) => asksSame(target, fields, met));
+        const answer = (target, added) => ({ id: target.id, added, count: target.count });
+        const found = saved();
+        // One that could not be written is on screen only: nothing is saved
+        if (found) return found.unsaved ? null : answer(found, false);
+        const target = newTarget(fields);
+        this.adding.add(key);
+        try {
+            await this._change(addTargetOnce(target, met), target);
+        } finally {
+            this.adding.delete(key);
+        }
+        if (this._unsaved(who).has(target.id)) return null;
+        // Saved for the character who pressed, whoever is shown by now
+        if (stale()) return answer(target, true);
+        const kept = saved();
+        return kept && kept.id !== target.id ? answer(kept, false) : answer(target, true);
+    },
+
+    /**
+     * The saved targets of some ids, as they stand. Gone ids are left out.
+     * @param {string[]} ids
+     * @returns {Array<{id: string, itemHrid: string|null, count: number|null, done: boolean, paused: boolean}>|null}
+     *   Null while the targets are not loaded
+     */
+    targetsState(ids) {
+        if (!this._ready()) return null;
+        const targets = this._targets();
+        const plan = buildCraftPlan(targets, undefined, { buys: boughtItems(this.record) });
+        if (!plan.ready) return null;
+        const done = new Set(plan.targets.filter((entry) => entry.done).map((entry) => targets[entry.index].id));
+        return targets
+            .filter((target) => ids.includes(target.id))
+            .map((target) => ({
+                id: target.id,
+                itemHrid: target.itemHrid ?? null,
+                count: target.count ?? null,
+                done: Boolean(target.doneAt) || done.has(target.id),
+                paused: Boolean(target.pause?.on),
+            }));
+    },
+
+    /** Walk only these saved targets */
+    walkTargets(ids, options) {
+        const refused = this._walkRefusal();
+        if (refused) return refused;
+        const follow = this._follow();
+        const wanted = new Set(ids);
+        const targets = () =>
+            follow.targets().filter((target) => wanted.has(target.id) && !target.pause?.on && !target.doneAt);
+        return this._walkFor(targets, follow.buys, options);
+    },
+
+    /** Walk one craft and its parts, with a target that is never saved */
+    walkItem(itemHrid, count, options) {
+        const refused = this._walkRefusal();
+        if (refused) return refused;
+        const target = passingTarget(itemHrid, count);
+        if (!target) return { started: false, why: 'nothing' };
+        return this._walkFor(() => [target], this._follow().buys, options);
+    },
+
+    _walkRefusal() {
+        if (!this.panel) return { started: false, why: 'off' };
+        if (!this._ready()) return { started: false, why: 'not-loaded' };
+        // A walk already running is the player's: it is never replaced from outside
+        return craftingPlanWalk.active ? { started: false, why: 'busy' } : null;
+    },
+
+    _walkFor(targets, buys, { onEnd } = {}) {
+        if (!walkSteps(targets(), [], null, buys()).length) return { started: false, why: 'nothing' };
+        if (!startCraftWalk(targets, buys, { onEnd })) return { started: false, why: 'busy' };
+        this._showActionWindow();
+        return { started: true, why: null };
+    },
+
+    /**
+     * What a walk of one craft would do now. Changes nothing.
+     * @returns {{steps: number, buy: Array<{itemHrid: string, short: number}>}|null} `steps`: how many the walk could
+     *   queue now. `buy`: what it is short of and cannot gather or make. Null while not loaded
+     */
+    previewItem(itemHrid, count) {
+        if (!this._ready()) return null;
+        const target = passingTarget(itemHrid, count);
+        if (!target) return null;
+        const buys = boughtItems(this.record);
+        const plan = buildCraftPlan([target], undefined, { buys });
+        if (!plan.ready) return null;
+        return {
+            steps: walkSteps([target], [], null, buys).length,
+            buy: [...plan.buy, ...plan.other]
+                .filter((row) => row.short > 0 && row.itemHrid !== '/items/coin')
+                .map(({ itemHrid: hrid, short }) => ({ itemHrid: hrid, short })),
+        };
     },
 
     /**
@@ -1973,10 +2136,18 @@ const craftPlanner = {
     },
 };
 
-/** What the shrine planner's "Plan" button reaches the window through (`Toolasha.Guild.craftPlannerHandoff`) */
+/**
+ * What other surfaces reach the planner through (`Toolasha.Guild.craftPlannerHandoff`): the shrine planner's "Plan"
+ * button, and another script planning or walking one craft.
+ */
 export const craftPlannerHandoff = {
     isAvailable: () => Boolean(craftPlanner.panel),
     plan: (buffHrid, targetLevel) => craftPlanner.planTarget({ type: 'shrine', buffHrid, targetLevel }),
+    planItem: (itemHrid, count) => craftPlanner.planItem(itemHrid, count),
+    targetsState: (ids) => craftPlanner.targetsState(ids),
+    walkTargets: (ids, options) => craftPlanner.walkTargets(ids, options),
+    walkItem: (itemHrid, count, options) => craftPlanner.walkItem(itemHrid, count, options),
+    previewItem: (itemHrid, count) => craftPlanner.previewItem(itemHrid, count),
 };
 
 export default craftPlanner;

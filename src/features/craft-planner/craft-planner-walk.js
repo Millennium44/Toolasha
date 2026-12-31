@@ -214,6 +214,21 @@ function boughtLine({ gather, itemHrid }, buys) {
     return names.length ? `${names.join(' and ')} ${names.length > 1 ? 'are' : 'is'} on Buy now: skip this step` : '';
 }
 
+/** What became of a walk's steps, for whoever asked for the walk. A count is in actions; null means endless */
+function outcome(steps, line) {
+    const said = (step, count) => ({
+        itemHrid: step.gather ? step.gather[0].itemHrid : step.itemHrid,
+        actionHrid: step.actionHrid,
+        count,
+        gather: Boolean(step.gather),
+    });
+    return {
+        queued: steps.filter((step) => step.done).map((step) => said(step, step.queuedCount)),
+        skipped: steps.filter((step) => step.skipped).map((step) => said(step, step.count)),
+        line,
+    };
+}
+
 /** Whether the running walk is this feature's */
 export const isCraftWalkRunning = () => craftingPlanWalk.active && craftingPlanWalk.starter === CRAFT_PLANNER_STARTER;
 
@@ -226,9 +241,10 @@ export function refreshCraftWalk() {
  * Walk the gathering the targets are short of and the crafts behind it.
  * @param {() => Array<Object>} targetsNow - The saved targets, asked again at each step
  * @param {() => Set<string>} buysNow - The items bought rather than made, asked again at each step too
+ * @param {{onEnd?: (result: {queued: Array<Object>, skipped: Array<Object>, line: string}) => void}} [options]
  * @returns {boolean} False when there was nothing to walk or another walk is in the way
  */
-export function startCraftWalk(targetsNow, buysNow) {
+export function startCraftWalk(targetsNow, buysNow, { onEnd = null } = {}) {
     const first = walkSteps(targetsNow(), [], null, buysNow());
     if (!first.length) return false;
     return craftingPlanWalk.start(first, CRAFT_PLANNER_STARTER, {
@@ -236,6 +252,7 @@ export function startCraftWalk(targetsNow, buysNow) {
         nothingLine: (step) => boughtLine(step, buysNow()),
         endLine: (steps, warn) => endLine(targetsNow(), steps, warn, buysNow()),
         standing: queueBlockerLine,
+        onEnd: onEnd && ((steps, line) => onEnd(outcome(steps, line))),
     });
 }
 

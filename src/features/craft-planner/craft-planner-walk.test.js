@@ -138,7 +138,7 @@ vi.mock('../../utils/react-input.js', () => ({
 }));
 vi.mock('./craft-planner-buttons.js', () => ({ startPlanButtons: () => () => {} }));
 
-const { default: craftPlanner } = await import('./craft-planner-ui.js');
+const { default: craftPlanner, craftPlannerHandoff: hook } = await import('./craft-planner-ui.js');
 const { walkSteps } = await import('./craft-planner-walk.js');
 const { default: craftingPlanWalk } = await import('../crafting-plan/crafting-plan-walk.js');
 const { addTarget, mergeCraftTargets } = await import('./craft-targets-store.js');
@@ -214,6 +214,91 @@ describe('the window on a phone, hidden for the walk', () => {
         await settle();
 
         expect(shown()).toBe(back);
+    });
+});
+
+describe('the hook for another script', () => {
+    const record = () => JSON.stringify(game.stored.get('craftPlannerTargets_c1'));
+    const saved = () => Object.values(game.stored.get('craftPlannerTargets_c1').targets);
+    const lumber = item('lumber');
+
+    it.each([
+        ['walkItem', () => hook.walkItem(lumber, 4)],
+        ['walkTargets', () => hook.walkTargets(['a'])],
+    ])('%s walks its own craft and leaves the saved record as it was', async (_name, walk) => {
+        // 4 lumber held already: a walk of 4 more still crafts 4
+        game.lumber = 4;
+        await open();
+        const before = record();
+
+        expect(walk()).toEqual({ started: true, why: null });
+        await settle();
+        expect(strip()).toContain('craft 4 Lumber');
+        await queue('/actions/crafting/lumber', 4);
+        await vi.advanceTimersByTimeAsync(120_000);
+
+        expect(record()).toBe(before);
+    });
+
+    it.each([
+        ['finished', () => [press('Skip'), press('Skip')]],
+        ['stopped', () => press('Stop')],
+        ['a character change', () => game.events.get('character_switching')?.()],
+        ['the planner switched off', () => craftPlanner.disable()],
+        ['another walk', () => craftingPlanWalk.start([{ key: 'x', kind: 'craft', actionHrid: '/a', label: 'x' }])],
+    ])('tells the caller once how its walk ended: %s', async (_case, end) => {
+        const ends = [];
+        await open();
+        hook.walkItem(item('bench'), 2, { onEnd: (result) => ends.push(result) });
+
+        end();
+        craftingPlanWalk.stop('');
+        await settle();
+
+        expect(ends).toHaveLength(1);
+        expect(Object.keys(ends[0])).toEqual(['queued', 'skipped', 'line']);
+    });
+
+    it('says what was queued', async () => {
+        const ends = [];
+        await open();
+        hook.walkItem(lumber, 4, { onEnd: (result) => ends.push(result) });
+
+        await queue('/actions/crafting/lumber', 4);
+        await settle();
+
+        expect(ends[0].queued).toEqual([
+            { itemHrid: lumber, actionHrid: '/actions/crafting/lumber', count: 4, gather: false },
+        ]);
+    });
+
+    it('saves one "more" for two presses at once and none over one saved already', async () => {
+        game.stored.set('craftPlannerTargets_c1', undefined);
+        craftPlanner.initialize();
+
+        const [first, second] = await Promise.all([hook.planItem(lumber, 4), hook.planItem(lumber, 4)]);
+        const third = await hook.planItem(lumber, 9);
+
+        expect(saved()).toHaveLength(1);
+        expect(first).toEqual({ id: saved()[0].id, added: true, count: 4 });
+        expect(second).toEqual(first);
+        expect(third).toEqual({ ...first, added: false });
+        expect(hook.targetsState([first.id, 'gone'])).toEqual([
+            { id: first.id, itemHrid: lumber, count: 4, done: false, paused: false },
+        ]);
+    });
+
+    it('says why nothing is walked, and previews without changing anything', async () => {
+        expect(hook.walkItem(lumber, 4)).toEqual({ started: false, why: 'off' });
+        await open();
+        const before = record();
+
+        game.logs = 0;
+        expect(hook.previewItem(lumber, 4)).toEqual({ steps: 2, buy: [] });
+        game.logs = 16;
+        expect(hook.walkItem(lumber, 4)).toEqual({ started: true, why: null });
+        expect(hook.walkItem(lumber, 4)).toEqual({ started: false, why: 'busy' });
+        expect(record()).toBe(before);
     });
 });
 
