@@ -775,6 +775,8 @@ function plan(targets, state, skip, buys) {
         let done = asked.done;
         let reached;
         let lower;
+        /** How many an open "more" still asks for */
+        let left;
         const more = asked.more;
         if (more && target.mode !== 'have' && target.doneAt) {
             result.targets.push({ index, done: true, covered: true });
@@ -809,6 +811,7 @@ function plan(targets, state, skip, buys) {
             }
             const met = Math.min(wanted, Math.max(0, owned - base));
             done = met >= wanted;
+            if (target.mode !== 'have') left = wanted - met;
             if (done && target.mode !== 'have') reached = base + wanted;
             // Copies a "more" has yet to make are nobody else's to count
             spoken.set(itemHrid, (spoken.get(itemHrid) || 0) + (target.mode === 'have' ? wanted : met));
@@ -904,6 +907,7 @@ function plan(targets, state, skip, buys) {
         }
         const changed = {
             ...(reached === undefined ? {} : { reached }),
+            ...(left === undefined ? {} : { left }),
             ...(lower === undefined ? {} : { lower }),
             ...(asked.shrine ? { shrine: asked.shrine } : {}),
         };

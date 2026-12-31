@@ -63,6 +63,7 @@ import {
     addTargetOnce,
     asksSame,
     changeCraftTargets,
+    keepStockTarget,
     countsTime,
     CRAFT_TARGETS_KEY,
     loadCraftTargets,
@@ -70,7 +71,6 @@ import {
     markDone,
     moveTarget,
     newTarget,
-    raiseStock,
     removeTarget,
     setAmount,
     setBuys,
@@ -773,21 +773,49 @@ const craftPlanner = {
         }
         // Another press is saving this item
         if (this.pendingItems.has(key)) return null;
-        const result = await this._savePending(who, key, { type: 'item', itemHrid, count, mode: 'have' });
-        if (!result) return null;
-        const mine = () => who === this.owner && who === dataManager.getCurrentCharacterId();
-        const find = () => (mine() ? this._targets().find((entry) => entry.id === result.id) : null);
-        let target = find();
-        let raised = false;
-        if (!result.added && target?.mode === 'have' && !target.pause?.on && target.count < count) {
-            const met = this._metIds({ type: 'item' });
-            const saved = await this._change(raiseStock(itemHrid, count, met, () => (raised = true)));
-            if (!saved && mine()) return null;
-            target = find() || target;
+        try {
+            return await this._keepStock(who, key, itemHrid, short, count);
+        } catch (error) {
+            console.error('[CraftPlanner] The target could not be saved:', error);
+            return null;
         }
-        const wanted = target?.mode === 'more' ? short : count;
-        const covers = raised || (target?.count ?? result.count) >= wanted;
-        return { added: result.added, raised, covers, paused: Boolean(target?.pause?.on) };
+    },
+
+    async _keepStock(who, key, itemHrid, short, count) {
+        this._ready();
+        const generation = this.generation;
+        const stale = () => generation !== this.generation || who !== dataManager.getCurrentCharacterId();
+        await this.loading;
+        await this.adding.get(key);
+        if (stale() || this.loadState !== 'loaded') return null;
+
+        const buys = boughtItems(this.record);
+        const judge = (targets) => {
+            const plan = buildCraftPlan(targets, undefined, { buys });
+            if (!plan.ready) throw new Error('The plan could not be worked out');
+            return new Map(plan.targets.map((entry) => [targets[entry.index].id, entry]));
+        };
+        const unsaved = this._unsaved(who);
+        const carried = [...unsaved.values()];
+        const release = this._claim(key);
+        let outcome;
+        try {
+            const target = newTarget({ type: 'item', itemHrid, count, mode: 'have' });
+            outcome = await keepStockTarget(who, target, judge, carried.map(addTarget));
+        } finally {
+            release();
+        }
+        if (!outcome) return null;
+        for (const target of carried) unsaved.delete(target.id);
+        const { entry, added, raised, left, record } = outcome;
+        if (!stale()) {
+            this.record = record;
+            if (added || raised) this.cheapest = null;
+            this._planChanged();
+            this._render();
+        }
+        const enough = entry.mode === 'more' ? (left ?? entry.count) >= short : entry.count >= count;
+        return { added, raised, covers: added || raised || enough, paused: Boolean(entry.pause?.on) };
     },
 
     /** Bring up the window with its targets listed */

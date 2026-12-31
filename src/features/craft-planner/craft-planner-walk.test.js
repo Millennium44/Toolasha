@@ -1019,7 +1019,10 @@ describe('keeping stock from outside', () => {
     it.each([
         ['a higher need raises it', 9, null, { raised: true }, 12],
         ['a lower need leaves it', 2, null, { raised: false }, 8],
-        ['one another tab raised higher is left', 9, 20, { raised: false }, 20],
+        ['one another tab raised higher is left', 9, { count: 20 }, { raised: false }, 20],
+        ['one another tab lowered is raised', 5, { count: 4 }, { raised: true }, 8],
+        // 3 held over a start of 0: "6 more" still asks for 3
+        ['an open "more" short of it is not enough', 5, { mode: 'more', count: 6, start: 0 }, { covers: false }, 6],
     ])('on a later press %s', async (_name, short, elsewhere, answer, count) => {
         game.stored.clear();
         game.lumber = 3;
@@ -1029,12 +1032,12 @@ describe('keeping stock from outside', () => {
         // Written by another tab: this one still holds the 8
         if (elsewhere) {
             const next = structuredClone(game.stored.get('craftPlannerTargets_c1'));
-            next.targets[id].count = elsewhere;
+            Object.assign(next.targets[id], elsewhere);
             game.stored.set('craftPlannerTargets_c1', next);
         }
 
         expect(await hook.planStock(lumber, short)).toEqual({ ...ok, ...answer });
-        expect(saved()).toEqual([expect.objectContaining({ id, pos, mode: 'have', count })]);
+        expect(saved()).toEqual([expect.objectContaining({ id, pos, mode: elsewhere?.mode || 'have', count })]);
     });
 
     it('saves nothing for an item nothing makes, and nothing for a character that left', async () => {

@@ -285,24 +285,6 @@ export const setAmount = (id, value) => (record) => {
     record.targets[id] = next;
 };
 
-/**
- * Edit: raise the item's "have" to `count`, when it is the only open target of the item and is not paused. A "more" in
- * `met` is finished, so not open. `onRaise` is told when what is stored was changed
- */
-export const raiseStock = (itemHrid, count, met, onRaise) => (record) => {
-    const open = Object.values(record.targets).filter(
-        (entry) =>
-            entry?.type === 'item' &&
-            entry.itemHrid === itemHrid &&
-            !entry.doneAt &&
-            !(entry.mode === 'more' && met.has(entry.id))
-    );
-    const [target] = open;
-    if (open.length !== 1 || target.mode !== 'have' || target.pause?.on || !(count > target.count)) return;
-    record.targets[target.id] = withAmount(target, count);
-    onRaise();
-};
-
 /** A target paused, or counted again */
 export const withPause = (target, on) => ({ ...target, pause: { on, at: stampAfter([target.pause?.at]) } });
 
@@ -472,4 +454,48 @@ export async function changeCraftTargets(characterId, ...edits) {
         STORE
     );
     return result ? next : null;
+}
+
+/**
+ * Keep an item in stock, decided against what is stored, in one transaction: `target`, a "have", is added when no
+ * target of the item is open; the only open one, an unpaused "have" for fewer, is raised to its count. Nothing is
+ * written otherwise.
+ * @param {string} characterId
+ * @param {Object} target - From {@link newTarget}
+ * @param {Function} judge - Of the stored targets, a map by id of `{done, left}`: whether each is met, and how many an
+ *   open "more" still asks for
+ * @param {Function[]} [carried] - Edits to save first
+ * @returns {Promise<{entry: Object, added: boolean, raised: boolean, left: number|undefined, record: Object}|null>}
+ *   `entry`: the target that asks for the item now. Null when nothing could be read or saved
+ */
+export async function keepStockTarget(characterId, target, judge, carried = []) {
+    let outcome = null;
+    const result = await storage.update(
+        `${CRAFT_TARGETS_KEY}_${characterId}`,
+        (current) => {
+            outcome = null;
+            if (!isReadable(current)) return undefined;
+            const next = mergeCraftTargets(current, null);
+            for (const edit of carried) edit(next);
+            const stored = shownTargets(next);
+            const state = judge(stored);
+            const met = new Set(stored.filter((entry) => state.get(entry.id)?.done).map((entry) => entry.id));
+            const open = stored.filter((entry) => asksSame(entry, target, met));
+            const [first] = open;
+            const added = !first;
+            const raised =
+                open.length === 1 &&
+                first.mode === 'have' &&
+                !first.doneAt &&
+                !first.pause?.on &&
+                target.count > first.count;
+            if (added) addTarget(target)(next);
+            if (raised) next.targets[first.id] = withAmount(next.targets[first.id], target.count);
+            const entry = next.targets[added ? target.id : first.id];
+            outcome = { entry, added, raised, left: state.get(entry.id)?.left, record: next };
+            return added || raised || carried.length ? next : undefined;
+        },
+        STORE
+    );
+    return result ? outcome : null;
 }
