@@ -26,6 +26,10 @@ The planner shows how long your gathering and crafting will take. Change a targe
 
 Add a shrine level as a Craft Planner target, from the planner or the shrine planner's new Plan button, and pick which items or tokens pay for each credit color. Credits, tokens and picked items you already hold are taken off, and the rest goes into your gather and craft lists.
 
+### Plan an Iron Cow's short food and drinks
+
+On Iron Cow characters the Consumables panel has a "Plan these" button. It adds the food and drinks you are short of to the Craft Planner, ready to walk, and raises the numbers when you press it again later.
+
 ### Go back and forward in a guided walk
 
 Two arrows on the walk bar move between steps, in every guided walk. A skipped step can still be queued, one already queued is marked, and the walk ends only when no step is left open.
