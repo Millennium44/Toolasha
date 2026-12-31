@@ -1300,11 +1300,13 @@ const craftPlanner = {
             ['craft', time.craft],
         ].filter(([, seconds]) => seconds !== null);
         const bill = this._buildBill(plan.buy || []);
-        if (!parts.length && !uncounted.length && !bill) return null;
+        if (!parts.length && !uncounted.length && !time.queued && !bill) return null;
         const box = el('div', { display: 'flex', flexDirection: 'column', gap: '1px' });
         box.dataset.craftTime = 'true';
         const heads = el('div', { display: 'flex', flexWrap: 'wrap', gap: '2px 16px', fontWeight: '600' });
-        if (parts.length || bill) box.appendChild(heads);
+        if (parts.length || time.queued || bill) box.appendChild(heads);
+        // Queued work still has to run, whether or not anything else can be timed
+        if (!parts.length && time.queued) heads.appendChild(el('span', {}, 'TIME LEFT: what is queued'));
         if (parts.length) {
             const total = parts.reduce((sum, [, seconds]) => sum + seconds, 0);
             const queued = time.queued ? ' + what is queued' : '';
@@ -1517,6 +1519,15 @@ const craftPlanner = {
         input.dataset.craftKey = `amount-${target.id}`;
         input.dataset.craftAmount = target.id;
         const owner = this.owner;
+        // A wheel would step the number, and leaving the field would save that. Read-only, it cannot; the page scrolls
+        input.addEventListener(
+            'wheel',
+            () => {
+                input.readOnly = true;
+                setTimeout(() => (input.readOnly = false));
+            },
+            { passive: true }
+        );
         input.addEventListener('focus', () => {
             if (this.rowProblem?.id !== target.id) return;
             this.rowProblem = null;

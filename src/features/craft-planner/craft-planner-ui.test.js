@@ -232,13 +232,23 @@ describe('saved targets', () => {
         }
     });
 
-    /** The merge of a build that knows neither `edit` nor `pause`: the copy moved last, field by field */
+    /**
+     * One target through the merge of a build that knows neither `edit` nor `pause` (main at b9b8be439): the copy
+     * moved last field by field, then the first done mark and the newest start
+     */
     const oldMerge = (a, b) => {
         const copies = [a, b].sort(
             (x, y) => (x.posAt || 0) - (y.posAt || 0) || JSON.stringify(x).localeCompare(JSON.stringify(y))
         );
-        return Object.assign({}, ...copies);
+        const merged = Object.assign({}, ...copies);
+        const [done] = copies.filter((copy) => copy.doneAt).sort((x, y) => x.doneAt - y.doneAt);
+        if (done) Object.assign(merged, { doneAt: done.doneAt, reached: done.reached });
+        const [started] = copies.filter((copy) => copy.startAt).sort((x, y) => y.startAt - x.startAt);
+        if (started) Object.assign(merged, { start: started.start, startAt: started.startAt });
+        return merged;
     };
+    /** The record with one target as given */
+    const withTarget = (list, entry) => ({ ...list, targets: { ...list.targets, [entry.id]: entry } });
 
     it.each([
         ['the edit first', true],
@@ -316,6 +326,67 @@ describe('saved targets', () => {
         markDone('a', 20, 15)(list);
         setAmount('a', 3)(list);
         expect(mergeCraftTargets(list, null).targets.a).toMatchObject({ count: 3, reached: 20 });
+    });
+
+    // "5 more" from 10, finished on a build that writes no `doneOf`, then raised elsewhere: its merge overwrites the count
+    it.each([50, 9])('opens a target an older build finished and another device raised to %i', (raised) => {
+        const base = record(addTarget(fresh('a', 10)));
+        const old = { ...base.targets.a, doneAt: Date.now(), reached: 15 };
+        vi.advanceTimersByTime(10);
+        const phone = structuredClone(base);
+        setAmount('a', raised)(phone);
+        const synced = withTarget(base, oldMerge(old, { ...phone.targets.a, posAt: old.posAt + 1 }));
+
+        expect(synced.targets.a).toMatchObject({ count: raised, reached: 15 });
+        expect(mergeCraftTargets(phone, synced).targets.a.doneAt).toBeUndefined();
+        expect(mergeCraftTargets(synced, null).targets.a.doneAt).toBeUndefined();
+    });
+
+    // A "5 more" from 100 done at 105, then B "25 more" done at 130: raised to 20, A has made 5 of its own
+    it.each([
+        ['the later one still listed', []],
+        ['the later one removed', [removeTarget('b')]],
+    ])('counts none of a later "more" when a done one is raised, with %s', (_name, then) => {
+        const list = record(addTarget(fresh('a', 100)), addTarget(fresh('b', 100)));
+        markDone('a', 105, 5)(list);
+        vi.advanceTimersByTime(10);
+        markDone('b', 130, 5)(list);
+        for (const edit of then) edit(list);
+        const before = structuredClone(list);
+
+        setAmount('a', 20)(list);
+        expect(list.targets.a.start).toBe(125);
+        expect(list.targets.a.doneAt).toBeUndefined();
+
+        // Raised where the mark was not known, so the merge is what opens it
+        const unaware = record(addTarget(fresh('a', 100)));
+        vi.advanceTimersByTime(10);
+        setAmount('a', 20)(unaware);
+        expect(mergeCraftTargets(before, unaware).targets.a.start).toBe(125);
+        expect(mergeCraftTargets(unaware, before).targets.a.start).toBe(125);
+    });
+
+    it('restores the edited count an older build left beside the old one', () => {
+        const base = record(addTarget(target('a')));
+        const edited = structuredClone(base);
+        setAmount('a', 20)(edited);
+        const backup = withTarget(base, oldMerge(edited.targets.a, { ...base.targets.a, posAt: 2 }));
+        expect(backup.targets.a).toMatchObject({ count: 5, edit: { value: 20 } });
+
+        vi.advanceTimersByTime(1000);
+        const restored = restampRestoredRecord('craftPlannerTargets_c1', backup);
+
+        expect(mergeCraftTargets(restored, edited).targets.a.count).toBe(20);
+    });
+
+    it('keeps a done target done through a restore', () => {
+        const backup = record(addTarget(fresh('a', 10)));
+        Object.assign(backup.targets.a, { doneAt: Date.now(), reached: 15 });
+
+        vi.advanceTimersByTime(1000);
+        const restored = restampRestoredRecord('craftPlannerTargets_c1', backup);
+
+        expect(mergeCraftTargets(restored, null).targets.a.doneAt).toBe(backup.targets.a.doneAt);
     });
 
     it('keeps a restored count and pause over newer ones in the gist', () => {
@@ -992,6 +1063,33 @@ describe('the window', () => {
         expect(body()).toContain('TIME LEFT: 1 day 4h + what is queued');
         expect(body()).toContain('gather 23h 32m · craft 4h 30m');
         expect(body()).toContain('not counted: Log, Coin, Silk, +1 more');
+    });
+
+    it.each([
+        ['everything queued', []],
+        ['only what cannot be timed', ['/items/coin']],
+    ])('still says what is queued takes time, with %s', async (_case, uncounted) => {
+        save(target('a'));
+        game.plan = () => ({ ...emptyPlan(), time: { gather: null, craft: null, uncounted, queued: true } });
+
+        await open();
+
+        expect(body()).toContain('TIME LEFT: what is queued');
+    });
+
+    it('lets no wheel step a number that has the focus', async () => {
+        save(item);
+        await open();
+        const input = amountField();
+        input.focus();
+
+        const wheel = new Event('wheel', { bubbles: true, cancelable: true });
+        input.dispatchEvent(wheel);
+
+        // Read-only while the event runs, which keeps the step off and leaves the scroll
+        expect([input.readOnly, wheel.defaultPrevented]).toEqual([true, false]);
+        await settle();
+        expect(input.readOnly).toBe(false);
     });
 
     it('never shows one character the targets of another', async () => {
