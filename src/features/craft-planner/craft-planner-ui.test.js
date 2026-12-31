@@ -330,6 +330,55 @@ describe('saved targets', () => {
         expect(mergeCraftTargets(unaware, before).targets.a.start).toBe(125);
     });
 
+    /** An older build's done mark: no `doneOf`, and no `past` for the targets done before it */
+    const oldDone = (list, id, reached, doneAt = Date.now()) => Object.assign(list.targets[id], { doneAt, reached });
+
+    it("keeps a raised target's start through every sync with a build that still holds its done mark", () => {
+        let pc = record(addTarget(fresh('a', 100)), addTarget(fresh('b', 100)));
+        let phone = structuredClone(pc);
+        oldDone(pc, 'a', 105);
+        vi.advanceTimersByTime(10);
+        oldDone(pc, 'b', 130);
+        phone = mergeCraftTargets(phone, pc);
+        vi.advanceTimersByTime(10);
+        setAmount('a', 20)(phone);
+        const sync = () => {
+            vi.advanceTimersByTime(10);
+            const entries = Object.keys(phone.targets).map((id) => [id, oldMerge(pc.targets[id], phone.targets[id])]);
+            pc = { ...pc, targets: Object.fromEntries(entries) };
+            phone = mergeCraftTargets(phone, pc);
+        };
+
+        for (let round = 0; round < 4; round++) sync();
+        expect(phone.targets.a).toMatchObject({ start: 125, count: 20 });
+        expect(phone.targets.a.doneAt).toBeUndefined();
+
+        // Sold down to 110, which the window saves; then made again, and raised once more
+        lowerStart('a', 110, phone.targets.a.startAt)(phone);
+        sync();
+        sync();
+        expect(phone.targets.a.start).toBe(110);
+        setAmount('a', 30)(phone);
+        sync();
+        sync();
+        expect(phone.targets.a.start).toBe(110);
+    });
+
+    it.each([
+        ['an older build finished the later one, since removed', 1, [removeTarget('b')]],
+        ['one write of an older build finished both', 0, []],
+    ])('counts none of a later "more" where %s', (_name, apart, then) => {
+        const list = record(addTarget(fresh('a', 100)), addTarget(fresh('b', 100)));
+        const at = Date.now();
+        oldDone(list, 'a', 105, at);
+        oldDone(list, 'b', 130, at + apart);
+        for (const edit of then) edit(list);
+
+        setAmount('a', 20)(list);
+
+        expect(list.targets.a.start).toBe(125);
+    });
+
     it('restores the edited count an older build left beside the old one', () => {
         const base = record(addTarget(target('a')));
         const edited = structuredClone(base);
