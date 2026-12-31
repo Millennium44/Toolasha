@@ -361,7 +361,14 @@ export function readCraftPlanState() {
                 const efficiency = getActionEfficiencyContext(action, { isProduction: false, gameData });
                 const repeats = calculateActionsPerHour(efficiency.actionTime) * efficiency.efficiencyMultiplier;
                 const rate = yieldOf(gameData, action, itemHrid, efficiency, repeats);
-                return rate.gathered > 0 ? rate : null;
+                if (!(rate.gathered > 0)) return null;
+                const odds = {
+                    gathering: efficiency.totalGathering || 0,
+                    abundance: efficiency.abundance || 0,
+                    processing: rate.processedItemHrid ? efficiency.processingBonus : 0,
+                    repeats: efficiency.efficiencyMultiplier,
+                };
+                return { ...rate, odds };
             } catch {
                 return null;
             }
@@ -461,6 +468,7 @@ function gatherRow(state, row, spot, forProcessing, perCraftRaw) {
         rateUnknown: Boolean(spot.action) && !rate,
         processed: rate?.processedItemHrid ? { itemHrid: rate.processedItemHrid, perHour: rate.processed } : null,
         seconds,
+        odds: rate?.odds || null,
     };
 }
 
