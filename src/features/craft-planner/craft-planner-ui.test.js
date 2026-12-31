@@ -54,6 +54,7 @@ vi.mock('../../core/data-manager.js', () => {
             get characterData() {
                 return game.characterData;
             },
+            getItemDetails: (hrid) => items[hrid] ?? null,
             getCharacterGuildBuffLevel: () => game.buffLevel,
             isGuildBuffMapKnown: () => game.buffsKnown,
             getBuffStateVersion: () => 1,
@@ -105,6 +106,9 @@ vi.mock('../../core/storage.js', () => ({
 vi.mock('../../utils/drop-sources.js', () => ({
     zonesDroppingItem: (itemHrid) => (itemHrid === '/items/log' ? [{ zoneHrid: '/actions/combat/a' }] : []),
 }));
+vi.mock('../../utils/combat-zone-open.js', () => ({
+    openCombatZoneAtTier: async () => ({ opened: true, tierConfirmed: true, filled: true }),
+}));
 vi.mock('../../utils/asset-manifest.js', () => ({ default: { getSpriteUrl: async () => null } }));
 vi.mock('../../utils/item-navigation.js', () => ({
     navigateToAction: (hrid) => game.opened.push(hrid) > 0,
@@ -126,6 +130,7 @@ vi.mock('./craft-plan.js', () => ({
 }));
 
 const { default: craftPlanner, craftPlannerHandoff } = await import('./craft-planner-ui.js');
+const { BestZoneBox } = await import('../combat-sim/best-zone-box.js');
 const {
     addTarget,
     changeCraftTargets,
@@ -1221,6 +1226,48 @@ describe('Best zone on a missing material', () => {
         const offered = [...document.querySelectorAll('button')].filter((node) => node.textContent === 'Best zone');
         expect(offered).toHaveLength(1);
         offered[0].click();
-        expect(openBestZone).toHaveBeenCalledWith('/items/log', { need: 6 });
+        expect(openBestZone).toHaveBeenCalledWith('/items/log', expect.objectContaining({ need: 6 }));
+    });
+
+    it.each([
+        { after: 'left open', leave: () => {} },
+        { after: 'minimized', leave: () => craftPlanner.panel.minimize() },
+        { after: 'closed', leave: () => craftPlanner.panel.hide() },
+    ])("makes way for the game's window on Fight, the planner $after", async ({ after, leave }) => {
+        const box = new BestZoneBox({
+            cancelBestZone: () => {},
+            runBestZone: async () => ({
+                status: 'done',
+                rows: [{ zone: { zoneHrid: '/actions/combat/a', difficultyTier: 0, name: 'A' }, itemsPerHour: 5 }],
+                gear: { id: '7', name: 'Tank' },
+                defaultLoadout: null,
+                loadouts: [],
+                hours: 10,
+            }),
+        });
+        window.Toolasha = {
+            Sim: { combatSimUI: { openBestZone: (hrid, o) => box.open(hrid, o.need, o.onFight) } },
+        };
+        game.stored.set('craftPlannerTargets_c1', record(addTarget(target('a'))));
+        game.plan = () => ({ ...emptyPlan(), other: [row({ sources: [] })] });
+        await open();
+        const rect = vi
+            .spyOn(Element.prototype, 'getBoundingClientRect')
+            .mockReturnValue({ left: 0, top: 0, right: 500, bottom: 500, width: 500, height: 500 });
+        press('Best zone');
+        await settle();
+        leave();
+        const modal = document.createElement('div');
+        modal.className = 'Modal_modal__x';
+        modal.innerHTML = '<div class="SkillActionDetail_skillActionDetail__x"></div>';
+        document.body.appendChild(modal);
+
+        document.querySelector('[data-best-zone="fight"]').click();
+        await settle();
+        rect.mockRestore();
+
+        expect(document.getElementById('toolasha-best-zone')).toBeNull();
+        expect(document.body.textContent).toContain('Pick loadout "Tank"');
+        if (after !== 'closed') expect(craftPlanner.panel.panel.style.zIndex).toBe('10');
     });
 });

@@ -797,6 +797,7 @@ export class SimEditor {
      */
     refreshFromGame() {
         if (!this._editorInitialized) return false;
+        this._followDefaultLoadout();
         const moved = this._syncSelfFromGame();
         // The party is checked here too, and deliberately only redrawn rather
         // than reloaded: the loaded players are the user's scenario, and a panel
@@ -1141,6 +1142,40 @@ export class SimEditor {
             this._onOwnTab(() => this.applyLoadoutByName(byId && byId.name === saved ? byId : saved));
         } catch (error) {
             console.error('[SimEditor] Failed to restore the loadout selection:', error);
+        }
+    }
+
+    /**
+     * Put on a changed "Default loadout" setting's loadout when the panel is opened again, under the rules of a first
+     * opening: nothing ever picked, and nothing edited.
+     * @private
+     */
+    async _followDefaultLoadout() {
+        if (this.labMode || this.skillingMode) return;
+        const name = config.getSettingValue('combatSim_defaultLoadout', '') || '';
+        const worn = this._loadoutFromSetting ? this._selectedLoadoutName : '';
+        if (name === worn) return;
+        const owner = dataManager.getCurrentCharacterId?.() ?? null;
+        const scenario = this._scenarioToken;
+        try {
+            const picked = await readScoped(LOADOUT_MEMORY_KEY, 'settings', null);
+            if ((dataManager.getCurrentCharacterId?.() ?? null) !== owner) return;
+            if (this._scenarioToken !== scenario || picked !== null || !this._isUntouchedParty()) return;
+            const self = this._selfHrid;
+            if (this._loadoutFromSetting && this._originalDTOs?.[self]) {
+                this._editedDTOs[self] = structuredClone(this._originalDTOs[self]);
+                this._selectedLoadoutName = '';
+                this._forgetAppliedLoadouts(self);
+                this._loadoutFromSetting = false;
+                this._recomputeLevelGapDebuffs();
+                this.renderEditor();
+            }
+            this._onOwnTab(() => {
+                this._applySettingLoadout();
+                return true;
+            });
+        } catch (error) {
+            console.error('[SimEditor] Failed to follow the default loadout:', error);
         }
     }
 

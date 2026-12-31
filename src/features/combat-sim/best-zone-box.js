@@ -17,6 +17,7 @@ import { formatWithSeparator, timeReadable } from '../../utils/formatters.js';
 import { GAME_COLORS, GAME_FRAME, styleGameButton } from '../../utils/game-look.js';
 import { getIconHref, getItemHridFromIconHref, getItemHridFromName } from '../../utils/game-lookups.js';
 import { hasCoarsePointer, isMobileMode } from '../../utils/mobile.js';
+import { showToast } from '../../utils/toast.js';
 import { bringPanelToFront, registerFloatingPanel, unregisterFloatingPanel } from '../../utils/panel-z-index.js';
 import { registerEscapeClose } from '../../utils/panel-escape.js';
 
@@ -103,8 +104,10 @@ export class BestZoneBox {
      * Show the box for an item and run for it
      * @param {string} itemHrid
      * @param {number|null} [need] - How many are wanted, when the caller knows
+     * @param {(message: string) => boolean} [onFight] - The opener's way out of the game window's road once Fight has
+     *   opened it; true when it shows `message` itself
      */
-    open(itemHrid, need = null) {
+    open(itemHrid, need = null, onFight = null) {
         const wanted = Number(need) > 0 ? Math.ceil(Number(need)) : null;
         this._create();
         bringPanelToFront(this.box);
@@ -112,16 +115,17 @@ export class BestZoneBox {
         // A second click while this item is running is the same ask
         if (this.state?.running && this.state.itemHrid === itemHrid) {
             this.state.need = wanted;
+            this.state.onFight = onFight;
             this._render();
             return;
         }
         const name = dataManager.getItemDetails(itemHrid)?.name || itemHrid.split('/').pop();
-        this._start({ itemHrid, name, need: wanted });
+        this._start({ itemHrid, name, need: wanted, onFight });
     }
 
     /**
      * Replace whatever is running or shown with a run for this ask
-     * @param {{itemHrid: string, name: string, need: number|null, gear?: string}} ask - gear: a picked loadout id,
+     * @param {{itemHrid: string, name: string, need: number|null, onFight: Function|null, gear?: string}} ask - gear: a picked loadout id,
      *   '' for what is worn; absent for the setting's order
      * @private
      */
@@ -275,7 +279,8 @@ export class BestZoneBox {
     _gear(state, result, line) {
         const { gear, loadouts } = result;
         const worn = result.skilling ? 'what you wear now (skilling gear: you are skilling)' : 'what you wear now';
-        line(`gear: ${gear.id ? gear.name : worn}`, result.skilling && !gear.id ? WARN : QUIET);
+        if (result.snapshotsOff) line('Loadout snapshots are off, so this uses what you wear now', WARN);
+        else line(`gear: ${gear.id ? gear.name : worn}`, result.skilling && !gear.id ? WARN : QUIET);
         if (!loadouts.length) return;
         const select = el('select', {
             background: 'rgba(0, 0, 0, 0.25)',
@@ -293,8 +298,8 @@ export class BestZoneBox {
         }
         select.value = gear.id;
         select.addEventListener('change', () => {
-            const { itemHrid, name, need } = state;
-            this._start({ itemHrid, name, need, gear: select.value });
+            const { itemHrid, name, need, onFight } = state;
+            this._start({ itemHrid, name, need, onFight, gear: select.value });
         });
         this.body.appendChild(select);
     }
@@ -350,9 +355,11 @@ export class BestZoneBox {
         else if (!opened.tierConfirmed) {
             note = `Set the difficulty to T${difficultyTier} yourself${count ? ` and the count to ${count}` : ''}.`;
         } else if (count && !opened.filled) note = `Type ${count} into the count yourself.`;
-        this._note(state, note);
-        // A phone has room for the game's window or this box, not both; a loadout still to be picked keeps it up
-        if (!note && isMobileMode() && !loadoutHint(state.result)) this.close();
+        const message = [note, opened?.opened ? loadoutHint(state.result) : ''].filter(Boolean).join(' ');
+        // The box would sit over the game's window (all of it on a phone), so it goes and says the rest elsewhere
+        const said = Boolean(opened?.opened && state.onFight?.(message));
+        this.close();
+        if (message && !said) showToast(message, { kind: 'warn', duration: 8000 });
     }
 
     _note(state, note) {
@@ -382,7 +389,10 @@ export function injectBestZoneButton(menu, host) {
     const node = document.createElement('button');
     node.type = 'button';
     node.textContent = 'Best zone';
-    node.className = menu.querySelector('button')?.className || '';
+    // The menu's rows are its full-width buttons; a small one (an amount preset) may come first
+    const buttons = [...menu.querySelectorAll('button')].filter((other) => !other.className.includes('mwi-'));
+    const row = buttons.find((other) => other.className.includes('Button_fullWidth')) || buttons[0];
+    node.className = row?.className || '';
     node.classList.add(BEST_ZONE_BUTTON_CLASS);
     node.addEventListener('click', (event) => {
         event.preventDefault();

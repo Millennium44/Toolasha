@@ -1258,6 +1258,29 @@ describe('the loadout selection is remembered', () => {
         expect(settings.values.get('simEditorLoadoutName') ?? null).toBe(stored);
     });
 
+    it.each([
+        { to: 'another loadout', next: 'Mage', edit: false, worn: 'Mage' },
+        { to: 'blank', next: '', edit: false, worn: '' },
+        { to: 'another, over an edit', next: 'Mage', edit: true, worn: 'Tank' },
+    ])('a reopened editor follows the setting changed to $to', async ({ next, edit, worn }) => {
+        bridge.snapshots = [named('Tank'), named('Mage')];
+        settings.values.delete('simEditorLoadoutName');
+        let value = 'Tank';
+        const spy = vi
+            .spyOn(config, 'getSettingValue')
+            .mockImplementation((key, fallback) => (key === 'combatSim_defaultLoadout' ? value : fallback));
+        const { editor } = await openEditor();
+        if (edit) editor.getEditedDTOs().player1.attackLevel = 150;
+        value = next;
+
+        editor.refreshFromGame();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        spy.mockRestore();
+
+        expect(editor.getSelectedLoadoutName()).toBe(worn);
+        expect(settings.values.get('simEditorLoadoutName') ?? null).toBeNull();
+    });
+
     test('picking one stores it, and the next opening applies it', async () => {
         bridge.snapshots = [{ name: 'Bruteforce', actionTypeHrid: '/action_types/combat' }];
         const first = await openEditor();

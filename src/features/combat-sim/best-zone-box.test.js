@@ -95,6 +95,17 @@ afterEach(() => {
 });
 
 describe('the item menu', () => {
+    test("takes the look of the menu's full-width rows, not of a small button above them", () => {
+        const menu = document.createElement('div');
+        menu.innerHTML =
+            '<svg><use href="/static/items_sprite.svg#fang"></use></svg>' +
+            '<button class="Button_small__a">1</button><button class="Button_fullWidth__b">Sell</button>';
+        document.body.appendChild(menu);
+        injectBestZoneButton(menu, combatSimUI);
+
+        expect(menu.querySelector('.mwi-best-zone-button').className).toContain('Button_fullWidth__b');
+    });
+
     test('offers Best zone for a combat drop only', () => {
         expect(menuFor('fang')?.textContent).toBe('Best zone');
         expect(menuFor('log')).toBeNull();
@@ -122,6 +133,37 @@ describe('Fight', () => {
         await flush();
 
         expect(mocks.opened).toEqual([['/actions/combat/a', 2, options]]);
+    });
+});
+
+describe('after Fight', () => {
+    test('the box goes and the loadout to pick is said in a toast', async () => {
+        vi.spyOn(loadoutSnapshot, 'getAllSnapshots').mockReturnValue([
+            { id: 7, name: 'Tank', actionTypeHrid: '/action_types/combat' },
+        ]);
+        mocks.sims = [sim()];
+        combatSimUI.openBestZone('/items/fang');
+        await flush();
+        const gear = box().querySelector('[data-best-zone="gear"]');
+        gear.value = '7';
+        gear.dispatchEvent(new Event('change'));
+        await flush();
+        press('fight');
+        await flush();
+
+        expect(box()).toBeNull();
+        expect(document.querySelector('.toolasha-toast').textContent).toContain('Pick loadout "Tank"');
+    });
+
+    test('a named loadout with snapshots off is said in the gear line', async () => {
+        config.getSetting.mockImplementation((key) => key !== 'loadoutSnapshot');
+        config.getSettingValue.mockImplementation((key, fallback) =>
+            key === 'combatSim_defaultLoadout' ? 'Tank' : fallback
+        );
+        combatSimUI.openBestZone('/items/fang');
+        await flush();
+
+        expect(box().textContent).toContain('Loadout snapshots are off, so this uses what you wear now');
     });
 });
 

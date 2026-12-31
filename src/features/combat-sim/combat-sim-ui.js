@@ -9308,13 +9308,14 @@ class CombatSimUI {
     /**
      * Open the "Where to get" box for an item: the item menu's and the Craft Planner's way in.
      * @param {string} itemHrid
-     * @param {{need?: number|null}} [options] - How many are wanted, when the caller knows
+     * @param {{need?: number|null, onFight?: Function}} [options] - How many are wanted, when the caller knows, and
+     *   the caller's way out of the game window's road (see `BestZoneBox.open`)
      * @returns {boolean} False while the simulator or the button's setting is off
      */
-    openBestZone(itemHrid, { need = null } = {}) {
+    openBestZone(itemHrid, { need = null, onFight = null } = {}) {
         if (!itemHrid || !bestZoneEnabled()) return false;
         this._bestZoneBox ||= new BestZoneBox(this);
-        this._bestZoneBox.open(itemHrid, need);
+        this._bestZoneBox.open(itemHrid, need, onFight);
         return true;
     }
 
@@ -9446,9 +9447,10 @@ class CombatSimUI {
     _wearForBestZone(store, choice, playerDTOs, selfHrid, gameData) {
         const named = (snap) => ({ id: String(snap.id ?? snap.name), name: snap.name });
         const combat = store.getAllSnapshots().filter((s) => s.actionTypeHrid === '/action_types/combat');
+        const wanted = config.getSettingValue('combatSim_defaultLoadout', '');
         let snapshot =
             choice === undefined
-                ? resolveCombatLoadout(store, config.getSettingValue('combatSim_defaultLoadout', '')).snapshot
+                ? resolveCombatLoadout(store, wanted).snapshot
                 : (combat.find((s) => named(s).id === choice) ?? null);
         const self = playerDTOs.find((dto) => dto.hrid === selfHrid);
         if (!self || (snapshot && !applyLoadoutSnapshotToDTO(self, snapshot, gameData, { keepWorn: true }))) {
@@ -9458,6 +9460,8 @@ class CombatSimUI {
         const running = runningAction(dataManager.getCurrentActions?.() || []);
         return {
             gear: snapshot ? named(snapshot) : { id: '', name: 'what you wear now' },
+            // A named loadout that cannot be read is said, not silently dropped
+            snapshotsOff: choice === undefined && !snapshot && Boolean(wanted) && !config.getSetting('loadoutSnapshot'),
             loadouts: combat.map(named),
             defaultLoadout: byDefault ? named(byDefault) : null,
             skilling: Boolean(running) && !running.actionHrid.startsWith('/actions/combat/'),

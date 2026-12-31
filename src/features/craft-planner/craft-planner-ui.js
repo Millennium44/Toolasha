@@ -201,6 +201,13 @@ function actionWindow() {
     return null;
 }
 
+/** Whether two elements' boxes on screen cross */
+function overlaps(one, other) {
+    const a = one.getBoundingClientRect();
+    const b = other.getBoundingClientRect();
+    return !(a.right <= b.left || a.left >= b.right || a.bottom <= b.top || a.top >= b.bottom);
+}
+
 function el(tag, style = {}, text = '') {
     const node = document.createElement(tag);
     Object.assign(node.style, style);
@@ -1099,6 +1106,22 @@ const craftPlanner = {
         clampPanelToViewport(this.panel.panel);
     },
 
+    /**
+     * The Best zone box's Fight opened the game's window: make way as for a Go.
+     * @param {string} message - What the box had still to say; may be empty
+     * @returns {boolean} True when the bar shows it, somewhere the player can read it
+     */
+    _fightFromBox(message) {
+        this._showActionWindow();
+        const node = this.panel?.panel;
+        const modal = actionWindow();
+        const readable = node && modal && this.panel.isOpen() && !this.panel.isMinimized() && !overlaps(node, modal);
+        if (!message || !readable) return false;
+        this.fightHint = message;
+        this.panel.render();
+        return true;
+    },
+
     /** Keep this window from covering the action window a Go or a walk step opens */
     _showActionWindow() {
         // A phone's window covers the whole screen
@@ -1129,9 +1152,7 @@ const craftPlanner = {
             seen = true;
             const step = walking ? craftingPlanWalk.index : 0;
             if (done?.modal === modal && done.step === step) return;
-            const a = node.getBoundingClientRect();
-            const b = modal.getBoundingClientRect();
-            if (a.right <= b.left || a.left >= b.right || a.bottom <= b.top || a.top >= b.bottom) return;
+            if (!overlaps(node, modal)) return;
             done = { modal, step };
             // Under the game's own window; neither moved nor closed
             node.style.zIndex = low;
@@ -1147,6 +1168,11 @@ const craftPlanner = {
     },
 
     _endMakingWay() {
+        // What Best zone said belongs to the window that has now gone
+        if (this.fightHint) {
+            this.fightHint = '';
+            this.panel?.render();
+        }
         if (!this.aside) return;
         clearInterval(this.aside);
         this.aside = null;
@@ -1175,6 +1201,7 @@ const craftPlanner = {
         if (gathers) label = `▶ Walk gathering${count > gathers ? ' and crafts' : ''} (${count})`;
         const short = plan.steps.length || plan.gather.some((row) => row.short > 0);
         if (!count) label = short ? 'Nothing can start yet' : 'Nothing to craft';
+        if (this.fightHint) bar.appendChild(el('div', { flex: '1 1 100%', color: '#fbbf24' }, this.fightHint));
         const walk = button(label, () => this._startWalk(), {
             variant: count ? 'primary' : 'quiet',
             key: 'walk',
@@ -2221,9 +2248,12 @@ const craftPlanner = {
             // A missing material that drops in combat: the Combat Sim says where
             const best = short > 0 && config.getSetting('combatSim') && config.getSetting('combatSim_bestZone');
             if (best && combatSimUI()?.openBestZone && zonesDroppingItem(itemHrid, gameData).length) {
-                const zone = button('Best zone', () => combatSimUI()?.openBestZone(itemHrid, { need: short }), {
-                    key: `zone-${itemHrid}`,
-                });
+                const open = () =>
+                    combatSimUI()?.openBestZone(itemHrid, {
+                        need: short,
+                        onFight: (message) => this._fightFromBox(message),
+                    });
+                const zone = button('Best zone', open, { key: `zone-${itemHrid}` });
                 if (isMobileMode()) Object.assign(zone.style, { gridColumn: '2 / span 3', justifySelf: 'start' });
                 row.appendChild(zone);
             }
