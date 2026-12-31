@@ -22,7 +22,6 @@ import { scaledLineText, wornTalismanPower } from './talisman-window-values.js';
 const TOOLTIP_CLASS = 'Talisman_talismanTooltip';
 const LINE_SELECTOR = '[class*="Talisman_modifierLine"]';
 const GRADE_SELECTOR = '[class*="Talisman_grade"]';
-const SPECIAL_SELECTOR = '[class*="Talisman_specialMark"]';
 const SCALED_CLASS = 'toolasha-talisman-tip-scaled';
 const FOOTER_CLASS = 'toolasha-talisman-tip';
 const COST_CLASS = 'toolasha-talisman-tip-cost';
@@ -148,10 +147,7 @@ class TalismanTooltip {
         let scaled = false;
         lines.forEach((line, i) => {
             const { hrid, grade } = talisman.modifiers[i];
-            // A special line is left alone, as in the talisman window
-            const text = line.querySelector(SPECIAL_SELECTOR)
-                ? null
-                : scaledLineText(hrid, grade, power, modifierDetailMap);
+            const text = scaledLineText(hrid, grade, power, modifierDetailMap);
             let added = line.querySelector(`.${SCALED_CLASS}`);
             if (!text) {
                 added?.remove();

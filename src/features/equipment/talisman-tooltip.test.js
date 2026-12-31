@@ -97,7 +97,7 @@ describe('talisman tooltip', () => {
             1,
             'Cost to make: ~1.24B',
         ],
-        ['a special line', chatLink([SPEED, SPECIAL]), { special: [SPECIAL.hrid] }, 1, 'Cost to make: ~1.24B'],
+        ['a special line', chatLink([SPEED, SPECIAL]), { special: [SPECIAL.hrid] }, 2, 'Cost to make: ~1.24B'],
         ['no belt worn', chatLink([SPEED]), { belt: false }, 0, 'Cost to make: ~1.24B'],
         [
             'something unpriced',

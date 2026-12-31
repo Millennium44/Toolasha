@@ -3,6 +3,7 @@
  *
  * In the game's talisman window each modifier line shows its grade value ("+4.5%"). A worn
  * Talisman Belt scales that value (Talisman Power), so this adds the scaled figure beside it: "+4.5% → +5.66%".
+ * Special lines are scaled by the belt like any other (measured on the test server), so they get it too.
  *
  * The window and its rows are found by the game's CSS module class names (TalismanModal_*), and a row's modifier
  * by the React key the game gives it (the modifier hrid), never by the translated label, so a player on the
@@ -19,7 +20,6 @@ const MODAL_CLASS = 'TalismanModal_talismanModal';
 const ROW_SELECTOR = '[class*="TalismanModal_modifierRow"]';
 const VALUE_SELECTOR = '[class*="TalismanModal_value"]';
 const GRADE_SELECTOR = '[class*="TalismanModal_grade"]';
-const SPECIAL_SELECTOR = '[class*="TalismanModal_specialMark"]';
 const SCALED_CLASS = 'toolasha-talisman-scaled';
 const RENDER_DEBOUNCE_MS = 60;
 
@@ -216,9 +216,7 @@ class TalismanWindowValues {
                 }
                 const gradeDigits = /\d+/.exec(row.querySelector(GRADE_SELECTOR)?.textContent || '');
                 const text =
-                    hrid && gradeDigits && !row.querySelector(SPECIAL_SELECTOR)
-                        ? scaledLineText(hrid, Number(gradeDigits[0]), power, modifierDetailMap)
-                        : null;
+                    hrid && gradeDigits ? scaledLineText(hrid, Number(gradeDigits[0]), power, modifierDetailMap) : null;
 
                 if (!text) {
                     line?.remove();
