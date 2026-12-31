@@ -28,6 +28,10 @@ Items you do not have fold into one line under the buttons; press it for the nam
 
 Net worth remembers what each item normally costs and uses that when somebody lists it at a silly price, or when nobody sells it and a few silly trades pushed up its average. A real rise is followed within hours, slower for items that rarely sell. Hours in your history where only the house value jumped and came back show the real value, so the All-Time High is right again.
 
+### Mark rows in Craft & Enhance
+
+Press the box at the start of a row to highlight it and keep track of what you have done. A mark belongs to the level the row shows and stays until you press it again or use "Clear marks".
+
 ### Order forms leave the top prices visible
 
 The marketplace's buy and sell forms open just under the first row of prices, so the best buy and sell offer stay readable. Where that is too low, as on a phone, they open above it, and in a short window the form scrolls inside itself with its Post button always in view. Drag one and it stays where you put it until it closes. "Order forms: keep the top row of prices visible" in settings turns this off.
