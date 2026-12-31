@@ -898,6 +898,12 @@ export async function applyPresets(presetIds, owner = captureBulkOwner(), { reco
             return null;
         }
         writeCheckboxValues(values);
+        // Defaults is a reset: the bench ticks it covers stop counting as typed by the player
+        if (presets.some((preset) => preset.useDefaults)) {
+            for (const [id, value] of Object.entries(values)) {
+                if (config.settingsMap[id]?.typed) config.setSetting(id, value, { typed: false });
+            }
+        }
         if (record) await recordBulkAfter(owner);
         return values;
     } catch (error) {

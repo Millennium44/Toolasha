@@ -25,6 +25,14 @@ function valueOf(entry) {
     return Object.hasOwn(entry, 'value') ? entry.value : entry.isTrue;
 }
 
+/**
+ * What a change stamp is taken on: the value, and whether the player typed it (`entry.typed`, on the bench fields
+ * of the enhancement simulator). Typing the value already stored is a change, so the mark reaches other devices.
+ */
+function stampedValue(entry) {
+    return entry?.typed === true ? [valueOf(entry), 'typed'] : valueOf(entry);
+}
+
 function isBooleanType(type) {
     return type === 'checkbox' || type === 'checkboxWithButton';
 }
@@ -754,6 +762,7 @@ const SHARED_SCOPE_CONFLICT_KEY = 'settings_shared_scope_conflicts';
  */
 function mergeStoredEntry(target, savedValue) {
     if (!target || !savedValue || typeof savedValue !== 'object') return;
+    if (savedValue.typed === true) target.typed = true;
     // A non-boolean setting never keeps `.isTrue`: config's setters write
     // whichever field an entry already has, so a stray one would take the next
     // choice and leave `.value` at its default after a reload.
@@ -2011,7 +2020,8 @@ class SettingsStorage {
                 // A default fill is only for an id still absent now: a pull may have stored a chosen value since
                 if (!dirty.has(id) && Object.hasOwn(current, id)) continue;
                 const differs =
-                    !Object.hasOwn(current, id) || canonical(valueOf(current[id])) !== canonical(valueOf(toWrite[id]));
+                    !Object.hasOwn(current, id) ||
+                    canonical(stampedValue(current[id])) !== canonical(stampedValue(toWrite[id]));
                 next[id] = toWrite[id];
                 if (!differs) continue;
                 const stamp = delta.includes(id) ? planned[id] : moved ? planned[moved] : null;
@@ -2121,7 +2131,9 @@ class SettingsStorage {
         const absentCounts = system || absentIsChange || Boolean(ids);
         const candidates = ids ? [...ids].filter((id) => Object.hasOwn(next, id)) : Object.keys(next);
         const changed = candidates.filter((id) =>
-            Object.hasOwn(old, id) ? canonical(valueOf(old[id])) !== canonical(valueOf(next[id])) : absentCounts
+            Object.hasOwn(old, id)
+                ? canonical(stampedValue(old[id])) !== canonical(stampedValue(next[id]))
+                : absentCounts
         );
         // A write that lands a whole map (an import, a copy, a reset, a save with no dirty tracking) does not choose
         // the settings that must only ever be chosen by hand: their changed values are stamped as fills, which lose
@@ -2639,7 +2651,7 @@ class SettingsStorage {
      * @param {*} value - New value
      * @returns {Promise<void>}
      */
-    async setSetting(settingId, value) {
+    async setSetting(settingId, value, { typed } = {}) {
         // Captured before the load, checked after it. `loadSettings()` reads
         // the key that was current when it started, and `saveSettings()` below
         // asks for the key that is current when it runs — so a character switch
@@ -2671,6 +2683,8 @@ class SettingsStorage {
         } else {
             settings[settingId].value = value;
         }
+        if (typed === true) settings[settingId].typed = true;
+        else if (typed === false) delete settings[settingId].typed;
 
         // Freshly loaded a few lines up, so a whole-map write would be correct
         // here too — but naming the one id it changed costs nothing and keeps a

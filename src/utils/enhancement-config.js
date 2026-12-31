@@ -647,17 +647,21 @@ function getManualParams({ useShippedDefaults = false, actionContext = null } = 
      * @returns {*} The value to simulate with
      */
     const readSetting = (key, shippedDefault, label) => {
+        // A value the player typed in the settings panel is theirs, whatever it equals
+        const typedByPlayer = config.getSettingEntry?.(key)?.typed === true;
+        const isUntouched = (value) => !typedByPlayer && isShippedValue(key, value, shippedDefault);
+
         // Pro rates never read the character: the shipped kit, or the player's own pro setup typed in the fields
         if (useShippedDefaults) {
             if (!proUsesSettings) return shippedDefault;
             const typed = config.getSettingValue(key, shippedDefault);
-            return isShippedValue(key, typed, shippedDefault) ? shippedDefault : typed;
+            return isUntouched(typed) ? shippedDefault : typed;
         }
 
         const stored = config.getSettingValue(key, shippedDefault);
         const detectedValue = detectedSettings[key];
 
-        const untouched = isShippedValue(key, stored, shippedDefault);
+        const untouched = isUntouched(stored);
         if (detectedValue === undefined) {
             return untouched ? shippedDefault : stored;
         }

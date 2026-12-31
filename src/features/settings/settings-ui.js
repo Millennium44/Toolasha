@@ -2072,6 +2072,15 @@ class SettingsUI {
     }
 
     /**
+     * The extra argument an edit of a bench field is saved with, so it counts as typed whatever it equals
+     * @param {string} settingId
+     * @returns {Array<{typed: boolean}>} Empty for any other setting
+     */
+    _typedMark(settingId) {
+        return this.findSettingDef(settingId)?.disabledBy === 'enhanceSim_autoDetect' ? [{ typed: true }] : [];
+    }
+
+    /**
      * Draw one bench value into whatever inputs are on screen. Writes no setting.
      * @param {string} settingId
      * @param {Object} def - The schema entry
@@ -2121,7 +2130,8 @@ class SettingsUI {
         for (const [settingId, def] of Object.entries(settingsGroups.enhancementSimulator?.settings ?? {})) {
             if (!def.formerDefaults) continue;
             const stored = this.config.settingsMap[settingId]?.value ?? def.default;
-            const former = def.formerDefaults.some((value) => same(stored, value));
+            const former =
+                !this.config.settingsMap?.[settingId]?.typed && def.formerDefaults.some((value) => same(stored, value));
             this._writeEnhanceSimInputs(settingId, def, pro && former ? def.default : stored);
         }
     }
@@ -2151,15 +2161,16 @@ class SettingsUI {
                 if (def.disabledBy !== 'enhanceSim_autoDetect') continue;
                 const value = structuredClone(def.default);
 
-                await settingsStorage.setSetting(settingId, value);
+                // Back at the default: no longer a value the player typed
+                await settingsStorage.setSetting(settingId, value, { typed: false });
                 if (!this._isSettingsOwner(owner)) return;
                 if (!this.currentSettings[settingId]) this.currentSettings[settingId] = {};
                 if (def.type === 'checkbox') {
                     this.currentSettings[settingId].isTrue = value;
-                    this.config.setSetting(settingId, value);
+                    this.config.setSetting(settingId, value, { typed: false });
                 } else {
                     this.currentSettings[settingId].value = value;
-                    this.config.setSettingValue(settingId, value);
+                    this.config.setSettingValue(settingId, value, { typed: false });
                 }
 
                 if (savedValues) {
@@ -3285,11 +3296,12 @@ class SettingsUI {
                     levelEl.style.cssText.replace(/opacity:[^;]*;?\s*pointer-events:[^;]*;?/g, '') + style;
 
             const gearOwner = this._settingsOwner();
-            await settingsStorage.setSetting(settingId, value);
+            const gearMark = this._typedMark(settingId);
+            await settingsStorage.setSetting(settingId, value, ...gearMark);
             if (!this._isSettingsOwner(gearOwner)) return;
             if (!this.currentSettings[settingId]) this.currentSettings[settingId] = {};
             this.currentSettings[settingId].value = value;
-            this.config.setSettingValue(settingId, value);
+            this.config.setSettingValue(settingId, value, ...gearMark);
             this.updateEnhanceSimSummary();
             return;
         }
@@ -3352,7 +3364,8 @@ class SettingsUI {
 
         // Save to storage
         const owner = this._settingsOwner();
-        await settingsStorage.setSetting(settingId, value);
+        const mark = this._typedMark(settingId);
+        await settingsStorage.setSetting(settingId, value, ...mark);
         // The character changed while that saved: storage refused the write for that reason, and config now holds
         // (or is about to load) the arriving character's map, so writing the edit there would change a setting
         // that character never touched. The panel is redrawn for the arriving character.
@@ -3370,9 +3383,9 @@ class SettingsUI {
 
         // Update config module (for backward compatibility)
         if (isCheckboxType) {
-            this.config.setSetting(settingId, value);
+            this.config.setSetting(settingId, value, ...mark);
         } else {
-            this.config.setSettingValue(settingId, value);
+            this.config.setSettingValue(settingId, value, ...mark);
         }
 
         // Apply color settings immediately if this is a color setting
