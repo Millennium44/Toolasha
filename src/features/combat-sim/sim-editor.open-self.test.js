@@ -9,7 +9,7 @@
 import { describe, test, expect, beforeEach, vi } from 'vitest';
 import { resetSpriteSheetCache } from '../../utils/overlay-format.js';
 
-const game = vi.hoisted(() => ({ charId: 'me', members: [], missing: [], builds: [], nextRoster: null }));
+const game = vi.hoisted(() => ({ charId: 'me', members: [], missing: [], builds: [], nextRoster: null, loadouts: [] }));
 
 vi.mock('../../core/data-manager.js', () => ({
     default: {
@@ -38,7 +38,11 @@ vi.mock('./combat-sim-adapter.js', () => ({
     buildPlayerDTO: () => dto('player1'),
     parseShykaiImport: () => null,
     buildShykaiExportPlayer: () => ({}),
-    applyLoadoutSnapshotToDTO: () => false,
+    applyLoadoutSnapshotToDTO: (build) => {
+        if (!game.loadouts.length) return false;
+        build.equipment = { '/equipment_types/main_hand': { hrid: '/items/sword' } };
+        return true;
+    },
     getGuildBuffDetailMap: () => ({}),
     guildBuffMaxLevel: () => 20,
     applyGuildBuffLevel: (buffs) => buffs,
@@ -59,7 +63,11 @@ vi.mock('../../utils/bundle-bridge.js', async (importOriginal) => ({
     marketUndercutAlerts: () => null,
     marketDepthCap: () => null,
     guildMemberSkills: () => null,
-    loadoutSnapshot: () => ({ getAllSnapshots: () => [], getSnapshotById: () => null, resolveEquipment: () => [] }),
+    loadoutSnapshot: () => ({
+        getAllSnapshots: () => game.loadouts,
+        getSnapshotById: () => null,
+        resolveEquipment: () => [],
+    }),
 }));
 vi.mock('../../utils/view-loadout.js', () => ({
     VIEW_LOADOUT_CONTEXT: { Party: 'party', GuildTrial: 'guild_trial' },
@@ -71,6 +79,7 @@ vi.mock('../../utils/view-loadout.js', () => ({
 vi.mock('../../core/websocket.js', () => ({ default: { on: () => {}, off: () => {} } }));
 
 const { SimEditor } = await import('./sim-editor.js');
+const { default: config } = await import('../../core/config.js');
 
 function dto(hrid) {
     return {
@@ -142,6 +151,7 @@ beforeEach(() => {
     game.members = PARTY;
     game.missing = [];
     game.builds = [];
+    game.loadouts = [];
 });
 
 describe('open with only you', () => {
@@ -211,6 +221,24 @@ describe('open with only you', () => {
 
         expect(names(editor)).toEqual(['Milkman', 'Partner', 'Third']);
         expect(game.builds).toEqual([true, false, false]);
+    });
+
+    test("the default loadout setting's gear does not stop that rebuild, and stays on", async () => {
+        game.loadouts = [{ name: 'Tank', actionTypeHrid: '/action_types/combat' }];
+        const spy = vi
+            .spyOn(config, 'getSettingValue')
+            .mockImplementation((key, fallback) => (key === 'combatSim_defaultLoadout' ? 'Tank' : fallback));
+        game.missing = ['Third'];
+        const { editor } = await open({ setting: false });
+        expect(editor.getSelectedLoadoutName()).toBe('Tank');
+
+        game.missing = [];
+        await editor._onProfileShared({ profile: { sharableCharacter: { id: 'three' } } });
+        spy.mockRestore();
+
+        expect(names(editor)).toEqual(['Milkman', 'Partner', 'Third']);
+        expect(editor.getSelectedLoadoutName()).toBe('Tank');
+        expect(editor.getEditedDTOs().player1.equipment).toHaveProperty('/equipment_types/main_hand');
     });
 
     test('a new editor (page reload, character switch) starts with only you again', async () => {

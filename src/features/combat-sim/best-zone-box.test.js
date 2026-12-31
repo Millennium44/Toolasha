@@ -137,6 +137,20 @@ describe('the run', () => {
         expect(combatSimUI.isRunning).toBe(false);
     });
 
+    test('More in Seek puts the rows in the Seek tab without another sweep', async () => {
+        vi.spyOn(combatSimUI, '_populateSeekItems').mockImplementation(() => {
+            combatSimUI._seekItems = [{ itemHrid: '/items/fang', name: 'Fang' }];
+        });
+        combatSimUI.buildPanel();
+        combatSimUI.openBestZone('/items/fang');
+        await flush();
+        press('more');
+
+        expect(box()).toBeNull();
+        expect(mocks.sweeps).toBe(1);
+        expect(document.body.textContent).toContain('Best zone run for Fang');
+    });
+
     test('closing the box cancels it', async () => {
         mocks.hold = new Promise(() => {});
         combatSimUI.openBestZone('/items/fang');
