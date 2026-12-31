@@ -437,19 +437,12 @@ class CombatScore {
             )
             .join('');
 
-        // Said in words too: a title does not show on a phone
-        const bare = withoutTalismans(scoreData, scope);
-        const bareRow = bare
-            ? `<div style="margin-left: 10px; font-size: 0.8rem; color: ${config.COLOR_TEXT_SECONDARY};">${bare}</div>`
-            : '';
-
         return `
                 <div style="cursor: pointer; margin-bottom: 4px;" id="${prefix}-toggle" title="Cores plus the average orbs to roll grades at least this good, whatever the lines are.">
                     + Talismans: ${numberFormatter(score.toFixed(1))}
                 </div>
                 <div id="${prefix}-breakdown" style="display: none; margin-bottom: 6px;">
                     ${rows}
-                    ${bareRow}
                 </div>
         `;
     }

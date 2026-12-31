@@ -470,18 +470,21 @@ describe('the breakdown link', () => {
         ['none slotted', { talismanKnown: true, talismanCombat: 0 }, ''],
         ['some', { talismanKnown: true, talismanCombat: 40 }, 'Without talismans: 260'],
         ['incomplete', { talismanKnown: true, talismanCombat: 40, incomplete: true }, 'Without talismans: ≥ 260'],
-    ])('the total without talismans, %s: on hover, after a redraw and under Talismans', (_name, extra, expected) => {
-        const { profileData, scoreData } = profile(8);
-        Object.assign(scoreData, extra);
-        combatScore.showScorePanel(profileData, scoreData, document.createElement('div'));
-        const total = document.querySelector('#mwi-score-toggle');
-        expect(total.title).toBe(expected);
+    ])(
+        'the total without talismans, %s: on hover and after a redraw, not under Talismans',
+        (_name, extra, expected) => {
+            const { profileData, scoreData } = profile(8);
+            Object.assign(scoreData, extra);
+            combatScore.showScorePanel(profileData, scoreData, document.createElement('div'));
+            const total = document.querySelector('#mwi-score-toggle');
+            expect(total.title).toBe(expected);
 
-        total.click();
-        expect(total.title).toBe(expected);
-        const talismans = document.querySelector('#mwi-talisman-breakdown')?.textContent.trim() ?? '';
-        expect(talismans).toBe(expected);
-    });
+            total.click();
+            expect(total.title).toBe(expected);
+            const talismans = document.querySelector('#mwi-talisman-breakdown')?.textContent.trim() ?? '';
+            expect(talismans).toBe('');
+        }
+    );
 
     test('hidden equipment is named on the skiller score too, folded and unfolded', () => {
         const { profileData, scoreData } = profile(8);
