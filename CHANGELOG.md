@@ -10,6 +10,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 A new window (Ctrl+K, "Craft Planner") for planning crafts and house rooms. Save them as targets, each item as "10 more" or "have 10", and see what to gather, what to craft in order and what else you need, based on your bag and queue. It shows no prices, so Iron Cows can use it too, and Go opens the action for you.
 
+### A second press for a far-off market price
+
+Selling far under the usual price, or buying far over it, now needs a second press of the game's button. The check is on by default, and you can change how far off a price has to be (20%) in Settings.
+
 ### The craft walk waits for the item it upgrades
 
 When a craft upgrades an item you are still making, the crafting walk now waits, then tells you the item is ready so you can open the craft. Before, it could be queued too early, and the game dropped it without a word. With only an enhanced copy in your bag, it asks you to pick that one yourself. Its buttons are also larger on phones.
@@ -17,6 +21,10 @@ When a craft upgrades an item you are still making, the crafting walk now waits,
 ### Iron Cow plans say gather or get, not buy
 
 For Iron Cows, the crafting plan, Goal Planner and shrine planner no longer tell you to buy materials or open the marketplace. They say what to gather, and where to get the rest when that is known.
+
+### Craft Planner
+
+A new window (Ctrl+K, "Craft Planner") for planning crafts and house rooms. Save them as targets, each item as "10 more" or "have 10", and see what to gather, what to craft in order and what else you need, based on your bag and queue. It shows no prices, so Iron Cows can use it too, and Go opens the action for you.
 
 ### Compare talisman targets by gain and cost
 

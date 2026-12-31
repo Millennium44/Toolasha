@@ -10,6 +10,19 @@
 /** The selector the game's modal container is found by */
 export const MODAL_SELECTOR = '[class*="Modal_modalContainer"]';
 
+/** Asked, on the button, before a walk posts a form through the game's handler, which fires no click */
+export const BEFORE_WALK_POST = 'toolasha:before-walk-post';
+
+/**
+ * Whether a walk may press a form's post button now. The price slip check says no to a price the player changed by
+ * hand to one far off, and asks in the form; the next press of either button answers it. With no listener, yes.
+ * @param {HTMLButtonElement} button - The game's post button, in the page
+ * @returns {boolean}
+ */
+export function walkPostAllowed(button) {
+    return button.dispatchEvent(new CustomEvent(BEFORE_WALK_POST, { bubbles: true, cancelable: true }));
+}
+
 /**
  * Whether the game has disabled a button. A press through the React handler does not look at
  * `disabled`, so every press has to.

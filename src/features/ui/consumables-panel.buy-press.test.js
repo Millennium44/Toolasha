@@ -555,6 +555,24 @@ describe('Buy never buys without the player, or the wrong thing', () => {
         expect(presses).toEqual(['Post Buy Listing']);
     });
 
+    test('a press the price check holds presses nothing and can be pressed again', async () => {
+        consumablesPanel._startBuyAll([shortfall[1], shortfall[0]]);
+        await tick(400);
+        openModal({ item: 'star_fruit_gummy', qty: 3 });
+        await tick(800);
+        const hold = (event) => event.preventDefault();
+        window.addEventListener('toolasha:before-walk-post', hold, true);
+        consumablesPanel._onBuyConfirmClick();
+        await tick();
+        expect(reactPresses).toBe(0);
+        expect(consumablesPanel._buyStep.phase).toBe('ready');
+
+        window.removeEventListener('toolasha:before-walk-post', hold, true);
+        consumablesPanel._onBuyConfirmClick();
+        await tick();
+        expect(reactPresses).toBe(1);
+    });
+
     test('Iron Cow characters get the old walk, with no Buy', async () => {
         game.mode = '/game_modes/ironcow';
         consumablesPanel.show();
