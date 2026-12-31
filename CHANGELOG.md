@@ -6,6 +6,16 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Pro rates assume a newer enhancer
+
+Pro rates now use enhancing level 145 and refined Explorer's Gloves +10, so pro costs and times come down a little. Your own enhancer settings do not change.
+
+### Your own pro enhancer
+
+- "Pro rates use the settings below" lets you edit the pro setup, also with auto-detect on.
+- Two ticks, off at first, add three G3 talismans to Pro rates, one of them with Conservation.
+- "Pro hourly rate" shows the price a pro would sell at in the Pro tooltip and the buy form. Blank at first.
+
 ### Small fixes on the craft panel, Bulk Sell and the gold panel
 
 - Picking another copy in a craft's upgrade slot, such as a +2 you hold, now updates Missing Mats, the Required and Missing lines and the cost at once.
