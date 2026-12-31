@@ -78,6 +78,7 @@ import { GATHERING_TYPES, PRODUCTION_TYPES } from '../../utils/profit-constants.
 import { runInBackground } from '../../utils/background-work.js';
 import { scriptVersion } from '../../utils/script-version.js';
 import { sidesOfPricingMode } from '../../utils/pricing-side-select.js';
+import { upgradeStackLevel } from '../../utils/item-hash.js';
 
 /** Shares the loot log's store; the key is this feature's own */
 const STORE_NAME = 'lootLogHistory';
@@ -425,6 +426,11 @@ class PredictionCalibration {
 
         const durationSec = (new Date(entry.endTime) - new Date(entry.startTime)) / 1000;
         if (!Number.isFinite(durationSec) || durationSec < MIN_DURATION_SEC) return false;
+
+        // The forecast buys a +0 upgrade item and makes what that yields; a run off an enhanced one is another
+        // cost and another output, so the two do not compare
+        const upgradeHrid = dataManager.getActionDetails(entry.actionHrid)?.upgradeItemHrid;
+        if (upgradeStackLevel(upgradeHrid, entry) > 0) return false;
 
         const actual = this._actual(
             entry,
