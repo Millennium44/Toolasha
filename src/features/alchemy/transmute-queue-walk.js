@@ -76,9 +76,11 @@ import {
     classifyTransmuteEntries,
     heldCounts,
     alchemyActionBlock,
+    availableAlchemyActions,
     orderByAlchemyPick,
     rankAlchemyActions as rankPick,
 } from '../../utils/transmute-queue-items.js';
+import { alchemyReturns, meanCount, planExtraRows, playRow, roundAbout } from '../../utils/alchemy-requeue.js';
 import { consumablesPanel } from '../../utils/bundle-bridge.js';
 import { BUYERS_TITLE, buyersText, saleBuyers } from '../../utils/alchemy-buyers.js';
 import { pricesMoved } from '../../utils/price-change.js';
@@ -101,6 +103,8 @@ const ORDER_OPTIONS = [
     ['profit', 'Most profit first, real buyers ahead'],
     ['tab', 'Tab order'],
 ];
+/** Whether free queue slots are filled with what is expected to come back */
+export const REPEAT_SETTING = 'inventoryTabs_alchemyQueueRepeat';
 /** The third choice, offered only by a walk started with the order of its entries to keep */
 const GIVEN_OPTION = ['given', 'Given order'];
 /** How long after Queue it the game has to answer with a new row before the press is called ignored */
@@ -133,19 +137,6 @@ const WARN_COLOR = '#f5c542';
 export const PROTECT_CONFIRM_MS = 6000;
 /** The status line's reserved height: two lines at the panel's line height */
 const STATUS_MIN_HEIGHT = '2.8em';
-
-/**
- * Mean copies per success of a drop table entry.
- * @param {Object} drop
- * @returns {number}
- */
-function meanCount(drop) {
-    const min = Number(drop?.minCount);
-    const max = Number(drop?.maxCount);
-    if (Number.isFinite(min) && Number.isFinite(max) && max >= min) return (min + max) / 2;
-    const count = Number(drop?.count);
-    return Number.isFinite(count) && count > 0 ? count : 1;
-}
 
 /**
  * Catalysts a Repeat ∞ row on the whole stack is expected to use: one per success, less the share the talisman's
@@ -326,6 +317,9 @@ const shortList = (names) =>
 /** The order the player chose @returns {'profit'|'tab'} */
 const chosenOrder = () => (config.getSettingValue(ORDER_SETTING, 'profit') === 'tab' ? 'tab' : 'profit');
 
+/** A step's name, with its round when it is not the item's first */
+const stepName = (step) => (step.round > 1 ? `${step.name}, round ${step.round}` : step.name);
+
 /** A compact game button is 24px tall: give a finger 28 @param {HTMLElement} button */
 function fingerSize(button) {
     if (hasCoarsePointer()) Object.assign(button.style, { minHeight: '28px', minWidth: '28px' });
@@ -372,6 +366,16 @@ class TransmuteQueueWalk {
         this.skipped = [];
         /** Whether the names of the items not in the inventory are unfolded */
         this.missingOpen = false;
+        /** "Queue again what comes back", read at start and changed only by the panel's tick */
+        this.repeat = false;
+        /** Every item the walk was started with that has an alchemy action, held or not: {hrid, name, actions} */
+        this.marked = [];
+        /** Items the player pressed Skip on: they get no further round */
+        this.declined = new Set();
+        /** Expected marked items left after the last step, null when it cannot be said */
+        this.leftAfter = null;
+        /** Marked items not held that are expected to come back: hrid to count */
+        this.comingBack = new Map();
         this.queued = [];
         this.queuedBefore = new Set();
         this.armed = null;
@@ -429,6 +433,8 @@ class TransmuteQueueWalk {
 
         const { items, skipped } = classifyTransmuteEntries(entries);
         this.skipped = [...skipped];
+        this.repeat = config.getSettingValue(REPEAT_SETTING, true) !== false;
+        this.marked = this._markedItems(items, skipped);
         for (const [tabIndex, item] of items.entries()) {
             // An action the character's level cannot run is not offered; the item is skipped when none is left
             const reasons = [];
@@ -457,10 +463,225 @@ class TransmuteQueueWalk {
         this.active = true;
         this._listen();
         this._orderFrom(0);
+        this._requeue(0);
         this.buy = this._planBuy();
         if (this.buy) this._render();
         else this._beginStep(0);
         return { started: true, message: '' };
+    }
+
+    /**
+     * The items the walk was started with that could take a row: the ones it can queue now, and the ones none of
+     * which is held, which may come back.
+     * @private
+     */
+    _markedItems(items, skipped) {
+        const usable = (hrid, actions) => actions.filter((type) => !this._actionBlock(type, hrid));
+        const away = skipped
+            .filter((item) => item.code === 'missing')
+            .map((item) => ({ ...item, actions: availableAlchemyActions(dataManager.getItemDetails?.(item.hrid)) }));
+        return [...items, ...away]
+            .map(({ hrid, name, actions }) => ({ hrid, name, actions: usable(hrid, actions) }))
+            .filter((item) => item.actions.length > 0);
+    }
+
+    /**
+     * What a row of this action on this item is expected to do, by the profit calculator's success chance and bulk
+     * count under the live setup. Null when the calculator cannot say.
+     * @private
+     */
+    _rate(hrid, action, catalyst, cache) {
+        const id = `${hrid}|${action}|${catalyst}`;
+        if (cache.has(id)) return cache.get(id);
+        const details = dataManager.getItemDetails?.(hrid);
+        let bulk = Number(details?.alchemyDetail?.bulkMultiplier) || 1;
+        // Coinify hands nothing back, so how often it succeeds does not matter here
+        let successRate = 0;
+        if (action !== 'coinify') {
+            const key = !catalyst ? 'none' : catalyst === PRIME_CATALYST ? 'prime' : 'typeSpecific';
+            let terms = null;
+            try {
+                terms = this._attemptTerms(hrid, action, key);
+            } catch (error) {
+                console.error('[TransmuteQueueWalk] Expected returns failed:', error);
+            }
+            successRate = terms?.successRate;
+            bulk = terms?.bulkMultiplier || bulk;
+        }
+        const rate =
+            action === 'coinify' || successRate > 0
+                ? { successRate, bulk, returns: alchemyReturns(action, details, bulk) }
+                : null;
+        cache.set(id, rate);
+        return rate;
+    }
+
+    /**
+     * The alchemy rows the queue holds, in running order. Rows of other skills and enhanced inputs are left out.
+     * @private
+     */
+    _queuedRows(cache) {
+        const types = new Map(ALCHEMY_ACTION_TYPES.map((type) => [alchemyActionHrid(type), type]));
+        return (dataManager.getCurrentActions?.() || [])
+            .filter((row) => row && !row.isDone && !row.partyID && types.has(row.actionHrid))
+            .sort((a, b) => (a.ordinal ?? 0) - (b.ordinal ?? 0))
+            .flatMap((row) => {
+                const { itemHrid, level } = parseItemHash(row.primaryItemHash);
+                if (!itemHrid || level > 0) return [];
+                const catalyst = row.secondaryItemHash ? parseItemHash(row.secondaryItemHash).itemHrid : null;
+                const rate = this._rate(itemHrid, types.get(row.actionHrid), catalyst, cache);
+                const limit = row.hasMaxCount ? Math.max(0, row.maxCount - (row.currentCount || 0)) : undefined;
+                return [{ input: itemHrid, rate, limit }];
+            });
+    }
+
+    /** The steps still to be queued that the game would take now, in order. @private */
+    _plannedSteps() {
+        // The step on screen still takes a row, even beside one of its item added by hand
+        const current = this.currentStep();
+        return this.steps.filter((step) => {
+            if (step.status !== 'pending') return false;
+            const held = heldCounts(step.hrid).plain;
+            if (held <= 0 || this._belowBulk({ ...step, held })) return false;
+            return step === current || !this._alreadyQueued(step);
+        });
+    }
+
+    /**
+     * Play the queue's rows, then the walk's, on the stacks held now.
+     * @returns {{stock: Map<string, number>, known: boolean}} `known`: every row had a rate
+     * @private
+     */
+    _play(cache) {
+        const rows = this._queuedRows(cache);
+        for (const step of this._plannedSteps()) {
+            if (!step.action) this._chooseCatalyst(step);
+            const rate = this._rate(step.hrid, step.action, step.catalyst?.pick ?? null, cache);
+            rows.push({ input: step.hrid, rate, step });
+        }
+        const inputs = [...this.marked.map((item) => item.hrid), ...rows.map((row) => row.input)];
+        const stock = new Map(inputs.map((hrid) => [hrid, heldCounts(hrid).plain]));
+        for (const row of rows) {
+            if (row.step?.extra) row.step.expected = stock.get(row.input) || 0;
+            playRow(stock, row);
+        }
+        return { stock, known: rows.every((row) => row.rate) };
+    }
+
+    /**
+     * Plan the further rounds again for what is queued and left to queue now. Steps before `from` stay as they are,
+     * so the step on screen never moves; later ones not queued yet are replaced.
+     * @param {number} from
+     * @returns {boolean} Whether anything the panel says changed
+     * @private
+     */
+    _requeue(from) {
+        if (!this.active) return false;
+        const shown = () =>
+            JSON.stringify([
+                this.steps.map((step) => [step.hrid, step.extra ? roundAbout(step.expected) : null]),
+                this.leftAfter === null ? null : roundAbout(this.leftAfter),
+                [...this.comingBack].map(([hrid, count]) => [hrid, roundAbout(count)]),
+            ]);
+        const before = shown();
+        const count = this.steps.length;
+        this.steps = this.steps.filter((step, index) => index < from || !step.extra || step.status !== 'pending');
+        let changed = this.steps.length !== count;
+        this.leftAfter = null;
+        this.comingBack = new Map();
+        const cache = new Map();
+        if (this.repeat) {
+            changed = this._addRounds(cache) || changed;
+        }
+        // Only when the further rounds changed: a step that uses up a catalyst is held back behind them too
+        if (changed) {
+            const rest = this.steps.slice(from).sort((a, b) => a.sortIndex - b.sortIndex);
+            this._placeSafely(from, rest);
+        }
+        if (this.repeat) {
+            const { stock, known } = this._play(cache);
+            if (known) {
+                this.leftAfter = this.marked.reduce((sum, item) => sum + (stock.get(item.hrid) || 0), 0);
+                for (const { hrid } of this.marked) {
+                    if (heldCounts(hrid).plain <= 0 && stock.get(hrid) >= 1) this.comingBack.set(hrid, stock.get(hrid));
+                }
+            }
+        }
+        return shown() !== before;
+    }
+
+    /** Fill the free queue slots with further rounds. @returns {boolean} Whether any was added @private */
+    _addRounds(cache) {
+        const slots = this._slots();
+        if (!slots) return false;
+        const planned = this._plannedSteps().length;
+        const { stock } = this._play(cache);
+        const probes = new Map();
+        const probe = (hrid) => {
+            if (!probes.has(hrid)) {
+                const item = this.marked.find((entry) => entry.hrid === hrid);
+                const step = { ...item, held: heldCounts(hrid).plain };
+                this._chooseCatalyst(step);
+                probes.set(hrid, step);
+            }
+            return probes.get(hrid);
+        };
+        // The game refuses a row for an item none of which is held
+        const candidates = this.marked
+            .map((item) => item.hrid)
+            .filter((hrid) => {
+                const held = heldCounts(hrid).plain;
+                return held > 0 && !this.declined.has(hrid) && !this._belowBulk({ hrid, held });
+            });
+        const rows = planExtraRows({
+            stock,
+            candidates,
+            rateOf: (hrid) => this._rate(hrid, probe(hrid).action, probe(hrid).catalyst?.pick ?? null, cache),
+            slots: slots.free - planned,
+        });
+        rows.forEach(({ hrid, expected }, index) => {
+            const earlier = this.steps.filter((step) => step.hrid === hrid && step.extra).length;
+            const first = this.steps.some((step) => step.hrid === hrid && !step.extra);
+            this.steps.push({
+                ...probe(hrid),
+                extra: true,
+                expected,
+                round: 1 + earlier + (first ? 1 : 0),
+                status: 'pending',
+                tabIndex: this.marked.length + index,
+                // After every first round; `_placeSafely` keeps this order but for catalysts
+                sortIndex: 1e6 + index,
+            });
+        });
+        return rows.length > 0;
+    }
+
+    /** The player's tick. Only steps not queued yet and not on screen come or go. @private */
+    _setRepeat(on) {
+        this.repeat = on;
+        config.setSettingValue(REPEAT_SETTING, on);
+        if (!this.active) return;
+        if (this.buy) {
+            this._replanBuy({ mayLeave: true });
+            return;
+        }
+        this._requeue(this.index + 1);
+        this._renderAfterPlan();
+    }
+
+    /** Redraw, ending the walk when the step a pause was naming is gone. @private */
+    _renderAfterPlan() {
+        const step = this.currentStep();
+        if (step) step.needers = this._laterNeeders(step);
+        if (this.active && this.pause && !this.steps[this.index + 1]) this._beginStep(this.index + 1);
+        else this._render();
+    }
+
+    /** What the walk left out: a skipped row whose item has a step after all is not. @private */
+    _leftOut() {
+        return this.skipped.filter(
+            (item) => item.code !== 'missing' || !this.steps.some((step) => step.hrid === item.hrid)
+        );
     }
 
     /**
@@ -469,6 +690,8 @@ class TransmuteQueueWalk {
      * @private
      */
     _orderFrom(from) {
+        // Further rounds are planned after the order, so they are taken out and worked out again by `_requeue`
+        this.steps = this.steps.filter((step, index) => index < from || !step.extra || step.status !== 'pending');
         const sorted = orderWalkSteps(this.steps.slice(from), this.order, this.steps);
         sorted.forEach((step, index) => (step.sortIndex = index));
         this._placeSafely(from, sorted);
@@ -573,9 +796,8 @@ class TransmuteQueueWalk {
             return;
         }
         this._orderFrom(this.index + 1);
-        const step = this.currentStep();
-        if (step) step.needers = this._laterNeeders(step);
-        this._render();
+        this._requeue(this.index + 1);
+        this._renderAfterPlan();
     }
 
     /**
@@ -628,9 +850,16 @@ class TransmuteQueueWalk {
      */
     _replanBuy({ byPrice = false, mayLeave = false } = {}) {
         if (!this.buy) return;
-        const picks = () => JSON.stringify(this.steps.map((step) => [step.hrid, step.action]).sort());
+        const picks = () =>
+            JSON.stringify(
+                this.steps
+                    .filter((step) => !step.extra)
+                    .map((step) => [step.hrid, step.action])
+                    .sort()
+            );
         const before = picks();
         const read = this._buyList();
+        this._requeue(0);
         this._resafe();
         const next = this._planBuy();
         const moved = picks() !== before;
@@ -673,6 +902,7 @@ class TransmuteQueueWalk {
     _leaveBuy() {
         this.buy = null;
         // Catalysts bought change which steps need which
+        this._requeue(0);
         this._resafe();
         this._beginStep(0);
     }
@@ -729,7 +959,9 @@ class TransmuteQueueWalk {
             this._replanBuy({ mayLeave: true });
             return;
         }
-        this._orderFrom(this.index + (this.pause ? 2 : 1));
+        const from = this.index + (this.pause ? 2 : 1);
+        this._orderFrom(from);
+        this._requeue(from);
         this._refreshCatalyst({ follow: true });
     }
 
@@ -767,6 +999,8 @@ class TransmuteQueueWalk {
      * @private
      */
     _alreadyQueued(step) {
+        // A further round is a second row of the same item on purpose
+        if (step.extra) return false;
         // The data manager's queue is the live one; characterData.characterActions is the login snapshot and never updates
         const rows = dataManager.getCurrentActions?.() || [];
         const action = alchemyActionHrid(step.action);
@@ -804,7 +1038,7 @@ class TransmuteQueueWalk {
         }
         const held = heldCounts(step.hrid).plain;
         if (held <= 0) {
-            this._skip(step, 'no longer in the inventory');
+            this._skip(step, step.extra ? 'none left to queue again' : 'no longer in the inventory');
             return;
         }
         step.held = held;
@@ -964,6 +1198,31 @@ class TransmuteQueueWalk {
     }
 
     /**
+     * The profit calculator's success chance and bulk count for one action under the live setup, with this catalyst.
+     * @param {string} hrid
+     * @param {string} action
+     * @param {string} key - The calculator's catalyst choice
+     * @returns {{successRate: number, bulkMultiplier: number}|null}
+     * @private
+     */
+    _attemptTerms(hrid, action, key) {
+        if (action === 'transmute') {
+            return (
+                alchemyProfitCalculator.calculateTransmuteAttemptTerms?.(hrid, {
+                    useLiveSetup: true,
+                    catalystChoice: key,
+                }) ?? null
+            );
+        }
+        // Coinify and Decompose: the live-setup figure with this catalyst forced, as the panel's own
+        const result =
+            action === 'coinify'
+                ? alchemyProfitCalculator.calculateCoinifyProfit?.(hrid, 0, true, null, null, key)
+                : alchemyProfitCalculator.calculateDecomposeProfit?.(hrid, 0, true, null, null, key);
+        return result ? { successRate: result.successRate, bulkMultiplier: result.requirementCosts?.[0]?.count } : null;
+    }
+
+    /**
      * Rough count of the best catalyst the whole stack uses.
      * @param {Object} step
      * @param {string} key - The calculator's catalyst choice for it
@@ -973,22 +1232,7 @@ class TransmuteQueueWalk {
     _buyCount(step, key) {
         try {
             const details = dataManager.getItemDetails?.(step.hrid);
-            let terms = null;
-            if (step.action === 'transmute') {
-                terms = alchemyProfitCalculator.calculateTransmuteAttemptTerms?.(step.hrid, {
-                    useLiveSetup: true,
-                    catalystChoice: key,
-                });
-            } else {
-                // Coinify and Decompose: the live-setup figure with this catalyst forced, as the panel's own
-                const result =
-                    step.action === 'coinify'
-                        ? alchemyProfitCalculator.calculateCoinifyProfit?.(step.hrid, 0, true, null, null, key)
-                        : alchemyProfitCalculator.calculateDecomposeProfit?.(step.hrid, 0, true, null, null, key);
-                terms = result
-                    ? { successRate: result.successRate, bulkMultiplier: result.requirementCosts?.[0]?.count }
-                    : null;
-            }
+            const terms = this._attemptTerms(step.hrid, step.action, key);
             const bulk = terms?.bulkMultiplier || details?.alchemyDetail?.bulkMultiplier || 1;
             // Only Transmute can hand the item back: Coinify and Decompose consume it for good
             const self =
@@ -1002,7 +1246,8 @@ class TransmuteQueueWalk {
             const equipment = resolveActionContext('/action_types/alchemy')?.equipment ?? dataManager.getEquipment?.();
             const conservation = talismanStat(equipment, SKILLING_SPECIAL_STATS.conservation) || 0;
             return expectedCatalysts({
-                held: step.held,
+                // A further round runs on what is expected back, not on what is held when it is queued
+                held: step.expected ?? step.held,
                 bulk,
                 successRate: terms?.successRate,
                 selfReturn,
@@ -1154,7 +1399,7 @@ class TransmuteQueueWalk {
         if (problem) return this._say(problem);
         step.held = heldCounts(step.hrid).plain;
         if (step.held <= 0) {
-            this._skip(step, 'no longer in the inventory');
+            this._skip(step, step.extra ? 'none left to queue again' : 'no longer in the inventory');
             return false;
         }
         if (this._belowBulk(step)) {
@@ -1407,7 +1652,9 @@ class TransmuteQueueWalk {
             return;
         }
         const step = this.currentStep();
-        if (step) this._skip(step, 'skipped');
+        if (!step) return;
+        this.declined.add(step.hrid);
+        this._skip(step, 'skipped');
     }
 
     /** The player's Stop. */
@@ -1426,7 +1673,8 @@ class TransmuteQueueWalk {
     /** @private */
     _skip(step, reason) {
         step.status = 'skipped';
-        this.skipped.push({ hrid: step.hrid, name: step.name, reason });
+        this.skipped.push({ hrid: step.hrid, name: stepName(step), reason });
+        this._requeue(this.index + 1);
         this._beginStep(this.index + 1);
     }
 
@@ -1438,6 +1686,7 @@ class TransmuteQueueWalk {
      * @private
      */
     _pauseAfter(text) {
+        this._requeue(this.index + 1);
         const slots = this._slots();
         if (this.index + 1 >= this.steps.length || (slots && slots.free <= 0)) {
             this._beginStep(this.index + 1);
@@ -1457,8 +1706,8 @@ class TransmuteQueueWalk {
     /** The current step's item left the bag, or fell short, by itself. @private */
     _dropStep(step, reason) {
         step.status = 'skipped';
-        this.skipped.push({ hrid: step.hrid, name: step.name, reason });
-        this._pauseAfter(`${step.name}: ${reason}`);
+        this.skipped.push({ hrid: step.hrid, name: stepName(step), reason });
+        this._pauseAfter(`${stepName(step)}: ${reason}`);
     }
 
     /**
@@ -1507,8 +1756,9 @@ class TransmuteQueueWalk {
             return false;
         }
         step.status = 'queued';
-        this.queued.push({ hrid: step.hrid, name: step.name, action: step.action, catalyst, note: '' });
-        this._pauseAfter(`Queued ${step.name} (${actionLabel(step.action)})`);
+        const note = step.round > 1 ? `, round ${step.round}` : '';
+        this.queued.push({ hrid: step.hrid, name: step.name, action: step.action, catalyst, note });
+        this._pauseAfter(`Queued ${stepName(step)} (${actionLabel(step.action)})`);
         return true;
     }
 
@@ -1517,7 +1767,14 @@ class TransmuteQueueWalk {
         if (!this.active) return;
         // Rows queued elsewhere change how many steps the queue can still hold
         if (this.buy) this._replanBuy();
-        this._takeNewRow(data?.endCharacterActions);
+        if (this._takeNewRow(data?.endCharacterActions)) return;
+        this._recount();
+    }
+
+    /** The queue or the bag changed: count the further rounds again, past the step on screen or named. @private */
+    _recount() {
+        if (!this.active || this.buy) return;
+        if (this._requeue(this.index + (this.pause ? 2 : 1))) this._renderAfterPlan();
     }
 
     /** An item that leaves the bag before it is queued is skipped. @private */
@@ -1526,10 +1783,11 @@ class TransmuteQueueWalk {
             this._replanBuy();
             return;
         }
+        this._recount();
         const step = this.currentStep();
         if (!step || this.waiting) return;
         if (heldCounts(step.hrid).plain <= 0) {
-            this._dropStep(step, 'left the inventory');
+            this._dropStep(step, step.extra ? 'none left to queue again' : 'left the inventory');
             return;
         }
         const held = heldCounts(step.hrid).plain;
@@ -1560,7 +1818,7 @@ class TransmuteQueueWalk {
         this.pause = null;
         this.ending = how;
         const left = this.steps.slice(this.index).filter((step) => step.status === 'pending');
-        const names = (list) => list.map((item) => item.name).join(', ');
+        const names = (list) => list.map(stepName).join(', ');
         if (how === 'switched') {
             this.message = 'Character switched — the walk ended.';
         } else if (how === 'full') {
@@ -1569,7 +1827,7 @@ class TransmuteQueueWalk {
             this.message =
                 `Stopped — queued ${this.queued.length}` + (left.length ? `; not queued: ${names(left)}` : '.');
         } else {
-            this.message = `Done — queued ${this.queued.length}, skipped ${this.skipped.length}.`;
+            this.message = `Done — queued ${this.queued.length}, skipped ${this._leftOut().length}.`;
         }
         this._render();
     }
@@ -1633,13 +1891,19 @@ class TransmuteQueueWalk {
                 'last',
                 this.steps[this.index].status === 'queued' ? GAME_COLORS.good : GAME_COLORS.textDim
             );
-            line(`Next, step ${this.index + 2} of ${this.steps.length}: ${next.name}`, 'step');
+            line(`Next, step ${this.index + 2} of ${this.steps.length}: ${stepName(next)}`, 'step');
             line(slotsText(this._slots()), 'slots');
+            this._leftLine(line);
         } else if (step) {
             const total = this.steps.length;
-            line(`Step ${this.index + 1} of ${total}: ${step.name} ×${formatWithSeparator(step.held)}`, 'step');
+            const held = step.extra ? '' : ` ×${formatWithSeparator(step.held)}`;
+            line(`Step ${this.index + 1} of ${total}: ${stepName(step)}${held}`, 'step');
+            if (step.extra) {
+                line(`about ${formatWithSeparator(roundAbout(step.expected))} expected back by then`, 'expected');
+            }
             line(`${actionLabel(step.action)} · ∞ · catalyst: ${step.catalyst?.label || 'none'}`, 'setup');
             line(slotsText(this._slots()), 'slots');
+            this._leftLine(line);
             if (step.movedAfter?.length) {
                 const verb = step.movedAfter.length > 1 ? 'need' : 'needs';
                 const who = shortList(step.movedAfter);
@@ -1727,6 +1991,11 @@ class TransmuteQueueWalk {
         }
 
         panel.querySelector('[data-role="order-row"]').style.display = this.active && !this.collapsed ? 'flex' : 'none';
+        const repeatRow = panel.querySelector('[data-role="repeat-row"]');
+        repeatRow.style.display = this.active && !this.collapsed ? 'flex' : 'none';
+        const repeatTick = repeatRow.querySelector('input');
+        repeatTick.checked = this.repeat;
+        repeatTick.disabled = this.buy?.phase === 'buying';
         const orderSelect = panel.querySelector('[data-role="order"]');
         // Written only when it differs, so a redraw leaves an open list alone
         this._syncGivenOption(orderSelect);
@@ -1774,6 +2043,13 @@ class TransmuteQueueWalk {
         this._renderSkipped(panel);
     }
 
+    /** @private */
+    _leftLine(line) {
+        if (this.leftAfter === null) return;
+        const count = formatWithSeparator(roundAbout(this.leftAfter));
+        line(`After the last step: about ${count} marked left`, 'left', GAME_COLORS.textDim);
+    }
+
     /**
      * What the walk left out, under the buttons so that nothing here moves them: a line each, then the items not in
      * the inventory folded into one. The fold button is built once, so a redraw keeps the keyboard focus on it.
@@ -1782,7 +2058,7 @@ class TransmuteQueueWalk {
      */
     _renderSkipped(panel) {
         const footer = panel.querySelector('[data-role="footer"]');
-        const list = this.collapsed ? [] : this.skipped;
+        const list = this.collapsed ? [] : this._leftOut();
         const missing = list.filter((item) => item.code === 'missing');
         footer.style.display = list.length ? 'block' : 'none';
         footer.querySelector('[data-role="skipped-lines"]').replaceChildren(
@@ -1799,12 +2075,18 @@ class TransmuteQueueWalk {
         const fold = footer.querySelector('[data-role="missing-toggle"]');
         const names = footer.querySelector('[data-role="missing-names"]');
         const open = this.missingOpen && missing.length > 0;
-        const items = missing.length === 1 ? '1 item' : `${missing.length} items`;
+        const items = missing.length === 1 ? '1 marked item' : `${missing.length} marked items`;
+        const back = missing.filter((item) => this.comingBack.has(item.hrid)).length;
+        const coming = back ? ` · ${back} should come back` : '';
+        const nameOf = ({ hrid, name }) => {
+            const count = this.comingBack.get(hrid);
+            return count ? `${name} (about ${formatWithSeparator(roundAbout(count))} back)` : name;
+        };
         fold.hidden = !missing.length;
-        fold.textContent = missing.length ? `${open ? '▾' : '▸'} ${items} not in your inventory` : '';
+        fold.textContent = missing.length ? `${open ? '▾' : '▸'} ${items} not in your inventory${coming}` : '';
         fold.setAttribute('aria-expanded', String(open));
         names.hidden = !open;
-        names.textContent = open ? missing.map((item) => item.name).join(', ') : '';
+        names.textContent = open ? missing.map(nameOf).join(', ') : '';
         if (!list.length) return;
         // A long list scrolls in the room left under the buttons instead of running off the screen
         const room = (window.innerHeight || 0) - footer.getBoundingClientRect().top - 16;
@@ -1907,6 +2189,16 @@ class TransmuteQueueWalk {
         orderSelect.addEventListener('change', () => this._applyOrder(orderSelect.value));
         orderRow.appendChild(orderSelect);
         panel.appendChild(orderRow);
+        const repeatRow = document.createElement('label');
+        repeatRow.dataset.role = 'repeat-row';
+        Object.assign(repeatRow.style, { display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer' });
+        if (hasCoarsePointer()) repeatRow.style.minHeight = '32px';
+        const repeatTick = document.createElement('input');
+        repeatTick.type = 'checkbox';
+        repeatTick.dataset.role = 'repeat';
+        repeatTick.addEventListener('change', () => this._setRepeat(repeatTick.checked));
+        repeatRow.append(repeatTick, 'Queue again what comes back');
+        panel.appendChild(repeatRow);
         const body = document.createElement('div');
         body.dataset.role = 'body';
         panel.appendChild(body);
@@ -1950,6 +2242,8 @@ class TransmuteQueueWalk {
         });
         const detach = makeDraggable(panel, handle, (position) => {
             saveGeometry(GEOMETRY_KEY, { left: parseFloat(position.left), top: parseFloat(position.top) });
+            // The room under the buttons is another one now
+            this._renderSkipped(panel);
         });
         this.panelCleanup = () => {
             detach?.();

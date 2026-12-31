@@ -3250,6 +3250,14 @@ export const settingsGroups = {
                 requires: 'inventoryTabs',
                 help: 'The order Queue alchemy goes through a tab. Most profit first uses the profit per hour of the action picked for each item; unpriced items go last. Also set on the walk panel.',
             },
+            inventoryTabs_alchemyQueueRepeat: {
+                id: 'inventoryTabs_alchemyQueueRepeat',
+                label: 'Custom Inventory Tabs: Queue alchemy again for what comes back',
+                type: 'checkbox',
+                default: true,
+                requires: 'inventoryTabs',
+                help: 'After a tab has been queued, Queue alchemy fills the free queue slots with the items expected to come back the most. Each row is still one press. Also set on the walk panel.',
+            },
             inventoryTabs_showUnorganized: {
                 id: 'inventoryTabs_showUnorganized',
                 label: 'Custom Inventory Tabs: Show Unorganized bucket',

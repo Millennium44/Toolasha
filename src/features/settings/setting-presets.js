@@ -131,6 +131,7 @@ const ESSENTIALS = [
     'autoAllButton_excludeSeals',
     'inventoryTabs',
     'inventoryTabs_showUnorganized',
+    'inventoryTabs_alchemyQueueRepeat',
     'inventoryTabs_topTabPriority',
     // Skills
     'xpTracker',

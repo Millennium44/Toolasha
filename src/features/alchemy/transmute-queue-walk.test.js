@@ -302,7 +302,8 @@ beforeEach(() => {
     walk.collapsed = false;
     state.asks = {};
     state.book = {};
-    state.settings = {};
+    // Further rounds are on by default in the game; the tests of them turn it on
+    state.settings = { inventoryTabs_alchemyQueueRepeat: false };
     state.answers = {};
     state.buyPanel = { startBuyWalk: vi.fn(() => true), dropBuyWalk: vi.fn(() => true) };
     state.answer = priced(100, 200, 300);
@@ -1447,12 +1448,12 @@ describe('the walk', () => {
     const MILK = '/items/milk';
     test.each([
         ['none missing', [CRYSTAL, CHEESE], [], null, ['Cheese: has no alchemy action']],
-        ['one missing', [CRYSTAL, GEM], [GEM], '▸ 1 item not in your inventory', []],
+        ['one missing', [CRYSTAL, GEM], [GEM], '▸ 1 marked item not in your inventory', []],
         [
             'several missing among other reasons',
             [CRYSTAL, GEM, MILK, CHEESE],
             [GEM, MILK],
-            '▸ 2 items not in your inventory',
+            '▸ 2 marked items not in your inventory',
             ['Cheese: has no alchemy action'],
         ],
     ])('items not in the inventory fold into one line: %s', async (_label, entries, gone, folded, lines) => {
@@ -1489,6 +1490,65 @@ describe('the walk', () => {
         walk.reset();
         await startWalk();
         expect(fold().getAttribute('aria-expanded')).toBe('false');
+    });
+
+    describe('Queue again what comes back', () => {
+        const extras = () => walk.steps.filter((step) => step.extra).map((step) => `${step.hrid} ${step.round}`);
+        const start = async (cap = 8) => {
+            state.settings.inventoryTabs_alchemyQueueRepeat = true;
+            state.characterData = { characterInfo: { actionQueueCap: cap } };
+            await startWalk();
+        };
+
+        test('the second row of an item is taken by its new row, not the first one', async () => {
+            await start(3);
+            expect(extras()).toEqual([`${CRYSTAL} 2`]);
+            const queue = async (rows) => {
+                press('queue');
+                await vi.advanceTimersByTimeAsync(0);
+                state.actions = rows;
+                emitWs('actions_updated', { endCharacterActions: rows });
+                press('queue');
+                await vi.advanceTimersByTimeAsync(600);
+            };
+            const first = [row(1, CRYSTAL, PRIME)];
+            await queue(first);
+            await queue([...first, row(2, GEM, PRIME)]);
+            expect(text()).toContain('Step 3 of 3: Crystal Shard, round 2');
+            expect(text()).toContain('expected back by then');
+            press('queue');
+            await vi.advanceTimersByTimeAsync(0);
+            // The item's first row is still in the queue and is not the answer
+            emitWs('actions_updated', { endCharacterActions: state.actions });
+            expect(walk.queued).toHaveLength(2);
+            state.actions = [...state.actions, row(3, CRYSTAL, PRIME)];
+            emitWs('actions_updated', { endCharacterActions: state.actions });
+            expect(walk.queued).toHaveLength(3);
+            expect(text()).toContain('Done — queued 3, skipped 0.');
+        });
+
+        test('the tick drops and adds only the rounds after the step on screen, and is saved', async () => {
+            await start();
+            const both = [`${CRYSTAL} 2`, `${GEM} 2`];
+            const tick = walkPanel().querySelector('[data-role="repeat"]');
+            tick.click();
+            expect(state.settings.inventoryTabs_alchemyQueueRepeat).toBe(false);
+            expect(extras()).toEqual([]);
+            expect(text()).toContain('Step 1 of 2: Crystal Shard');
+            expect(text()).not.toContain('After the last step');
+            tick.click();
+            expect(extras()).toEqual(both);
+            expect(text()).toContain('After the last step: about');
+        });
+
+        test('no further round without a free slot, and one once a slot frees up', async () => {
+            await start(2);
+            expect(extras()).toEqual([]);
+            state.characterData = { characterInfo: { actionQueueCap: 3 } };
+            emitWs('actions_updated', { endCharacterActions: [] });
+            expect(extras()).toEqual([`${CRYSTAL} 2`]);
+            expect(text()).toContain('Step 1 of 3');
+        });
     });
 
     describe('folding the panel', () => {
