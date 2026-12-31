@@ -3,7 +3,7 @@
  * ranked for you alone.
  */
 
-import { describe, test, expect, vi, beforeEach } from 'vitest';
+import { describe, test, it, expect, vi, beforeEach } from 'vitest';
 
 const pricing = vi.hoisted(() => ({
     throwFor: null,
@@ -43,7 +43,7 @@ vi.mock('../../utils/liquidity-cap.js', () => ({
 vi.mock('../../core/storage.js', () => ({ default: {} }));
 
 const {
-    planSweep,
+    planSweep: planSweepRaw,
     enumerateCompositions,
     narrowRoster,
     countCompositionsUpperBound,
@@ -66,6 +66,13 @@ const {
     isPlayerSpecialAbility,
     MAX_QUICK_RUNS,
 } = await import('./party-finder.js');
+
+/** The game's party limits for the two zones these tests plan */
+const LIMITS = {
+    '/actions/combat/swamp_planet': { maxPartySize: 3 },
+    '/actions/combat/chimerical_den': { maxPartySize: 5 },
+};
+const planSweep = (options) => planSweepRaw({ ...options, gameData: { actionDetailMap: LIMITS, ...options.gameData } });
 
 const HOUR = 3600 * 1e9;
 
@@ -111,6 +118,17 @@ describe('planSweep', () => {
         // 1 + 4 + 6 + 4 + 1
         expect(dungeon.total).toBe(16);
         expect(Math.max(...dungeon.tasks.map((t) => t.comp.members.length))).toBe(4);
+    });
+
+    it.each([
+        ['a solo zone', 1, 0, 'Swamp Planet is a solo zone: nothing to search'],
+        ['a zone of three', 3, 11, null],
+        ['a zone with no maxPartySize', undefined, 16, null],
+    ])('the party limit of %s', (_name, maxPartySize, total, note) => {
+        const gameData = { actionDetailMap: { [ZONE.zoneHrid]: { maxPartySize } } };
+        const plan = planSweep({ zones: [ZONE], roster: four, gameData });
+        expect(plan.total).toBe(total);
+        expect(plan.perZone[0].note).toBe(note);
     });
 
     test('solo baselines of every zone come first, so a stop still leaves them', () => {

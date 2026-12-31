@@ -2677,3 +2677,15 @@ describe('real buyers', () => {
         expect(state.priceListeners.size).toBe(others);
     });
 });
+
+describe('a walk told what its tab still holds', () => {
+    test('an item that left the tab while its step was up is not queued', async () => {
+        let held = true;
+        walk.start({ tabName: 'Transmute', entries: [CRYSTAL], allows: () => held });
+        await vi.advanceTimersByTimeAsync(600);
+        held = false;
+        press('queue');
+        await vi.advanceTimersByTimeAsync(0);
+        expect(clickThroughReact).not.toHaveBeenCalled();
+    });
+});

@@ -60,12 +60,12 @@ export const DISCARD_LEGACY = { migrate: 'discard' };
  * Fold the stored fight record under the one in memory.
  *
  * The totals are counters that only ever grow, so per room the bucket that
- * has counted more fights is the more complete one and wins whole — never a
+ * has counted more fights (`outweighs`) is the more complete one and wins whole — never a
  * field-by-field max, which would stitch clears from one count onto attempts
  * from another. A tab that recorded fights before its read landed keeps them
  * only when its bucket is the larger; the alternative, summing, would double
  * every fight both sides already share. The seen-set is one tab's working
- * state and memory's copy wins. The baseline is the user's mark, and the newer
+ * state and memory's copy wins, except that an entry's judged and cleared notes go with the counts kept (`notedWithBuckets`). The baseline is the user's mark, and the newer
  * mark wins whichever side holds it: a save after a sync pull must not put this
  * tab's older mark back over a peer's. Forgetting the mark stamps
  * `baselineClearedAt`, unioned as a max, so a fold cannot restore a mark the
@@ -88,8 +88,9 @@ export const DISCARD_LEGACY = { migrate: 'discard' };
  * the other device counted into *after* the reset outlives it - the ordering
  * hazard the epoch exists to answer, and what a boolean could not.
  *
- * `stored` is this device's copy in both callers - the save fold reads it back,
- * and a sync pull hands it the local base - which is what the refusal tests.
+ * `stored` is this device's copy in the save fold, the load and the plain pull fold, which is what the refusal
+ * assumes. It is not always: a pull where this device's copy wins ties, and the upload fold, pass the gist's copy
+ * first (`sync-payload.js`).
  *
  * @param {Object|null} stored - The stored document
  * @param {Object} memory - The in-memory document
@@ -126,7 +127,13 @@ export function mergeOutcomeDocuments(stored, memory) {
         kept = foldSince(clearedAt);
     }
 
-    const seen = mine.seen && Object.keys(mine.seen).length ? mine.seen : stored.seen || {};
+    const fromMine = !!(mine.seen && Object.keys(mine.seen).length);
+    const seen = notedWithBuckets(
+        kept,
+        fromMine ? mine : stored,
+        fromMine ? stored : mine,
+        fromMine ? mine.seen : stored.seen || {}
+    );
     const markedAt = (mark) => Number(mark?.at) || 0;
     const ours = mine.baseline ?? null;
     const theirs = stored.baseline ?? null;
@@ -148,21 +155,148 @@ export function mergeOutcomeDocuments(stored, memory) {
     return document;
 }
 
+/** What tells whether a kept count is one copy's or the other's */
+const COPY_FIELDS = [
+    'attempts',
+    'clears',
+    'rooms',
+    'updatedAt',
+    'fullKitJudged',
+    'fullKitJudgedClears',
+    'fullKitExpected',
+];
+
+/** Whether two counts are the same one */
+function sameCount(a, b) {
+    return !!a && !!b && COPY_FIELDS.every((field) => a[field] === b[field]);
+}
+
+/** Whether a kept count has judged more of the same attempts than another, with a win still possible */
+function judgedMore(kept, other) {
+    return (
+        !!kept &&
+        !!other &&
+        kept.attempts === other.attempts &&
+        kept.clears < kept.attempts &&
+        (kept.fullKitJudged || 0) > (other.fullKitJudged || 0)
+    );
+}
+
+/** Whether the main bucket of a square's room holds its clear, and its judgement (true, false, or unsaid) */
+const bucketClear = (square) => !!(square.isCleared || square.bucketCleared);
+const bucketJudged = (square) => (square.bucketUnjudged ? false : square.judged);
+
+/**
+ * The seen-set of one copy, with each entry's notes matching the counts the merge kept.
+ *
+ * An entry is counted unjudged and judged when its fight begins, and cleared later still, so two copies can know the
+ * same entry (square, run, floor, subject and entry count) and disagree. The bucket and its rules shares are each kept
+ * from one copy or the other, and need not be from the same one. `judged` and `isCleared` speak for both; where only
+ * the bucket differs, `bucketUnjudged` and `bucketCleared` say so: a later clear is then judged, or counted, for the
+ * shares alone. A note is only changed on a count positively taken from the copy that says so, and `judged` is never
+ * withdrawn: a bucket can hold a judgement its copy's note does not say, so taking it back could judge a win as a loss.
+ * An entry only one copy knows, or one of another run or try, is left as it is.
+ *
+ * A build from before these two fields ignores them, and drops them at its next floor update.
+ *
+ * @param {Object} kept - The merged buckets
+ * @param {Object} chosen - The document the seen-set is taken from
+ * @param {Object} other - The other document
+ * @param {Object} seen - `chosen`'s seen-set
+ * @returns {Object} `seen` itself when nothing changes
+ */
+function notedWithBuckets(kept, chosen, other, seen) {
+    let out = seen;
+    for (const [coord, square] of Object.entries(seen)) {
+        const theirs = other.seen?.[coord];
+        const sameEntry =
+            !!theirs &&
+            theirs.scope === square.scope &&
+            theirs.subjectHrid === square.subjectHrid &&
+            theirs.entryCount === square.entryCount;
+        const key = outcomeKey(square.subjectHrid, square.roomLevel);
+        if (!sameEntry) {
+            // The other copy no longer knows the square, and its bucket is kept with a judgement more over the same
+            // attempts, with nothing to say whose: an open entry this copy calls unjudged goes as judged, since the reverse could judge a win a loss
+            const mine = chosen.totals?.[key];
+            const gone = !theirs || theirs.scope !== square.scope || theirs.entryCount < square.entryCount;
+            if (gone && square.judged === false && !square.isCleared && judgedMore(kept[key], mine)) {
+                out = { ...out, [coord]: { ...square, judged: true } };
+            }
+            continue;
+        }
+        const sides = [
+            { note: square, bucket: chosen.totals?.[key] },
+            { note: theirs, bucket: other.totals?.[key] },
+        ];
+        const holds = (side) => sameCount(kept[key], side.bucket);
+        // The kept shares that are one side's and not the other's
+        const sharesFrom = (side) => {
+            const rest = sides.find((one) => one !== side);
+            return Object.entries(kept[key]?.byRules || {}).filter(
+                ([id, share]) =>
+                    sameCount(share, side.bucket?.byRules?.[id]) && !sameCount(share, rest.bucket?.byRules?.[id])
+            );
+        };
+        const note = { ...square };
+
+        // A judgement their note gives the shares alone is copied with that said, never as the bucket's too
+        const sharesOnly = !!theirs.bucketUnjudged && holds(sides[1]);
+        if (square.judged !== true && theirs.judged === true) {
+            if (holds(sides[1]) && !theirs.bucketUnjudged) {
+                note.judged = true;
+            } else if (sharesOnly || (square.judged === false && sharesFrom(sides[1]).length)) {
+                // For the share that holds the judgement; the bucket goes on as this copy had it
+                note.judged = true;
+                note.bucketUnjudged = true;
+            }
+        } else if (note.judged === true && sharesOnly && !holds(sides[0])) {
+            note.bucketUnjudged = true;
+        }
+        if (note.bucketUnjudged && sides.some((side) => bucketJudged(side.note) === true && holds(side))) {
+            delete note.bucketUnjudged;
+        }
+
+        if (sides.some((side) => bucketClear(side.note) && holds(side))) {
+            // A kept share that no copy which counted the clear into its shares holds, with an attempt still to be won
+            const uncounted = Object.entries(kept[key]?.byRules || {}).filter(
+                ([id, share]) =>
+                    share.clears < share.attempts &&
+                    !sides.some((side) => side.note.isCleared && sameCount(share, side.bucket?.byRules?.[id]))
+            );
+            const lacking = sides.find(
+                (side) =>
+                    !side.note.isCleared &&
+                    uncounted.some(([id, share]) => sameCount(share, side.bucket?.byRules?.[id]))
+            );
+            if (lacking) {
+                note.isCleared = false;
+                note.bucketCleared = true;
+                if (lacking.note.counted) Object.assign(note, { counted: true, rules: lacking.note.rules });
+            } else {
+                note.isCleared = true;
+                delete note.bucketCleared;
+            }
+        }
+
+        if (Object.keys({ ...square, ...note }).some((field) => square[field] !== note[field])) {
+            out = { ...out, [coord]: note };
+        }
+    }
+    return out;
+}
+
 /**
  * Every bucket of two records, the fuller copy of the ones both hold.
  * @param {Object} stored - One record's buckets
- * @param {Object} mine - The other's, which wins a tie
+ * @param {Object} mine - The other's, which wins a tie `outweighs` cannot break
  * @returns {Object}
  */
 function fuller(stored, mine) {
     const totals = { ...stored };
     for (const [key, bucket] of Object.entries(mine)) {
         const theirs = totals[key];
-        totals[key] = withRulesOf(
-            theirs && bucketWeight(theirs) > bucketWeight(bucket) ? theirs : bucket,
-            theirs,
-            bucket
-        );
+        totals[key] = withRulesOf(theirs && outweighs(theirs, bucket) ? theirs : bucket, theirs, bucket);
     }
     return totals;
 }
@@ -203,10 +337,17 @@ function outlived(counted, clearedAt) {
     return (Number(counted?.updatedAt) || 0) > clearedAt;
 }
 
-/** Whether a count is the fuller of two, or as full and the later: a clear counts no new attempt */
+/** What decides between two counts of equal weight, in order; the clock last, since a clear counts no new attempt */
+const TIE_BREAKS = ['clears', 'attempts', 'fullKitJudgedClears', 'updatedAt'];
+
+/**
+ * Whether a count is the fuller of two: the one that has counted more, and between equals the one with more wins,
+ * then attempts, then judged wins, then the later one.
+ */
 function outweighs(a, b) {
-    const more = bucketWeight(a) - bucketWeight(b);
-    return more === 0 ? (Number(a?.updatedAt) || 0) > (Number(b?.updatedAt) || 0) : more > 0;
+    let more = bucketWeight(a) - bucketWeight(b);
+    for (const field of TIE_BREAKS) more ||= (Number(a?.[field]) || 0) - (Number(b?.[field]) || 0);
+    return more > 0;
 }
 
 /**

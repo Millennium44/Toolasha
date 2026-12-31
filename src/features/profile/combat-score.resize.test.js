@@ -5,7 +5,7 @@
  * the stored geometry is replaced by an in-memory record.
  */
 
-import { describe, test, expect, vi, beforeEach } from 'vitest';
+import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest';
 
 const geo = vi.hoisted(() => ({ record: {} }));
 
@@ -70,8 +70,9 @@ vi.mock('../../utils/panel-geometry.js', () => ({
     saveGeometry: vi.fn(async (key, value) => {
         geo.record[key] = { ...geo.record[key], ...value };
     }),
-    restoreGeometry: vi.fn(async (panel, key) => {
+    restoreGeometry: vi.fn(async (panel, key, _min, { position = true } = {}) => {
         const saved = geo.record[key];
+        if (position && saved?.left) Object.assign(panel.style, { left: saved.left, top: saved.top });
         if (saved?.width) panel.style.width = `${saved.width}px`;
         if (saved?.height) panel.style.height = `${saved.height}px`;
     }),
@@ -265,5 +266,93 @@ describe('abilities panel resize', () => {
         const old = abilitiesPanel();
         old.querySelector('#mwi-abilities-close-btn').click();
         expect(gripsIn(old)).toHaveLength(0);
+    });
+});
+
+describe('cards and the profile window', () => {
+    const windowAt = (rect) => {
+        const modal = document.createElement('div');
+        modal.getBoundingClientRect = () => rect;
+        document.body.appendChild(modal);
+        return modal;
+    };
+
+    // happy-dom lays nothing out: the profile window as measured live, and the abilities card's own sizes
+    const profileWindowRect = { left: 740, top: 222, width: 400, height: 604 };
+    afterEach(() => {
+        vi.restoreAllMocks();
+        Object.assign(window, screen);
+    });
+    const screen = { innerWidth: window.innerWidth, innerHeight: window.innerHeight };
+    function openMeasured() {
+        Object.assign(window, { innerWidth: 1880, innerHeight: 1010 });
+        vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function () {
+            if (this.id !== 'mwi-abilities-triggers-panel') return 300;
+            const open = this.querySelector('#mwi-abilities-details').style.display !== 'none';
+            return Math.min(open ? 356 : 75, parseFloat(this.style.maxHeight) || Infinity);
+        });
+        vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(330);
+        const modal = windowAt(profileWindowRect);
+        combatScore.showScorePanel(profileData, scoreData, modal);
+        combatScore.buildAbilitiesTriggersHTML = () => '<div>ability rows</div>';
+        combatScore.showAbilitiesTriggersPanel(profileData, modal);
+    }
+
+    test('Expand puts the card beside the window with room for all of it, and Collapse puts it back', () => {
+        openMeasured();
+        const panel = abilitiesPanel();
+        const at = () => [panel.style.left, panel.style.top, panel.style.maxHeight];
+        const under = at();
+        const expand = panel.querySelector('#mwi-abilities-expand-btn');
+        expand.click();
+        // 778px of room, less the card's border and padding
+        expect(at()).toEqual(['1148px', '222px', '752px']);
+        expand.click();
+        // Back under the window, its details still open: the 166px of room there
+        expect(at()).toEqual([under[0], under[1], '140px']);
+    });
+
+    test('a resized score card stays where it grew until its size or title is reset', async () => {
+        openMeasured();
+        const panel = scorePanel();
+        const placed = panel.style.left;
+        panel.getBoundingClientRect = () => ({
+            left: parseFloat(panel.style.left),
+            top: parseFloat(panel.style.top),
+            width: parseFloat(panel.style.width) || 330,
+            height: parseFloat(panel.style.height) || 300,
+        });
+        const grip = gripsIn(panel)[0];
+        const pointer = (target, type, x) =>
+            target.dispatchEvent(
+                new PointerEvent(type, { bubbles: true, button: 0, pointerId: 1, clientX: x, clientY: 0 })
+            );
+        pointer(grip, 'pointerdown', 0);
+        pointer(document, 'pointermove', 60);
+        pointer(document, 'pointerup', 60);
+        combatScore.cardFollower.update();
+        expect(panel.style.left).toBe(placed);
+        expect(geo.record.profileCombatScore).toMatchObject({ width: 390, offsetFromSize: true });
+
+        grip.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+        await settle();
+        expect(geo.record.profileCombatScore).toMatchObject({ dx: null, offsetLayout: null });
+    });
+
+    test('a window with no box yet does not send the cards to the corners', () => {
+        const modal = windowAt({ left: 0, top: 0, width: 0, height: 0 });
+        combatScore.showScorePanel(profileData, scoreData, modal);
+        expect(scorePanel().style.left).toBe('');
+        expect(scorePanel().style.visibility).toBe('hidden');
+    });
+
+    test('an old screen position is neither restored nor written over', async () => {
+        geo.record.profileCombatScore = { left: '10px', top: '20px' };
+        combatScore.showScorePanel(profileData, scoreData, windowAt({ left: 500, top: 100, width: 400, height: 500 }));
+        await settle();
+        // happy-dom lays nothing out, so the card measures its least width
+        expect(parseFloat(scorePanel().style.left)).toBeGreaterThan(200);
+        expect(scorePanel().style.top).toBe('100px');
+        expect(geo.record.profileCombatScore).toEqual({ left: '10px', top: '20px' });
     });
 });

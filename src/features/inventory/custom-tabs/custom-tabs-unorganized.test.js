@@ -306,3 +306,25 @@ describe('the tab editor with a belt the tab stores under its old hrid', () => {
         expect(ctx._config.tabs[0].items).toEqual([]);
     });
 });
+
+describe('a tab that fills by mark', () => {
+    test('a bare key draws the +0 stack alone, and its +N copy is left unclaimed', () => {
+        const plain = tile('Sword');
+        const enhanced = tile('Sword', 3);
+        const tileMap = new Map([
+            ['/items/sword', [plain, enhanced]],
+            ['/items/sword+3', [enhanced]],
+        ]);
+        const tab = { id: 'r', name: 'R', open: true, rule: 'craft', items: ['/items/sword'], children: [] };
+        const ui = Object.assign(Object.create(CustomTabsUI.prototype), {
+            _config: { version: 1, tabs: [tab] },
+            _injectedEls: [],
+            _headerTotals: [],
+            _assignedHrids: new Set(),
+            _dragBoundTiles: new WeakSet(),
+        });
+        ui._injectSectionHeader(document.createElement('div'), tab, 0, tileMap, 0);
+        expect(plain.dataset.toolashaTabId).toBe('r');
+        expect(enhanced.dataset.toolashaTabId).not.toBe('r');
+    });
+});

@@ -143,6 +143,19 @@ describe('release-test-build.sh', { timeout: 120000 }, () => {
         expect(read('acme-dev.user.js')).toBe(ACME_DEV);
     });
 
+    it('--companion-ref loads a companion commit that is not released, and restore puts its dev copy back', () => {
+        must('git branch next && git checkout -q HEAD~1', acme);
+        const there = `load --companion-dir "${acme}" --companion-ref`;
+        expect(ok(`${there} next`)).toContain('feat: not released yet');
+        expect(read('acme-dev.user.js')).toContain('unreleased();');
+        ok('restore');
+        expect(read('acme-dev.user.js')).toBe(ACME_DEV);
+        expect(run(`${there} nowhere`).stderr).toContain('no such ref');
+        expect(run(`${there} next --released`).stderr).toContain('pass one');
+        expect(run('load --companion-ref next').stderr).toContain('needs --companion-dir');
+        expect(read('Toolasha-dev.user.js')).toBe(DEV);
+    });
+
     it('a second load never keeps the split or released build as the dev build', () => {
         ok(load());
         ok(load());

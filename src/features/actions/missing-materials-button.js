@@ -131,6 +131,7 @@ let inventoryUpdateHandler = null;
 let unsubscribeBaseReservations = null;
 let baseQueueHandler = null;
 let billListingsHandler = null;
+let billOrdersSettingOff = null;
 /** The last line a tab armed the buy form for: `{itemHrid, level, quantity}` */
 let armedLine = null;
 /** Counts tab presses that open a form, so an older one gives way */
@@ -1891,18 +1892,87 @@ function orderPrices(orders) {
         .join(', ');
 }
 
+const COUNT_ORDERS_SETTING = 'actions_missingMaterialsButton_countOrders';
+
+/** Lines whose orders the player switched off on the open bill, for the character who did it */
+let ordersOff = { generation: -1, characterId: null, keys: new Set() };
+
+/** The switched-off lines of the open bill: a new bill or another character starts with none */
+function switchedOffLines() {
+    const characterId = dataManager.getCurrentCharacterId?.();
+    if (ordersOff.generation !== billGeneration || ordersOff.characterId !== characterId) {
+        ordersOff = { generation: billGeneration, characterId, keys: new Set() };
+    }
+    return ordersOff.keys;
+}
+
+/** The setting "Count my open buy orders" */
+function countOrdersSetting() {
+    return config.getSetting(COUNT_ORDERS_SETTING, true) !== false;
+}
+
+/** Whether the open bill counts the open buy orders for one item and level */
+function countsOrders(itemHrid, level) {
+    return countOrdersSetting() && !switchedOffLines().has(`${itemHrid}@${level}`);
+}
+
+/** `buyUnitsOnOrder` with the open orders left out: what is already bought is the player's either way */
+function uncollectedOnly(order) {
+    return { ...order, units: order.uncollected };
+}
+
+/** Units of a credited order (one the bill was netted by) still to arrive */
+function creditedOpenUnits(itemHrid, level) {
+    if (level > 0) return 0;
+    const credited = creditedOrders(itemHrid);
+    return (dataManager.getMarketListings?.() || [])
+        .filter((l) => l && credited.has(l.id) && l.status === '/market_listing_status/active')
+        .reduce((sum, l) => sum + Math.max(0, Number(l.orderQuantity) - Number(l.filledQuantity || 0) || 0), 0);
+}
+
+/**
+ * What the open bill's tabs count as on order for a line: the one answer every tab, press, Next and fill reads.
+ * @returns {{units: number, uncollected: number, orders: Array<{units: number, price: number}>, uncounted: number}}
+ *   `uncounted` is the open units left out because the setting or the line's switch says so
+ */
+function lineOrders(itemHrid, level) {
+    const all = buyUnitsOnOrder(itemHrid, level, creditedOrders(itemHrid));
+    if (countsOrders(itemHrid, level)) return { ...all, uncounted: 0 };
+    const uncounted = all.units - all.uncollected + creditedOpenUnits(itemHrid, level);
+    return { ...uncollectedOnly(all), uncounted };
+}
+
+/** A press on a tab's "on order" words: stop counting that line's orders, or count them again */
+function toggleOrderCounting(material) {
+    const keys = switchedOffLines();
+    const key = `${material.itemHrid}@${material.enhancementLevel || 0}`;
+    if (!keys.delete(key)) keys.add(key);
+    updateTabsOnInventoryChange();
+}
+
+/** How a line's netted orders read against the bill: nothing, when they are not counted */
+function lineCredit(line, level) {
+    if (level > 0) return NO_CREDIT;
+    if (line.orderCredit && !countsOrders(line.itemHrid, level)) {
+        return { openFilled: 0, addBack: Math.max(0, Math.floor(Number(line.onOrder) || 0)) };
+    }
+    return orderCreditState(line.orderCredit);
+}
+
 /** Why a tab whose shortfall is all on order fills nothing; empty for any other tab */
 function onOrderReason(tab) {
     const missing = Number(tab?.getAttribute('data-missing-quantity')) || 0;
     if (missing <= 0) return '';
     const itemHrid = tab.getAttribute('data-item-hrid');
     const level = Number(tab.getAttribute('data-enhancement-level')) || 0;
-    const { units, uncollected, orders } = buyUnitsOnOrder(itemHrid, level, creditedOrders(itemHrid));
+    const { units, uncollected, orders } = lineOrders(itemHrid, level);
     if (units < missing) return '';
     const prices = orders.length ? ` (${orderPrices(orders)})` : '';
+    // Only the action bill's tabs carry the switch, and only an open order can be switched off
+    const switchable = tab.querySelector?.('[data-mwi-order-switch]') ? ', or press "On order" to fill them' : '';
     return (
         `All ${formatWithSeparator(missing)} are ${onOrderWords(uncollected)}${prices}, so nothing was filled. ` +
-        'Type an amount to order more'
+        `Type an amount to order more${switchable}`
     );
 }
 
@@ -1916,16 +1986,18 @@ function sayIfOnOrder(tab) {
 function billTabMaterial(material) {
     const level = material.enhancementLevel || 0;
     const terms = lineTerms(material.itemHrid, level);
-    const { units, orders } =
+    const { units, uncollected, orders, uncounted } =
         material.missing > 0
-            ? buyUnitsOnOrder(material.itemHrid, level, creditedOrders(material.itemHrid))
-            : { units: 0, orders: [] };
+            ? lineOrders(material.itemHrid, level)
+            : { units: 0, uncollected: 0, orders: [], uncounted: 0 };
     const lineTitle = [describeLineTerms(terms), orders.length ? `Your buy orders: ${orderPrices(orders)}` : '']
         .filter(Boolean)
         .join('\n');
     return {
         ...material,
         orderedUnits: units,
+        orderSwitch: countOrdersSetting() && (units > uncollected || uncounted > 0),
+        ordersOff: countOrdersSetting() && uncounted > 0,
         lineTitle,
         ...(terms ? { unitPrice: terms.price, maxUnitPrice: terms.maxPrice } : {}),
     };
@@ -1937,7 +2009,7 @@ function unorderedUnits(tab) {
     if (missing <= 0) return 0;
     const itemHrid = tab.getAttribute('data-item-hrid');
     const level = Number(tab.getAttribute('data-enhancement-level')) || 0;
-    return Math.max(0, missing - buyUnitsOnOrder(itemHrid, level, creditedOrders(itemHrid)).units);
+    return Math.max(0, missing - lineOrders(itemHrid, level).units);
 }
 
 /** A tab's `unorderedUnits` for as long as its bill and character are the open ones */
@@ -2040,6 +2112,8 @@ async function openLineForm({ tab, itemHrid, level, terms, pageBefore, quantity 
  *   the bill went away during a press
  * @param {(itemHrid: string) => Set} [options.creditedOrders] - Order ids the bill is already netted by
  * @param {(itemHrid: string, level: number) => Object|null} [options.lineTermsFor] - A line's price terms
+ * @param {(itemHrid: string, level: number) => Object} [options.ordersFor] - What counts as on order for a line, as
+ *   `buyUnitsOnOrder` answers. Left out, the player's buy orders under the "Count my open buy orders" setting
  * @returns {HTMLElement} The control, with `noteOpened(tab)` for the row's tab clicks
  */
 export function createNextMaterialControl({
@@ -2051,6 +2125,10 @@ export function createNextMaterialControl({
     disarm,
     creditedOrders = () => new Set(),
     lineTermsFor = () => null,
+    ordersFor = (itemHrid, level) => {
+        const orders = buyUnitsOnOrder(itemHrid, level, creditedOrders(itemHrid));
+        return countOrdersSetting() ? orders : uncollectedOnly(orders);
+    },
 }) {
     // The crafting plan's walk has a Next of its own on screen while it is buying
     addStyles(`html[data-mwi-walk-buying] [${NEXT_ATTR}] { display: none !important; }`, 'mwi-next-material-style');
@@ -2106,7 +2184,7 @@ export function createNextMaterialControl({
                 const level = Number(tab.getAttribute('data-enhancement-level')) || 0;
                 const missing = Number(tab.getAttribute('data-missing-quantity')) || 0;
                 const { units: onOrder, uncollected } =
-                    missing > 0 ? buyUnitsOnOrder(hrid, level, creditedOrders(hrid)) : { units: 0, uncollected: 0 };
+                    missing > 0 ? ordersFor(hrid, level) : { units: 0, uncollected: 0 };
                 let status = 'todo';
                 if (missing <= 0) status = 'have';
                 else if (dataManager.getItemDetails?.(hrid)?.isTradable !== true) status = 'untradeable';
@@ -2183,8 +2261,7 @@ export function createNextMaterialControl({
             !control.isConnected;
         // What is short and not on its way, as of the moment it is asked
         const unordered = () =>
-            (Number(next.tab.getAttribute('data-missing-quantity')) || 0) -
-            buyUnitsOnOrder(next.hrid, next.level, creditedOrders(next.hrid)).units;
+            (Number(next.tab.getAttribute('data-missing-quantity')) || 0) - ordersFor(next.hrid, next.level).units;
         const quantity = () => (gone() ? 0 : Math.max(0, unordered()));
         // The player doing something else during the press: a click of theirs anywhere else, or any tab pressed.
         // The opener's own click is neither
@@ -2325,6 +2402,7 @@ function buildTesterMaterialTab(material, testerTab) {
         : makeMaterialClickHandler(tabRef);
     const tab = createMaterialTab(billTabMaterial(material), testerTab, handler, {
         owner: TAB_OWNER,
+        onToggleOrders: toggleOrderCounting,
         onDismiss: () => disarmDismissed(material),
     });
     tab.setAttribute('data-enhancement-level', String(material.enhancementLevel || 0));
@@ -2345,6 +2423,7 @@ function buildMarketplaceMaterialTab(material, referenceTab) {
     const tabRef = { tab: null };
     const tab = createMaterialTab(billTabMaterial(material), referenceTab, makeMaterialClickHandler(tabRef), {
         owner: TAB_OWNER,
+        onToggleOrders: toggleOrderCounting,
         // The tab is still in the row while this runs
         onDismiss: () => {
             disarmDismissed(material);
@@ -3124,7 +3203,7 @@ function createMissingMaterialTabs(missingMaterials, strategyInfo = null) {
         isCurrent: () => generation === billGeneration,
         arm: armLine,
         disarm: (quantity) => autofillManager.clearPending(quantity),
-        creditedOrders,
+        ordersFor: lineOrders,
         lineTermsFor: lineTerms,
     });
     insertTabInOrder(tabsContainer, next, 'next');
@@ -3156,6 +3235,9 @@ function setupInventoryListener() {
     if (billListingsHandler) dataManager.off('market_listings_updated', billListingsHandler);
     billListingsHandler = () => updateTabsOnInventoryChange();
     dataManager.on('market_listings_updated', billListingsHandler);
+    // Kept with the bill, not the feature: a bill can be opened with the button's own setting off
+    billOrdersSettingOff?.();
+    billOrdersSettingOff = config.onSettingChange?.(COUNT_ORDERS_SETTING, () => updateTabsOnInventoryChange());
 
     // Create new listener that watches for inventory-related messages
     inventoryUpdateHandler = (data) => {
@@ -3356,6 +3438,8 @@ function handleMarketplaceCleanup() {
     baseQueueHandler = null;
     if (billListingsHandler) dataManager.off('market_listings_updated', billListingsHandler);
     billListingsHandler = null;
+    billOrdersSettingOff?.();
+    billOrdersSettingOff = null;
     if (billCharacterHandler) dataManager.off('character_switching', billCharacterHandler);
     billCharacterHandler = null;
 
@@ -3422,7 +3506,7 @@ export function materialsFromList(lines, ownerId = null, ownedInBag = new Map(),
         // A line opened with an `orderCredit` was netted by buy orders that were then resting: the units
         // those orders deliver are held stock but were never purchases (`openFilled`), and an order that
         // ended undelivered is a shortfall again (`addBack`). Both are 0 for every other line
-        const { openFilled, addBack } = level > 0 ? NO_CREDIT : orderCreditState(line.orderCredit);
+        const { openFilled, addBack } = lineCredit(line, level);
         const required = baseRequired + addBack;
         // Bought-but-unclaimed units on the player's own buy orders count as
         // held — it is what makes the Missing figure fall while the order
@@ -3619,8 +3703,13 @@ function bagCount(itemHrid, level = 0) {
  */
 function craftActionsNow(craft) {
     if (!craft.keyHrid) return Math.max(0, Math.floor(Number(craft.numActions) || 0));
+    const owned = bagCount(craft.keyHrid) + unclaimedBoughtCount(craft.keyHrid);
+    // With the setting off the key orders netted at the open are not counted. A key has no tab, so no line switch
+    if (!countOrdersSetting()) {
+        return Math.ceil(Math.max(0, craft.requiredKeys + (craft.creditCap || 0) - owned) / craft.perCraft);
+    }
     const { openFilled, addBack } = orderCreditState(craft.orderCredit);
-    const have = Math.max(0, bagCount(craft.keyHrid) + unclaimedBoughtCount(craft.keyHrid) - openFilled);
+    const have = Math.max(0, owned - openFilled);
     // Orders bigger than the target (more on order than the count was netted by) keep covering it after part of
     // them ends: their surplus comes off before anything is brought back, so cancelling a 5-key order while 95 more
     // are on their way for a 10-key need brings back nothing, and an order bigger than the need never brings back
@@ -3814,7 +3903,8 @@ export async function openMaterialsList(
     // plan does, on the click that opened this); only an anonymous bill is
     // claimed here, under the tabs' own transient owner
     const isCurrent = () => storedMaterialList === context && dataManager.getCurrentCharacterId?.() === characterId;
-    const opened = await openWhereBought(materials);
+    // Counted again: the new bill starts with no line switched off
+    const opened = await openWhereBought(listMaterials(context));
     if (!isCurrent()) return false;
     if (!opened) {
         if (context.ownedInputs?.length) handleMarketplaceCleanup();
