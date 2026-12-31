@@ -5,7 +5,13 @@
  */
 import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest';
 
-const mocks = vi.hoisted(() => ({ store: new Map(), overrides: {}, linkListeners: new Set(), detected: {} }));
+const mocks = vi.hoisted(() => ({
+    store: new Map(),
+    overrides: {},
+    linkListeners: new Set(),
+    detected: {},
+    skills: undefined,
+}));
 
 vi.mock('../../core/storage.js', () => ({
     default: {
@@ -46,8 +52,26 @@ vi.mock('../../core/data-manager.js', () => ({
         getCurrentCharacterId: () => 'alice',
         getCurrentCharacterName: () => 'Alice',
         getCurrentCharacterGameMode: () => 'standard',
-        getInitClientData: () => ({ itemDetailMap: { '/items/cheese': { name: 'Cheese' } } }),
+        getInitClientData: () => ({
+            itemDetailMap: {
+                '/items/cheese': { name: 'Cheese' },
+                '/items/enchanted_gloves': { name: 'Enchanted Gloves', equipmentDetail: { noncombatStats: {} } },
+                '/items/explorers_gloves_refined': {
+                    name: "Explorer's Gloves \u2605",
+                    equipmentDetail: { noncombatStats: {} },
+                },
+            },
+        }),
         getItemDetails: () => null,
+        getSkills: () => mocks.skills,
+        getHouseRoomLevel: () => 0,
+        getHouseRooms: () => new Map(),
+        getCommunityBuffLevel: () => 0,
+        getAchievementBuffFlatBoost: () => 0,
+        getAchievementBuffRatioBoost: () => 0,
+        getPersonalBuffFlatBoost: () => 0,
+        getActionDrinkSlots: () => [],
+        getEquipment: () => new Map(),
         on: vi.fn(),
         off: vi.fn(),
     },
@@ -179,6 +203,88 @@ describe('gear rows after a bulk write turns auto-detect off', () => {
 
         await vi.waitFor(() => expect(level.value).toBe('3'));
         expect(config.settingsMap.enhanceSim_autoDetect.isTrue).toBe(false);
+    });
+});
+
+describe('the bench while Pro rates use it', () => {
+    test('ticking auto-detect neither shows nor saves detected gear, and the fields stay editable', async () => {
+        const id = 'enhanceSim_gear_gloves';
+        mocks.detected = { [id]: { enabled: true, level: 3 }, enhanceSim_enhancingLevel: 42 };
+        config.setSetting('enhanceSim_proCustom', true);
+        // A stored former default: shown as the pro value it stands for
+        config.setSettingValue('enhanceSim_enhancingLevel', 140);
+        const panel = await openPanel();
+        const autoDetect = panel.querySelector('[data-setting-id="enhanceSim_autoDetect"] input[type="checkbox"]');
+        const stored = () => [config.settingsMap[id].value, config.settingsMap.enhanceSim_enhancingLevel.value];
+        const before = structuredClone(stored());
+
+        autoDetect.click();
+
+        await vi.waitFor(() => expect(config.settingsMap.enhanceSim_autoDetect.isTrue).toBe(true));
+        expect(document.getElementById('enhanceSim_enhancingLevel').value).toBe('145');
+        expect(document.getElementById(`${id}_level`).value).not.toBe('3');
+        expect(panel.querySelector(`.toolasha-setting[data-setting-id="${id}"]`).style.pointerEvents).toBe('');
+        expect(stored()).toEqual(before);
+
+        // Switched off, auto-detect takes the display back and still saves nothing
+        panel.querySelector('[data-setting-id="enhanceSim_proCustom"] input[type="checkbox"]').click();
+        await vi.waitFor(() => expect(document.getElementById(`${id}_level`).value).toBe('3'));
+        expect(stored()).toEqual(before);
+    });
+});
+
+describe('a bench value typed in the panel', () => {
+    const LEVEL = 'enhanceSim_enhancingLevel';
+    const GLOVES = 'enhanceSim_gear_gloves';
+    const bench = () => vi.importActual('../../utils/enhancement-config.js');
+    const typeLevel = (typed) => () => change(document.getElementById(LEVEL), String(typed));
+    const pickEnchanted12 = () => {
+        change(document.getElementById(`${GLOVES}_tier`), '');
+        change(document.getElementById(`${GLOVES}_level`), '12');
+    };
+
+    test.each([
+        ['140 on Pro', true, LEVEL, typeLevel(140), 140, 145],
+        ['Enchanted +12 on Pro', true, GLOVES, pickEnchanted12, 'gloves', null],
+        ['145 on Yours', false, LEVEL, typeLevel(145), 145, 42],
+    ])('%s is used and shown until Reset', async (_name, pro, id, edit, typedResult, resetResult) => {
+        const { getProRatesParams, getEnhancingParams, resetDetectedSettingsCache } = await bench();
+        mocks.skills = [{ skillHrid: '/skills/enhancing', level: 42 }];
+        config.setSetting('enhanceSim_proCustom', pro);
+        config.setSetting('enhanceSim_autoDetect', false);
+        config.setSettingValue(id, id === LEVEL ? 140 : { enabled: true, level: 12 });
+        const used = () => {
+            const params = pro ? getProRatesParams() : getEnhancingParams();
+            if (id === LEVEL) return params.enhancingLevel - params.detectedTeaBonus;
+            return params.slotBreakdown.find((slot) => /Gloves/.test(slot.name))?.name;
+        };
+        await openPanel();
+        resetDetectedSettingsCache();
+        // Read once before the edit, so a figure kept from before it would show
+        used();
+
+        edit();
+
+        const wanted = typedResult === 'gloves' ? 'Enchanted Gloves' : typedResult;
+        await vi.waitFor(() => expect(config.settingsMap[id].typed).toBe(true));
+        await vi.waitFor(() => expect(used()).toBe(wanted));
+        // Stored with the value, and what the panel shows when it is drawn again
+        await config.loadSettings();
+        expect(config.settingsMap[id].typed).toBe(true);
+        settingsUI.cleanupDOM();
+        await openPanel();
+        if (id === LEVEL) expect(document.getElementById(LEVEL).value).toBe(String(typedResult));
+        else {
+            expect(document.getElementById(`${GLOVES}_tier`).value).toBe('');
+            expect(document.getElementById(`${GLOVES}_level`).value).toBe('12');
+        }
+
+        buttonNamed('Reset to pro defaults').click();
+
+        await vi.waitFor(() => expect(config.settingsMap[id].typed).toBeUndefined());
+        await vi.waitFor(() => expect(used()).toBe(resetResult ?? "Explorer's Gloves \u2605"));
+        if (id === LEVEL) expect(document.getElementById(LEVEL).value).toBe('145');
+        mocks.skills = undefined;
     });
 });
 

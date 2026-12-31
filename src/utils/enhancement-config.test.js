@@ -52,7 +52,7 @@ vi.mock('./game-server.js', () => ({ isTestServer: () => false, liveGameOrigin: 
 vi.mock('../core/data-manager.js', () => ({
     default: {
         getSkills: () => character.skills,
-        getInitClientData: () => ({ itemDetailMap: character.items }),
+        getInitClientData: () => ({ itemDetailMap: character.items, talismanModifierDetailMap: character.modifiers }),
         getHouseRoomLevel: () => character.observatoryLevel,
         getHouseRooms: () => character.houseRooms || new Map(),
         getCommunityBuffLevel: () => character.communityBuffLevel,
@@ -336,8 +336,8 @@ describe('getProRatesParams', () => {
     test('quotes the shipped professional kit, not this character', () => {
         const pro = getProRatesParams();
 
-        // 140 plus the ultra tea's +8, which is the kit the settings panel ships with
-        expect(pro.enhancingLevel).toBe(148);
+        // 145 plus the ultra tea's +8, which is the kit the settings panel ships with
+        expect(pro.enhancingLevel).toBe(153);
         expect(pro.houseLevel).toBe(8);
         expect(pro.teas.ultraEnhancing).toBe(true);
         expect(pro.teas.blessed).toBe(true);
@@ -429,9 +429,77 @@ describe('the gloves type on the manual bench', () => {
         expect(quoted()).toEqual({ gear: ['Enchanted Gloves'], overrides: ['Gloves'] });
     });
 
-    test('the pro bench keeps Enchanted', () => {
+    test('the pro bench wears the refined Explorer gloves', () => {
         wear('/items/explorers_gloves');
-        expect(getProRatesParams().slotBreakdown.map((slot) => slot.name)).toContain('Enchanted Gloves');
+        expect(getProRatesParams().slotBreakdown.map((slot) => slot.name)).toContain("Explorer's Gloves ★");
+    });
+
+    test('a stored former default is still untouched, not a typed override', () => {
+        wear('/items/explorers_gloves');
+        character.settings.enhanceSim_enhancingLevel = 140;
+        expect(quoted()).toEqual({ gear: ["Explorer's Gloves"], overrides: [] });
+        expect(getEnhancingParams().enhancingLevel).toBe(42);
+    });
+});
+
+describe('the Pro kit talisman ticks', () => {
+    // Live values 2026-12-24, fractions
+    const line = (name, key, group, grades) => ({
+        hrid: `/talisman_modifiers/${name}`,
+        groupHrid: `/talisman_modifier_groups/${group}`,
+        keys: [key],
+        gradeValues: grades,
+    });
+    const PLAIN = [0.02, 0.03, 0.04, 0.05, 0.06, 0.08];
+    const MODIFIERS = Object.fromEntries(
+        [
+            line('enhancing_speed', 'EnhancingSpeed', 'speed', PLAIN),
+            line('skilling_speed', 'SkillingSpeed', 'speed', [0.01, 0.015, 0.02, 0.025, 0.03, 0.04]),
+            line('enhancing_experience', 'EnhancingExperience', 'experience', PLAIN),
+            line('skilling_rare_find', 'SkillingRareFind', 'rare_find', [0.03, 0.045, 0.06, 0.075, 0.09, 0.12]),
+            line('conservation', 'Conservation', 'special', PLAIN),
+        ].map((detail) => [detail.hrid, detail])
+    );
+    afterEach(() => {
+        character.modifiers = undefined;
+    });
+
+    test.each([
+        ['off', false, false, { speed: 0, rareFind: 0, conservation: 0, tag: null }],
+        ['talismans', true, false, { speed: 18, rareFind: 18, conservation: 0, tag: 'standard' }],
+        ['with Conservation', true, true, { speed: 18, rareFind: 12, conservation: 0.04, tag: 'conservation' }],
+        ['Conservation alone does nothing', false, true, { speed: 0, rareFind: 0, conservation: 0, tag: null }],
+    ])('%s', (_name, talismans, conservation, expected) => {
+        character.settings = {};
+        character.modifiers = MODIFIERS;
+        const bare = getProRatesParams();
+        character.settings = { enhanceSim_proTalismans: talismans, enhanceSim_proConservation: conservation };
+        const params = getProRatesParams();
+        expect(params.speedBonus - bare.speedBonus).toBeCloseTo(expected.speed);
+        expect(params.rareFindBonus - bare.rareFindBonus).toBeCloseTo(expected.rareFind);
+        expect(params.conservation).toBeCloseTo(expected.conservation);
+        expect(params.epiphany).toBe(0);
+        expect(params.proBench.talismans).toBe(expected.tag);
+    });
+});
+
+describe('"Pro rates use the settings below"', () => {
+    test.each([
+        ['off, whatever is typed', false, 90, 145],
+        ['on, untouched: the pro value, not this character', true, undefined, 145],
+        ['on, a stored former default', true, 140, 145],
+        ['on, typed', true, 90, 90],
+    ])('%s', (_name, proCustom, typed, level) => {
+        character.settings = {
+            enhanceSim_autoDetect: true,
+            enhanceSim_proCustom: proCustom,
+            ...(typed !== undefined && { enhanceSim_enhancingLevel: typed }),
+        };
+        const params = getProRatesParams();
+        // Plus the ultra tea's +8
+        expect(params.enhancingLevel).toBe(level + 8);
+        expect(params.proBench.custom).toBe(proCustom);
+        expect(params.manualOverrides).toEqual([]);
     });
 });
 
@@ -454,6 +522,13 @@ describe('shipped defaults versus the settings schema', () => {
         // The whole bench, not a lucky subset: level, house, tea ×2, achievement, ten gear
         // slots, community buff, and the auto-detect switch itself
         expect(keys.length).toBeGreaterThanOrEqual(16);
+
+        const { isShippedValue, FORMER_DEFAULTS } = await import('./enhancement-config.js');
+        for (const [key, former] of Object.entries(FORMER_DEFAULTS)) {
+            expect(getSettingDefinition(key).formerDefaults, key).toEqual(former);
+            for (const value of former)
+                expect(isShippedValue(key, value, getSettingDefinition(key).default)).toBe(true);
+        }
 
         for (const key of keys) {
             const definition = getSettingDefinition(key);

@@ -1663,7 +1663,7 @@ export const settingsGroups = {
                 label: 'Quote enhancement predictions at pro rates instead of your stats',
                 type: 'checkbox',
                 default: false,
-                help: 'Prices the enhancement path and milestones as a top-end enhancer (level 140, Observatory 8, ultra + blessed tea, +15 Celestial enhancer, +10 to +12 gear) instead of your own gear. Also toggled from the "Yours / Pro" chip on the tooltip header, or with P while the tooltip is open.',
+                help: 'Prices the enhancement path and milestones as a top-end enhancer (level 145, Observatory 8, ultra + blessed tea, +15 Celestial enhancer, +10 gear with Explorer\'s Gloves ★) instead of your own gear. Also toggled from the "Yours / Pro" chip on the tooltip header, or with P while the tooltip is open.',
             },
             itemTooltip_enhancingHourlyRate: {
                 id: 'itemTooltip_enhancingHourlyRate',
@@ -1820,24 +1820,55 @@ export const settingsGroups = {
                 label: 'Auto-detect your stats (false = use settings below)',
                 type: 'checkbox',
                 default: false,
-                help: 'Most players should leave this off to see realistic professional enhancer costs',
+                help: 'On: your own figures use the gear, level and teas detected on your character. Off: they use the fields you changed below, and detect the rest. Pro rates never use your gear: see "Pro rates use the settings below".',
+            },
+            enhanceSim_proCustom: {
+                id: 'enhanceSim_proCustom',
+                label: 'Pro rates use the settings below',
+                type: 'checkbox',
+                default: false,
+                help: 'Pro rates use the fields below as your pro setup. A field you have not changed is the built-in pro value, never your gear. With auto-detect off, your own figures read the fields you changed too. MooPass, guild and scroll buffs stay out of Pro rates.',
+            },
+            enhanceSim_proTalismans: {
+                id: 'enhanceSim_proTalismans',
+                label: 'Pro rates: Include G3 talismans',
+                type: 'checkbox',
+                default: false,
+                help: 'Pro rates wear 3 talismans, each with Enhancing Speed, Skilling Speed, Enhancing Experience and Skilling Rare Find at G3. No Talisman Belt bonus is assumed. Adds nothing on a server without talismans. Your own figures do not change.',
+            },
+            enhanceSim_proConservation: {
+                id: 'enhanceSim_proConservation',
+                label: 'Pro rates: G3 talismans with Conservation',
+                type: 'checkbox',
+                default: false,
+                help: 'One of the Pro talismans has Conservation G3 (a chance to keep a protection item) in place of Skilling Rare Find. Only one, because the game counts a repeated Special line once.',
+                requires: 'enhanceSim_proTalismans',
+            },
+            enhanceSim_proHourlyRate: {
+                id: 'enhanceSim_proHourlyRate',
+                label: 'Pro rates: Pro hourly rate (e.g. 60m)',
+                type: 'text',
+                default: '',
+                help: 'With Pro rates on, the tooltip shows what a pro would sell at to earn this an hour, seller tax included. The New Buy Listing check compares with this rate instead of your own target. Leave blank to disable.',
             },
             enhanceSim_resetProDefaults: {
                 id: 'enhanceSim_resetProDefaults',
                 label: 'Reset the bench below to the pro defaults',
                 type: 'button',
                 buttonLabel: 'Reset to pro defaults',
-                help: 'Puts every setting below back to the shipped professional-enhancer bench - the same values Pro rates quote.',
+                help: 'Puts every field below back to the built-in pro values. Pro rates read them only while "Pro rates use the settings below" is on. The talisman ticks and Pro hourly rate are not reset.',
             },
             // --- ENHANCING ---
             enhanceSim_enhancingLevel: {
                 id: 'enhanceSim_enhancingLevel',
                 label: 'Enhancing skill level',
                 type: 'number',
-                default: 140,
+                default: 145,
+                // A stored former default is still untouched (enhancement-config.js FORMER_DEFAULTS)
+                formerDefaults: [140],
                 min: 1,
                 max: 200,
-                help: 'Default: 140 (professional enhancer level)',
+                help: 'Default: 145 (professional enhancer level)',
                 disabledBy: 'enhanceSim_autoDetect',
             },
             enhanceSim_houseLevel: {
@@ -1881,8 +1912,9 @@ export const settingsGroups = {
                 id: 'enhanceSim_gear_gloves',
                 label: 'Gloves',
                 type: 'enhanceGear',
-                // No tier in the default, and '' for Enchanted: a value stored before the choice existed has none
-                default: { enabled: true, level: 12 },
+                // '' is Enchanted: a value stored before the choice existed has no tier
+                default: { enabled: true, tier: 'explorers_refined', level: 10 },
+                formerDefaults: [{ enabled: true, level: 12 }],
                 tiers: [
                     { value: '', label: 'Enchanted' },
                     { value: 'explorers', label: "Explorer's", itemHrid: '/items/explorers_gloves' },

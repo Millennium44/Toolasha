@@ -731,6 +731,7 @@ class Config {
                 for (const id of keep) {
                     if (previousMap[id] && loadedMap[id]) {
                         this._writeSettingField(loadedMap[id], this._valueOf(previousMap[id]));
+                        this._markTyped(loadedMap[id], { typed: previousMap[id].typed === true });
                     }
                 }
             }
@@ -1411,12 +1412,13 @@ class Config {
      * @param {string} key - Setting key
      * @param {*} value - Setting value
      */
-    setSetting(key, value) {
+    setSetting(key, value, options) {
         if (this._deferWriteDuringReload('setSetting', key, value)) return;
         const setting = this.settingsMap[key];
         if (setting) {
             this._noteNewDay();
             this._writeSettingField(setting, value);
+            this._markTyped(setting, options);
             if (this._heldSharedSettings) delete this._heldSharedSettings[key];
             this._markDirty(key);
             this.saveSettings();
@@ -1453,15 +1455,16 @@ class Config {
      *
      * Set one by one, the first save fills every id the stored map lacks from the map in hand, which by then holds
      * the values set after it: they land as defaults filled in, and lose to any other device in a sync.
-     * @param {Array<[string, *]>} changes - Setting key and value pairs
+     * @param {Array<[string, *, {typed?: boolean}=]>} changes - Setting key, value and optionally `_markTyped`'s options
      * @returns {Promise<boolean>} Whether they were all stored; false with nothing changed while no map is in hand
      */
     async setSettings(changes) {
         const known = changes.filter(([key]) => this.settingsMap[key]);
         if (known.length === 0) return changes.length === 0;
         this._noteNewDay();
-        for (const [key, value] of known) {
+        for (const [key, value, options] of known) {
             this._writeSettingField(this.settingsMap[key], value);
+            this._markTyped(this.settingsMap[key], options);
             if (this._heldSharedSettings) delete this._heldSharedSettings[key];
             this._markDirty(key);
         }
@@ -1471,15 +1474,29 @@ class Config {
     }
 
     /**
+     * Note on an entry that the player typed its value (true), or that it is back at the default (false). Kept on
+     * the entry so it is exported, copied and synced with the value; a build that does not know it ignores it.
+     * @param {Object} setting - A settings map entry
+     * @param {{typed?: boolean}} [options] - Left out, the mark stays as it is
+     * @private
+     */
+    _markTyped(setting, { typed } = {}) {
+        if (typed === true) setting.typed = true;
+        else if (typed === false) delete setting.typed;
+    }
+
+    /**
      * Set a setting value (for non-boolean settings, auto-saves)
      * @param {string} key - Setting key
      * @param {*} value - Setting value
+     * @param {{typed?: boolean}} [options] - See `_markTyped`
      */
-    setSettingValue(key, value) {
+    setSettingValue(key, value, options) {
         if (this._deferWriteDuringReload('setSettingValue', key, value)) return;
         if (this.settingsMap[key]) {
             this._noteNewDay();
             this._writeSettingField(this.settingsMap[key], value);
+            this._markTyped(this.settingsMap[key], options);
             if (this._heldSharedSettings) delete this._heldSharedSettings[key];
             this._markDirty(key);
             this.saveSettings();

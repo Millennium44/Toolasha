@@ -838,7 +838,7 @@ describe('the Y/P bench switch', () => {
         for (const table of [sellTable, buyTable]) {
             expect(chipOf(table).textContent).toBe('P');
             expect(chipOf(table).style.background).toBeTruthy();
-            expect(chipOf(table).title).toMatch(/^Pro: enhancing 140.*not yours\. Click for yours/);
+            expect(chipOf(table).title).toMatch(/^Pro: enhancing 145.*not yours\. Click for yours/);
         }
         expect(cellText(sellTable)).toBe(figure(25_000_000, route({ hours: 1.5 })));
         expect(cellText(sellTable)).not.toBe(yoursText);

@@ -29,8 +29,8 @@ const ITEMS = [SWORD, CAPE, QUIVER];
 
 /** The character the fixture describes: enhancing 42, Observatory 3, no gear, no teas. */
 const DETECTED_LEVEL = 42;
-/** The pro bench: enhancing 140 plus ultra tea’s +8 effective levels. */
-const PRO_LEVEL = 148;
+/** The pro bench: enhancing 145 plus ultra tea’s +8 effective levels. */
+const PRO_LEVEL = 153;
 /** The value a test edits into the manual panel, so an override is distinguishable. */
 const EDITED_LEVEL = 175;
 
@@ -208,21 +208,21 @@ describe('enhancement parameter sources', () => {
 auto-detect on         test_sword             | tooltip=lvl42 auto "Yours" | advisor=lvl42 auto "Yours" | savings=lvl42 auto "Yours" | lab:rank=lvl42 auto "Yours" | lab:route=lvl42 auto "Yours"
 auto-detect on         chance_cape (untradable) | tooltip=lvl42 auto "Yours" | advisor=lvl42 auto "Yours" | savings=lvl42 auto "Yours" | lab:rank=lvl42 auto "Yours" | lab:route=lvl42 auto "Yours"
 auto-detect on         test_quiver (untradable) | tooltip=lvl42 auto "Yours" | advisor=lvl42 auto "Yours" | savings=lvl42 auto "Yours" | lab:rank=lvl42 auto "Yours" | lab:route=lvl42 auto "Yours"
-auto-detect on, pro    test_sword             | tooltip=lvl148 pro "Pro" | advisor=lvl148 pro "Pro" | savings=lvl42 auto "Yours" | lab:rank=lvl148 pro "Pro" | lab:route=lvl148 pro "Pro"
-auto-detect on, pro    chance_cape (untradable) | tooltip=lvl42 auto "Yours" | advisor=lvl42 auto "Yours" | savings=lvl42 auto "Yours" | lab:rank=lvl148 pro "Pro" | lab:route=lvl42 auto "Yours"
-auto-detect on, pro    test_quiver (untradable) | tooltip=lvl42 auto "Yours" | advisor=lvl42 auto "Yours" | savings=lvl42 auto "Yours" | lab:rank=lvl148 pro "Pro" | lab:route=lvl42 auto "Yours"
+auto-detect on, pro    test_sword             | tooltip=lvl153 pro "Pro" | advisor=lvl153 pro "Pro" | savings=lvl42 auto "Yours" | lab:rank=lvl153 pro "Pro" | lab:route=lvl153 pro "Pro"
+auto-detect on, pro    chance_cape (untradable) | tooltip=lvl42 auto "Yours" | advisor=lvl42 auto "Yours" | savings=lvl42 auto "Yours" | lab:rank=lvl153 pro "Pro" | lab:route=lvl42 auto "Yours"
+auto-detect on, pro    test_quiver (untradable) | tooltip=lvl42 auto "Yours" | advisor=lvl42 auto "Yours" | savings=lvl42 auto "Yours" | lab:rank=lvl153 pro "Pro" | lab:route=lvl42 auto "Yours"
 manual, untouched      test_sword             | tooltip=lvl42 manual "Manual" | advisor=lvl42 manual "Manual" | savings=lvl42 auto "Yours" | lab:rank=lvl42 manual "Manual" | lab:route=lvl42 manual "Manual"
 manual, untouched      chance_cape (untradable) | tooltip=lvl42 auto "Yours" | advisor=lvl42 auto "Yours" | savings=lvl42 auto "Yours" | lab:rank=lvl42 manual "Manual" | lab:route=lvl42 auto "Yours"
 manual, untouched      test_quiver (untradable) | tooltip=lvl42 auto "Yours" | advisor=lvl42 auto "Yours" | savings=lvl42 auto "Yours" | lab:rank=lvl42 manual "Manual" | lab:route=lvl42 auto "Yours"
-manual, untouched, pro test_sword             | tooltip=lvl148 pro "Pro" | advisor=lvl148 pro "Pro" | savings=lvl42 auto "Yours" | lab:rank=lvl148 pro "Pro" | lab:route=lvl148 pro "Pro"
-manual, untouched, pro chance_cape (untradable) | tooltip=lvl42 auto "Yours" | advisor=lvl42 auto "Yours" | savings=lvl42 auto "Yours" | lab:rank=lvl148 pro "Pro" | lab:route=lvl42 auto "Yours"
-manual, untouched, pro test_quiver (untradable) | tooltip=lvl42 auto "Yours" | advisor=lvl42 auto "Yours" | savings=lvl42 auto "Yours" | lab:rank=lvl148 pro "Pro" | lab:route=lvl42 auto "Yours"
+manual, untouched, pro test_sword             | tooltip=lvl153 pro "Pro" | advisor=lvl153 pro "Pro" | savings=lvl42 auto "Yours" | lab:rank=lvl153 pro "Pro" | lab:route=lvl153 pro "Pro"
+manual, untouched, pro chance_cape (untradable) | tooltip=lvl42 auto "Yours" | advisor=lvl42 auto "Yours" | savings=lvl42 auto "Yours" | lab:rank=lvl153 pro "Pro" | lab:route=lvl42 auto "Yours"
+manual, untouched, pro test_quiver (untradable) | tooltip=lvl42 auto "Yours" | advisor=lvl42 auto "Yours" | savings=lvl42 auto "Yours" | lab:rank=lvl153 pro "Pro" | lab:route=lvl42 auto "Yours"
 manual, edited         test_sword             | tooltip=lvl175 manual "Manual" | advisor=lvl175 manual "Manual" | savings=lvl42 auto "Yours" | lab:rank=lvl175 manual "Manual" | lab:route=lvl175 manual "Manual"
 manual, edited         chance_cape (untradable) | tooltip=lvl42 auto "Yours" | advisor=lvl42 auto "Yours" | savings=lvl42 auto "Yours" | lab:rank=lvl175 manual "Manual" | lab:route=lvl42 auto "Yours"
 manual, edited         test_quiver (untradable) | tooltip=lvl42 auto "Yours" | advisor=lvl42 auto "Yours" | savings=lvl42 auto "Yours" | lab:rank=lvl175 manual "Manual" | lab:route=lvl42 auto "Yours"
-manual, edited, pro    test_sword             | tooltip=lvl148 pro "Pro" | advisor=lvl148 pro "Pro" | savings=lvl42 auto "Yours" | lab:rank=lvl148 pro "Pro" | lab:route=lvl148 pro "Pro"
-manual, edited, pro    chance_cape (untradable) | tooltip=lvl42 auto "Yours" | advisor=lvl42 auto "Yours" | savings=lvl42 auto "Yours" | lab:rank=lvl148 pro "Pro" | lab:route=lvl42 auto "Yours"
-manual, edited, pro    test_quiver (untradable) | tooltip=lvl42 auto "Yours" | advisor=lvl42 auto "Yours" | savings=lvl42 auto "Yours" | lab:rank=lvl148 pro "Pro" | lab:route=lvl42 auto "Yours"
+manual, edited, pro    test_sword             | tooltip=lvl153 pro "Pro" | advisor=lvl153 pro "Pro" | savings=lvl42 auto "Yours" | lab:rank=lvl153 pro "Pro" | lab:route=lvl153 pro "Pro"
+manual, edited, pro    chance_cape (untradable) | tooltip=lvl42 auto "Yours" | advisor=lvl42 auto "Yours" | savings=lvl42 auto "Yours" | lab:rank=lvl153 pro "Pro" | lab:route=lvl42 auto "Yours"
+manual, edited, pro    test_quiver (untradable) | tooltip=lvl42 auto "Yours" | advisor=lvl42 auto "Yours" | savings=lvl42 auto "Yours" | lab:rank=lvl153 pro "Pro" | lab:route=lvl42 auto "Yours"
 `);
     });
 });

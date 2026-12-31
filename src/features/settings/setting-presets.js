@@ -35,6 +35,9 @@ const BULK_AFTER_FIELD = '__after';
 /** Field naming which save wrote the copy, so a later after-record (any tab) can tell it was replaced or cleared */
 const BULK_ID_FIELD = '__id';
 
+/** Field of the saved copy listing the ids the player had typed (`entry.typed`). Older builds skip it as unknown */
+const BULK_TYPED_FIELD = '__typed';
+
 /**
  * Settings a bulk write must never touch.
  *
@@ -748,6 +751,11 @@ export async function saveBulkSnapshot(owner = captureBulkOwner()) {
         ? Object.fromEntries(Object.entries(withoutAfter(existing)).filter(([id]) => id in current))
         : {};
     const snapshot = { ...current, ...kept };
+    // The ticks the player typed, for Restore: Defaults clears those marks
+    const marked = Object.keys(snapshot).filter((id) =>
+        id in kept ? existing[BULK_TYPED_FIELD]?.includes(id) : config.settingsMap[id]?.typed === true
+    );
+    if (marked.length > 0) snapshot[BULK_TYPED_FIELD] = marked;
     // Stored in the record, so a later recordBulkAfter in any tab can tell this copy was not replaced or cleared
     const id = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
     const saved = await storage.setJSON(
@@ -871,6 +879,11 @@ export function writeCheckboxValues(values) {
         config.setSetting(id, value);
         written.push(id);
     }
+    // A snapshot's marks. A copy saved without them leaves every mark as it is
+    for (const id of values?.[BULK_TYPED_FIELD] || []) {
+        const entry = config.settingsMap[id];
+        if (entry && !entry.typed) config.setSetting(id, values[id], { typed: true });
+    }
     return written;
 }
 
@@ -902,6 +915,12 @@ export async function applyPresets(presetIds, owner = captureBulkOwner(), { reco
             return null;
         }
         writeCheckboxValues(values);
+        // Defaults is a reset: the bench ticks it covers stop counting as typed by the player
+        if (presets.some((preset) => preset.useDefaults)) {
+            for (const [id, value] of Object.entries(values)) {
+                if (config.settingsMap[id]?.typed) config.setSetting(id, value, { typed: false });
+            }
+        }
         if (record) await recordBulkAfter(owner);
         return values;
     } catch (error) {

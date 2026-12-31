@@ -35,6 +35,7 @@ import { pricesMoved } from '../../utils/price-change.js';
 import { TESTER_SHOP_SETTING } from '../../utils/tester-shop.js';
 import { enhancementRouteCandidates } from '../enhancement/tooltip-enhancement.js';
 import { describeEnhancementSource, benchNote } from '../enhancement/enhancement-params-source.js';
+import { PRO_BENCH_SETTING_KEYS } from '../enhancement/pro-sell-rate.js';
 import { getEnhancingParams, getProRatesParams } from '../../utils/enhancement-config.js';
 import { pricingStamp } from '../../utils/enhancement-input-pricing.js';
 import { PATIENT_TICK_SETTING_KEYS } from '../../utils/patient-tick.js';
@@ -79,13 +80,15 @@ export const PRICING_SETTING_KEYS = Object.freeze([
 ]);
 
 /**
- * Run a callback when a setting that moves the input prices changes. Held quotes need no clearing: their key
+ * Run a callback when a setting that moves the input prices or the Pro bench changes. Held quotes need no clearing: their key
  * carries `pricingStamp`, so a redraw is enough.
  * @param {Function} callback
  * @returns {Function} Unsubscribe
  */
 export function onPricingSettingChange(callback) {
-    const unsubscribers = PRICING_SETTING_KEYS.map((key) => config.onSettingChange(key, () => callback()));
+    const unsubscribers = [...PRICING_SETTING_KEYS, ...PRO_BENCH_SETTING_KEYS].map((key) =>
+        config.onSettingChange(key, () => callback())
+    );
     return () => unsubscribers.forEach((unsubscribe) => unsubscribe?.());
 }
 
@@ -242,8 +245,10 @@ export function cellFigure(quote, price) {
  */
 export function benchChipTitle(bench) {
     if (bench === 'pro') {
-        const detail = describeEnhancementSource(getProRatesParams()).detail || '';
-        return `Pro: ${detail.replace(/^Pro rates:\s*/, '')} — a top-end enhancer's bench, not yours. Click for yours.`;
+        const pro = getProRatesParams();
+        const detail = describeEnhancementSource(pro).detail || '';
+        const whose = pro.proBench?.custom ? '' : " — a top-end enhancer's bench, not yours";
+        return `Pro: ${detail.replace(/^Pro rates:\s*/, '')}${whose}. Click for yours.`;
     }
     const detail = describeEnhancementSource(getEnhancingParams()).detail;
     return `Yours: ${detail || 'your own enhancing stats'}. Click for Pro.`;

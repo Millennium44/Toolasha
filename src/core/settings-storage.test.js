@@ -2397,6 +2397,49 @@ describe('two clients on one character', () => {
     });
 });
 
+describe('a bench value stored before the defaults changed', () => {
+    const MAP = 'json:script_settingsMap_alice';
+    const LEVEL = 'enhanceSim_enhancingLevel';
+    const GLOVES = 'enhanceSim_gear_gloves';
+
+    beforeEach(() => {
+        stored.clear();
+        outage.on = false;
+        settingsStorage.currentCharacterId = 'alice';
+        settingsStorage.currentCharacterName = 'Alice';
+    });
+
+    test.each([
+        ['145 from an older build', LEVEL, { value: 145 }, true],
+        [
+            'refined +10 from an older build',
+            GLOVES,
+            { value: { enabled: true, tier: 'explorers_refined', level: 10 } },
+            true,
+        ],
+        ['the former default from an older build', LEVEL, { value: 140 }, undefined],
+        ['145 written by this build', LEVEL, { value: 145, defaultsRev: 2 }, undefined],
+    ])('%s is read with the right mark, before and after a save', async (_name, id, entry, typed) => {
+        stored.set(MAP, { [id]: { id, ...entry } });
+
+        const settings = await settingsStorage.loadSettings();
+        expect(settings[id].typed).toBe(typed);
+
+        await settingsStorage.saveSettings(settings, [id]);
+        expect((await settingsStorage.loadSettings())[id].typed).toBe(typed);
+    });
+
+    test('a mark another tab cleared is not kept from the map in hand', async () => {
+        stored.set(MAP, { [LEVEL]: { id: LEVEL, value: 145, defaultsRev: 2 } });
+        const inHand = await settingsStorage.loadSettings();
+        inHand[LEVEL].typed = true;
+
+        const now = await settingsStorage.readStoredSettings('alice', inHand);
+
+        expect(now.map[LEVEL].typed).toBeUndefined();
+    });
+});
+
 describe('settings change stamps, for the sync merge', () => {
     const STAMPS = 'json:settings_changedAt_script_settingsMap_alice';
     const NOW = Date.parse('2026-05-01T12:00:00.000Z');

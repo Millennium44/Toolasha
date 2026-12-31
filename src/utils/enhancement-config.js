@@ -15,7 +15,15 @@ import {
 } from './enhancement-gear-detector.js';
 import { getEnhancementMultiplier } from './enhancement-multipliers.js';
 import { resolveActionContext } from './action-context.js';
-import { SKILLING_SPECIAL_STATS, talismanStat } from './talisman-bonuses.js';
+import {
+    SKILLING_SPECIAL_STATS,
+    createLineAccumulator,
+    isSpecialModifierDetail,
+    scaleTalismanModifier,
+    talismanStat,
+    talismanStatName,
+} from './talisman-bonuses.js';
+import { hasTalismanData } from './patch-markers.js';
 import { BLESSED_TEA_BASE_CHANCE } from './enhancement-calculator.js';
 import { experienceBonusPercent, multipliesActionExperience } from './action-experience.js';
 import { parseBuffActionExperience } from './experience-parser.js';
@@ -133,8 +141,8 @@ export function getEnhancingParams({ actionContext = null } = {}) {
 }
 
 /**
- * The kit this script ships with: enhancing 140, a max Observatory, ultra and blessed tea, a
- * +15 Celestial enhancer, +12 gloves, a +10 refined chance cape and +10 everything else. It is
+ * The kit this script ships with: enhancing 145, a max Observatory, ultra and blessed tea, a
+ * +15 Celestial enhancer, +10 refined Explorer's Gloves, a +10 refined chance cape and +10 everything else. It is
  * what the manual fields are preloaded with, so the "pro rates" a surface quotes and the
  * defaults the settings panel shows are one definition rather than two that can drift — the
  * shipped values passed to `readSetting` below MUST equal the `default`s in settings-schema.js
@@ -218,6 +226,29 @@ function settingsEqual(a, b) {
         if (a[key] !== b[key]) return false;
     }
     return true;
+}
+
+/**
+ * Values a bench field shipped with before. A saved map holds every default, so a stored former default is as
+ * untouched as the current one: read as a choice it would quote a stranger's bench as the player's own. The
+ * schema's `formerDefaults` carries the same list (enhancement-config.test.js pins the two).
+ */
+export const FORMER_DEFAULTS = {
+    enhanceSim_enhancingLevel: [140],
+    enhanceSim_gear_gloves: [{ enabled: true, level: 12 }],
+};
+
+/**
+ * @param {string} key - Setting id
+ * @param {*} value - Stored value
+ * @param {*} shippedDefault - The value the field ships with now
+ * @returns {boolean} True when the value is a shipped one, so nobody chose it
+ */
+export function isShippedValue(key, value, shippedDefault) {
+    return (
+        settingsEqual(value, shippedDefault) ||
+        (FORMER_DEFAULTS[key] || []).some((former) => settingsEqual(value, former))
+    );
 }
 
 /**
@@ -583,9 +614,9 @@ export function getDetectedGearSettings() {
 /**
  * Get manual enhancing parameters from gear-based config settings
  * @param {Object} [options] - Options
- * @param {boolean} [options.useShippedDefaults=false] - Answer every field with the value it
- *   ships with, ignoring both what the player saved and what the character has. This is the
- *   "pro rates" run: a fixed, top-end kit nobody's gear can change.
+ * @param {boolean} [options.useShippedDefaults=false] - The "pro rates" run, which nothing the character has can
+ *   change: every field is the value it ships with, or, with "Pro rates use the settings below" on, what the player
+ *   typed there (an untouched field is still the shipped value)
  * @returns {Object} Manual parameters
  */
 function getManualParams({ useShippedDefaults = false, actionContext = null } = {}) {
@@ -606,6 +637,7 @@ function getManualParams({ useShippedDefaults = false, actionContext = null } = 
     }
 
     const manualOverrides = [];
+    const proUsesSettings = useShippedDefaults && config.getSettingValue('enhanceSim_proCustom', false) === true;
 
     /**
      * Read a manual setting.
@@ -615,19 +647,26 @@ function getManualParams({ useShippedDefaults = false, actionContext = null } = 
      * @returns {*} The value to simulate with
      */
     const readSetting = (key, shippedDefault, label) => {
-        // Pro rates are the shipped kit itself, so nothing the player saved or wears applies
+        // A value the player typed in the settings panel is theirs, whatever it equals
+        const typedByPlayer = config.getSettingEntry?.(key)?.typed === true;
+        const isUntouched = (value) => !typedByPlayer && isShippedValue(key, value, shippedDefault);
+
+        // Pro rates never read the character: the shipped kit, or the player's own pro setup typed in the fields
         if (useShippedDefaults) {
-            return shippedDefault;
+            if (!proUsesSettings) return shippedDefault;
+            const typed = config.getSettingValue(key, shippedDefault);
+            return isUntouched(typed) ? shippedDefault : typed;
         }
 
         const stored = config.getSettingValue(key, shippedDefault);
         const detectedValue = detectedSettings[key];
 
+        const untouched = isUntouched(stored);
         if (detectedValue === undefined) {
-            return stored;
+            return untouched ? shippedDefault : stored;
         }
         // Untouched shipped default: nobody chose this, so answer from the character
-        if (settingsEqual(stored, shippedDefault)) {
+        if (untouched) {
             return detectedValue;
         }
         if (label && !settingsEqual(stored, detectedValue)) {
@@ -640,7 +679,7 @@ function getManualParams({ useShippedDefaults = false, actionContext = null } = 
 
     // --- ENHANCING ---
     const houseLevel = getValue('enhanceSim_houseLevel', 8, 'Observatory level');
-    const baseEnhancingLevel = getValue('enhanceSim_enhancingLevel', 140, 'Enhancing level');
+    const baseEnhancingLevel = getValue('enhanceSim_enhancingLevel', 145, 'Enhancing level');
 
     // --- TEA ---
     const teaSelection = getValue('enhanceSim_tea', 'ultra', 'Tea');
@@ -741,7 +780,7 @@ function getManualParams({ useShippedDefaults = false, actionContext = null } = 
     }
 
     // Gloves
-    const gloves = getGear('enhanceSim_gear_gloves', { enabled: true, level: 12 }, 'Gloves');
+    const gloves = getGear('enhanceSim_gear_gloves', { enabled: true, tier: 'explorers_refined', level: 10 }, 'Gloves');
     if (gloves.enabled) {
         // No tier is Enchanted; so is a type this server does not have yet
         const chosen = GLOVES_TIERS[gloves.tier];
@@ -918,9 +957,9 @@ function getManualParams({ useShippedDefaults = false, actionContext = null } = 
         });
     }
 
-    // Talismans are worn, not typed into the simulator: a manual bench takes the character's own, and the Pro kit takes
-    // none (it describes a professional's bench, not this character's belt)
-    const talismans = useShippedDefaults ? NO_TALISMANS : ownEnhancingTalismans(actionContext);
+    // Talismans are worn, not typed into the simulator: a manual bench takes the character's own, and the Pro kit only
+    // the ones its two ticks give it (it describes a professional's bench, not this character's belt)
+    const talismans = useShippedDefaults ? proKitTalismans() : ownEnhancingTalismans(actionContext);
     if (talismans.speed > 0 || talismans.rareFind > 0 || talismans.experience > 0) {
         equipmentSpeedBonus += talismans.speed;
         equipmentRareFind += talismans.rareFind;
@@ -1088,6 +1127,8 @@ function getManualParams({ useShippedDefaults = false, actionContext = null } = 
         // player told it about, not the one it found. Two surfaces used to print "Yours" for
         // two different benches because this said 'auto' whenever the override list was empty.
         paramsSource: useShippedDefaults ? 'pro' : 'manual',
+        // What the Pro kit is made of, for the surfaces that name it
+        ...(useShippedDefaults && { proBench: { custom: proUsesSettings, talismans: talismans.tag ?? null } }),
         manualOverrides,
     };
 }
@@ -1137,15 +1178,63 @@ const NO_TALISMANS = Object.freeze({
 function ownEnhancingTalismans(actionContext = null) {
     try {
         const { equipment } = actionContext ?? resolveActionContext('/action_types/enhancing');
-        return {
-            speed: talismanStat(equipment, 'enhancingSpeed', 'skillingSpeed') * 100,
-            rareFind: talismanStat(equipment, 'enhancingRareFind', 'skillingRareFind') * 100,
-            experience: talismanStat(equipment, 'enhancingExperience', 'skillingExperience') * 100,
-            skillExperience: talismanStat(equipment, 'enhancingExperience') * 100,
-            conservation: talismanStat(equipment, SKILLING_SPECIAL_STATS.conservation),
-            epiphany: talismanStat(equipment, SKILLING_SPECIAL_STATS.epiphany),
-        };
+        return enhancingTalismanShare((...names) => talismanStat(equipment, ...names));
     } catch {
         return NO_TALISMANS;
     }
+}
+
+/**
+ * Talisman line totals as the bench reads them.
+ * @param {Function} stat - Sum of the named stats, as decimals
+ * @returns {{speed: number, rareFind: number, experience: number, skillExperience: number, conservation: number,
+ *   epiphany: number}} The gear-like lines in percent; the Specials' chances as decimals
+ */
+function enhancingTalismanShare(stat) {
+    return {
+        speed: stat('enhancingSpeed', 'skillingSpeed') * 100,
+        rareFind: stat('enhancingRareFind', 'skillingRareFind') * 100,
+        experience: stat('enhancingExperience', 'skillingExperience') * 100,
+        skillExperience: stat('enhancingExperience') * 100,
+        conservation: stat(SKILLING_SPECIAL_STATS.conservation),
+        epiphany: stat(SKILLING_SPECIAL_STATS.epiphany),
+    };
+}
+
+const PRO_TALISMAN_COUNT = 3;
+const PRO_TALISMAN_GRADE = 3;
+const PRO_TALISMAN_LINES = ['enhancing_speed', 'skilling_speed', 'enhancing_experience', 'skilling_rare_find'].map(
+    (name) => `/talisman_modifiers/${name}`
+);
+const CONSERVATION_LINE = '/talisman_modifiers/conservation';
+
+/**
+ * The talismans the Pro kit wears when its tick is on: three, four different lines each, all G3, at the values the
+ * game data gives and with no Talisman Belt bonus. With Conservation, one talisman carries it in place of rare find:
+ * a second copy of a Special line adds nothing, so more would only cost lines.
+ * @returns {Object} Like {@link ownEnhancingTalismans}, plus `tag` ('standard' | 'conservation') when it adds anything
+ */
+function proKitTalismans() {
+    if (config.getSettingValue('enhanceSim_proTalismans', false) !== true) return NO_TALISMANS;
+    const modifierMap = dataManager.getInitClientData()?.talismanModifierDetailMap;
+    if (!hasTalismanData(modifierMap)) return NO_TALISMANS;
+
+    const conserve =
+        config.getSettingValue('enhanceSim_proConservation', false) === true && Boolean(modifierMap[CONSERVATION_LINE]);
+    const totals = {};
+    const accumulator = createLineAccumulator();
+    for (let slot = 0; slot < PRO_TALISMAN_COUNT; slot++) {
+        const lines =
+            conserve && slot === 0 ? [...PRO_TALISMAN_LINES.slice(0, -1), CONSERVATION_LINE] : PRO_TALISMAN_LINES;
+        for (const hrid of lines) {
+            const scaled = scaleTalismanModifier({ hrid, grade: PRO_TALISMAN_GRADE }, modifierMap, 0);
+            if (!scaled) continue;
+            const names = (scaled.detail.keys || []).map(talismanStatName);
+            accumulator.add(totals, names, scaled.value, isSpecialModifierDetail(scaled.detail), hrid);
+        }
+    }
+    accumulator.finish();
+    if (Object.keys(totals).length === 0) return NO_TALISMANS;
+    const share = enhancingTalismanShare((...names) => names.reduce((sum, name) => sum + (totals[name] || 0), 0));
+    return { ...share, tag: share.conservation > 0 ? 'conservation' : 'standard' };
 }

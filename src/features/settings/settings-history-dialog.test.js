@@ -180,6 +180,53 @@ describe('the list and the changes', () => {
         );
     });
 
+    // A copy without marks (every older one) leaves the setting's own as it is
+    test.each([
+        ['typed by the player', { typed: true }, true],
+        ['with no mark', undefined, undefined],
+    ])('a bench value %s comes back as the copy held it', async (_name, options, typed) => {
+        const LEVEL = 'enhanceSim_enhancingLevel';
+        config.setSettingValue(LEVEL, 140, options);
+        await flush();
+        at('2026-12-02');
+        await load();
+        // Reset to pro defaults
+        config.setSettingValue(LEVEL, 145, { typed: false });
+        await flush();
+
+        await openHistory();
+        copies()[0].click();
+        press('Put these back').click();
+        await flush();
+
+        expect(config.getSettingValue(LEVEL)).toBe(140);
+        expect(data.get(MAP)[LEVEL].typed).toBe(typed);
+    });
+
+    test('145 in a copy an older build made comes back as typed', async () => {
+        const LEVEL = 'enhanceSim_enhancingLevel';
+        config.setSettingValue(LEVEL, 145);
+        await flush();
+        at('2026-12-02');
+        await load();
+        const record = data.get(HISTORY);
+        // What an older build's copy lacks: the marks, and the settings this build added
+        for (const copy of record.days) {
+            delete copy.values._typed;
+            delete copy.values.enhanceSim_proCustom;
+        }
+        data.set(HISTORY, record);
+        config.setSettingValue(LEVEL, 150, { typed: false });
+        await flush();
+
+        await openHistory();
+        copies()[0].click();
+        press('Put these back').click();
+        await flush();
+
+        expect(data.get(MAP)[LEVEL].typed).toBe(true);
+    });
+
     test('Back and Escape change nothing', async () => {
         await changeTwo();
         const untouched = stored();
