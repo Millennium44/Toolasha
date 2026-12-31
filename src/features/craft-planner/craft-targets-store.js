@@ -109,11 +109,17 @@ function madeFor(copy) {
 function startPastLater(targets, id, target, { doneAt, made }) {
     const later = Object.entries(targets)
         .filter(([otherId, other]) => otherId !== id && other?.mode === 'more' && other.itemHrid === target.itemHrid)
-        .map(([, other]) => (other.doneAt > doneAt ? other.reached : 0));
+        .map(([, other]) => (other.doneAt >= doneAt ? other.reached : 0));
     const kept = target.past?.of === doneAt ? target.past.reached : 0;
     const from = Math.max(kept, ...later) - made;
     return target.mode === 'more' && from > target.start ? from : null;
 }
+
+/** A done target keeping how far a "more" of the item finished after it got, for once that one is removed */
+const withPast = (target, reached) => {
+    const kept = target.past?.of === target.doneAt ? target.past.reached : 0;
+    return { ...target, past: { of: target.doneAt, reached: Math.max(kept, reached) } };
+};
 
 /** Drop a done mark made for fewer than are asked for now */
 function reopen(target) {
@@ -160,7 +166,7 @@ export function mergeCraftTargets(local, incoming) {
             delete targets[id].doneAt;
             delete targets[id].reached;
             delete targets[id].doneOf;
-            const [{ doneAt, reached, start, doneOf }] = marked;
+            const { doneAt, reached, start, doneOf } = marked.at(-1);
             opened.push({ id, doneAt, made: doneOf ?? reached - start });
         }
         // The newest change of the start wins, whichever copy moved last
@@ -177,9 +183,12 @@ export function mergeCraftTargets(local, incoming) {
     }
     for (const { id, ...mark } of opened) {
         const target = targets[id];
+        // An older build keeps its mark and brings it back at every sync: a start set since the edit is left alone, and
+        // one already past what the mark reached has been moved before
+        if ((target.startAt || 0) > (target.edit?.at || 0) || !(mark.made > 0)) continue;
         const start = startPastLater(targets, id, target, mark);
         // Stamped from the record alone, so both merge orders agree
-        const startAt = Math.max((target.startAt || 0) + 1, target.edit?.at || 0);
+        const startAt = Math.max(target.startAt || 0, target.edit?.at || 0) + 1;
         if (start !== null) targets[id] = { ...target, start, startAt };
     }
     const choices = {};
@@ -270,7 +279,8 @@ export const setAmount = (id, value) => (record) => {
     if (target.doneAt && !next.doneAt) {
         const mark = { doneAt: target.doneAt, made: target.doneOf ?? target.count };
         const start = startPastLater(record.targets, id, next, mark);
-        if (start !== null) next = withStart(next, start);
+        // Stamped after the edit, which tells a merge it is done
+        if (start !== null) next = { ...next, start, startAt: stampAfter([target.startAt, next.edit.at]) };
     }
     record.targets[id] = next;
 };
@@ -307,6 +317,14 @@ export const addTargetOnce = (target, met) => (record) => {
 
 /** Edit: remove a target for good */
 export const removeTarget = (id) => (record) => {
+    const gone = record.targets[id];
+    // An older build's done mark left no `past` on those done before it, and this is the last that can tell
+    if (gone?.mode === 'more' && gone.doneAt) {
+        for (const [otherId, other] of Object.entries(record.targets)) {
+            if (otherId === id || other?.mode !== 'more' || other.itemHrid !== gone.itemHrid) continue;
+            if (other.doneAt <= gone.doneAt) record.targets[otherId] = withPast(other, gone.reached);
+        }
+    }
     record.removed[id] = stampAfter([record.targets[id]?.addedAt, record.targets[id]?.posAt]);
     delete record.targets[id];
 };
@@ -352,7 +370,7 @@ export const markDone = (id, reached, count) => (record) => {
     for (const [otherId, other] of Object.entries(record.targets)) {
         if (otherId === id || other?.mode !== 'more' || other.itemHrid !== target.itemHrid) continue;
         // One done already keeps how far this one got, for when it is opened again after this one is removed
-        if (other.doneAt) record.targets[otherId] = { ...other, past: { of: other.doneAt, reached } };
+        if (other.doneAt) record.targets[otherId] = withPast(other, reached);
         else if (other.start < reached) record.targets[otherId] = withStart(other, reached);
     }
 };
