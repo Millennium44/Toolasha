@@ -62,7 +62,14 @@ import { listingAutoFillStrategy } from '../../utils/pricing-side-select.js';
 import { captureOwner, stillOurs, noteTeardown } from '../../utils/init-ownership.js';
 import marketAPI from '../../api/marketplace.js';
 import { loadConfig as loadTabConfig, findTab } from '../inventory/custom-tabs/custom-tabs-data.js';
-import { hasRuleTab, liveRules, tabSellSets } from '../inventory/custom-tabs/custom-tabs-rules.js';
+import {
+    fillKey,
+    hasRuleTab,
+    liveRules,
+    marksOf,
+    picksShown,
+    tabSellSets,
+} from '../inventory/custom-tabs/custom-tabs-rules.js';
 import marketplaceShortcuts from './marketplace-shortcuts.js';
 import { navigateToMarketplace, insertTabInOrder } from '../../utils/marketplace-tabs.js';
 import { createMutationWatcher } from '../../utils/dom-observer-helpers.js';
@@ -1028,7 +1035,7 @@ class BulkSellAssistant {
         const tabConfig = this._liveTabConfig() ?? run.config;
         if (!run.ruled && !hasRuleTab(tabConfig.tabs)) return false;
         const filter = this._tabFilter(tabConfig, run.tabId);
-        if (!filter || (filter.tab.rule || null) !== run.rule) return true;
+        if (!filter || fillKey(filter.tab) !== run.rule) return true;
         const key = holdKey(this.current.itemHrid, this.current.enhancementLevel);
         return !filter.tabItems.has(key) || filter.aboveItems.has(key);
     }
@@ -4033,8 +4040,8 @@ class BulkSellAssistant {
                 // assigned to any of them is never sold
                 ({ tabItems, aboveItems } = filter);
                 tabName = filter.tab.name;
-                const rule = filter.tab.rule || null;
-                waitingForMarks = rule !== null && !liveRules()?.has(rule);
+                const rule = fillKey(filter.tab);
+                waitingForMarks = !picksShown(filter.tab) && !marksOf(filter.tab).some((id) => liveRules()?.has(id));
                 this._runTab = {
                     tabId: sourceId,
                     rule,

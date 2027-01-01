@@ -62,7 +62,15 @@ import {
     setTabTransmuteButton,
     tabClaimPlan,
 } from './custom-tabs-data.js';
-import { isRuleTab, liveRules, resolveRuleTabs, setRules } from './custom-tabs-rules.js';
+import {
+    isMarkKey,
+    isRuleTab,
+    liveRules,
+    marksOf,
+    picksShown,
+    resolveRuleTabs,
+    setRules,
+} from './custom-tabs-rules.js';
 import { customTabsPanel } from './custom-tabs-feature.js';
 
 const NOT_LOADED = 'not loaded';
@@ -116,6 +124,13 @@ function flatten(tabs, parentId = null, into = []) {
     return into;
 }
 
+/** What fills a marked tab: `rule` is its first mark, and the rest is named only when there is more to say */
+function fillOf(tab) {
+    if (!isRuleTab(tab)) return {};
+    const [rule, ...alsoRules] = marksOf(tab);
+    return { rule, ...(alsoRules.length ? { alsoRules } : {}), ...(picksShown(tab) ? { picks: true } : {}) };
+}
+
 /** What the layout holds, without what is only where the player is looking or when it was edited */
 function arrangement(tabs) {
     return tabs.map((tab) => ({
@@ -128,7 +143,7 @@ function arrangement(tabs) {
         // Only when on: a mark taken before the field existed still matches a tab that never turned it on
         ...(tab.openLootButton === true ? { openLootButton: true } : {}),
         ...(tab.readBooksButton === true ? { readBooksButton: true } : {}),
-        ...(isRuleTab(tab) ? { rule: tab.rule } : {}),
+        ...fillOf(tab),
         items: tab.items,
         bindings: tab.loadoutBindings ?? {},
         children: arrangement(tab.children),
@@ -180,7 +195,7 @@ function view(tab) {
         sellButton: tab.sellButton === true,
         openLootButton: tab.openLootButton === true,
         readBooksButton: tab.readBooksButton === true,
-        ...(isRuleTab(tab) ? { rule: tab.rule } : {}),
+        ...fillOf(tab),
         open: tab.open === true,
         entries: tab.items.map((stored) => {
             if (stored === LINEBREAK_HRID) return { lineBreak: true };
@@ -250,7 +265,12 @@ function placement(stored, topTabPriority) {
         for (const name of exactKeys) seen.add(name);
         // A tab naming this very level comes before any tab naming the item without one
         const exact = listing(exactKeys);
-        const any = level > 0 ? listing(namesOf(itemHrid)).filter((tab) => !isRuleTab(tab)) : [];
+        const any =
+            level > 0
+                ? listing(namesOf(itemHrid)).filter((tab) =>
+                      namesOf(itemHrid).some((name) => tab.items.includes(name) && !isMarkKey(tab, name))
+                  )
+                : [];
         const tabs = all.filter((tab) => exact.includes(tab) || any.includes(tab));
         if (tabs.length === 0) {
             if (counts.has(key)) unassigned.push({ itemHrid, level, count: counts.get(key) });
@@ -318,7 +338,12 @@ function indexOf(index, max) {
 
 /** A rule tab has no list to edit: what it holds comes from its rule */
 function listed(tab) {
-    if (isRuleTab(tab)) refuse(`"${tab.name}" fills by mark`);
+    if (!picksShown(tab)) refuse(`"${tab.name}" fills by mark`);
+}
+
+/** An item with no stored pick: in a marked tab, only a mark can be showing it */
+function absent(tab) {
+    return refuse(isRuleTab(tab) ? `"${tab.name}" fills by mark` : 'not in that tab');
 }
 
 /** The one stored name a tab holds an item under, or null */
@@ -434,7 +459,7 @@ const OPERATIONS = {
         listed(tab);
         const item = itemOf(op);
         unbound(tab, item.itemHrid);
-        const stored = heldAs(tab, item) ?? refuse('not in that tab');
+        const stored = heldAs(tab, item) ?? absent(tab);
         return {
             next: removeItem(scratch, tab.id, stored),
             inverse: [{ op: 'addItem', tabId: tab.id, ...parse(stored), index: tab.items.indexOf(stored) }],
@@ -447,7 +472,7 @@ const OPERATIONS = {
         listed(source);
         listed(target);
         const item = itemOf(op);
-        const stored = heldAs(source, item) ?? refuse('not in that tab');
+        const stored = heldAs(source, item) ?? absent(source);
         const from = source.items.indexOf(stored);
         const back = { op: 'moveItem', fromTabId: target.id, toTabId: source.id, ...parse(stored), index: from };
         if (source === target) {

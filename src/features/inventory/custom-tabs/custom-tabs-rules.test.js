@@ -306,3 +306,61 @@ test('a change to the rule is dated past a rule date ahead of this device', () =
     const set = data.setTabRule(base.config, base.tabId, 'flip');
     expect(set.tabs[0].ruleAt).toBe(9e15 + 1);
 });
+
+describe('a tab filled by several marks, and by picks beside them', () => {
+    const P = '/items/picked';
+    const Z = '/items/z';
+    const marks = { a: [X, P], b: [Y, X] };
+    const tab = (extra) => hand('t', [P], { ruleAt: 5, ...extra });
+    const more = (also, picks, at = 5) => ({ ruleMore: { at, also, picks } });
+
+    test.each([
+        ['one mark, as stored before', { rule: 'a' }, [X, P], [Z, X, P]],
+        ['two marks, each item once', { rule: 'a', ...more(['b'], false) }, [X, P, Y], [Z, X, P, Y]],
+        ['marks and picks', { rule: 'b', ...more(['a'], true) }, [P, X, Y], [Z, P, X, Y]],
+        ['no mark', {}, [P], [Z, P]],
+        ['a mark from a newer build beside picks', { rule: 'new', ...more([], true) }, [P], [Z, P]],
+        ['a rule an older build changed since', { rule: 'a', ...more(['b'], true, 4) }, [X, P], [Z, X, P]],
+    ])('%s', (_name, fields, held, sells) => {
+        const config = { tabs: [hand('top', [Z]), tab(fields)] };
+        const before = structuredClone(config);
+        const view = rules.resolveRuleTabs(config, supplied(marks), true);
+        expect(view.tabs[1].items).toEqual(held);
+        expect(config).toEqual(before);
+        const { tabItems, aboveItems } = rules.tabSellSets(config, 't', {
+            live: supplied(marks),
+            topTabPriority: true,
+        });
+        expect([...aboveItems, ...tabItems]).toEqual(sells);
+        // Saving another edit keeps every field
+        const saved = data.renameTab(config, 't', 'renamed').tabs[1];
+        expect(saved).toMatchObject({ ...fields, items: [P] });
+    });
+
+    test('two devices ticking different marks: the later ticks stand whole, and an older copy cannot strip them', () => {
+        const merge = mergeForKey('settings', 'c1_inventoryTabs_config').merge;
+        vi.useFakeTimers();
+        vi.setSystemTime(1_000_000);
+        const base = data.addTab({ version: 1, tabs: [] }, null, 'Marks');
+        const id = base.tabId;
+        const picked = data.addItem(base.config, id, P);
+        vi.setSystemTime(2_000_000);
+        const first = data.setTabFill(picked, id, ['a', 'b'], false);
+        vi.setSystemTime(3_000_000);
+        const second = data.setTabFill(picked, id, ['a', 'c'], true);
+        // An older build takes the rule and its date onto its own record, and leaves the rest
+        const stripped = structuredClone(second);
+        delete stripped.tabs[0].ruleMore;
+        stripped.tabs[0].updatedAt += 1;
+        for (const [mine, theirs] of [
+            [first, second],
+            [second, first],
+            [second, stripped],
+            [stripped, second],
+        ]) {
+            const out = merge(mine, theirs).tabs[0];
+            expect([data.marksOf(out), data.picksShown(out), out.items]).toEqual([['a', 'c'], true, [P]]);
+        }
+        vi.useRealTimers();
+    });
+});

@@ -77,7 +77,7 @@ import {
     getAssignedItemSet,
     shownTabEntries,
     claimedBeforeTab,
-    setTabRule,
+    setTabFill,
     tabClaimPlan,
     addLoadoutBinding,
     syncLoadoutBinding,
@@ -93,7 +93,11 @@ import {
 import {
     actableEntries,
     hasRuleTab,
+    isMarkKey,
     isRuleTab,
+    marksOf,
+    picksShown,
+    wantedKeys,
     liveRules,
     markedKeys,
     onRulesChange,
@@ -869,16 +873,23 @@ export const PANEL_CSS = `
     margin-bottom: 0;
 }
 .toolasha-ct-fill {
-    display: block;
-    width: 100%;
-    min-height: 32px;
+    margin: 0;
     padding: 4px 8px;
     border: 1px solid ${GAME_COLORS.border};
     border-radius: 4px;
-    background: #111;
+}
+.toolasha-ct-modal .toolasha-ct-fill-opt {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 36px;
+    margin: 0;
     color: ${GAME_COLORS.text};
     font-size: 13px;
+    cursor: pointer;
 }
+.toolasha-ct-fill-opt input { width: 18px; height: 18px; margin: 0; flex-shrink: 0; cursor: pointer; }
+.toolasha-ct-fill-opt input:focus-visible { outline: 2px solid ${GAME_COLORS.text}; outline-offset: 2px; }
 .toolasha-ct-fill-note { font-size: 12px; color: ${GAME_COLORS.textDim}; margin: 4px 0 8px; }
 .toolasha-ct-cat-filter {
     padding: 4px 6px;
@@ -965,7 +976,7 @@ export function rollupTiles(tab, tileMap) {
     const collect = (node) => {
         for (const hrid of node.items) {
             if (hrid === LINEBREAK_HRID) continue;
-            const tiles = isRuleTab(node)
+            const tiles = isMarkKey(node, hrid)
                 ? exactTiles(hrid, tileMap)
                 : tileMap.get(resolveStoredHrid(hrid, (key) => tileMap.has(key))) || [];
             for (const tile of tiles) counted.add(tile);
@@ -1053,8 +1064,20 @@ function bagKeys() {
     );
 }
 
-/** @returns {boolean} Whether the tab with this id fills by mark */
-const isRuleAt = (config, tabId) => Boolean(tabId && config) && isRuleTab(findTab(config, tabId)?.tab);
+/** @returns {boolean} Whether the tab with this id takes no items by hand: it fills by mark alone */
+const isRuleAt = (config, tabId) => {
+    const tab = tabId && config ? findTab(config, tabId)?.tab : null;
+    return Boolean(tab) && !picksShown(tab);
+};
+
+/** @returns {boolean} Whether a tile is in this tab by a mark and no pick, so it cannot be taken out by hand */
+const isMarkTile = (config, tabId, hrid) => {
+    const tab = tabId && config ? findTab(config, tabId)?.tab : null;
+    if (!tab || !isRuleTab(tab)) return false;
+    if (!picksShown(tab)) return true;
+    const holds = (key) => tab.items.includes(resolveStoredHrid(key, (other) => tab.items.includes(other)));
+    return !holds(hrid) && !holds(getBaseHrid(hrid));
+};
 
 /**
  * Whether a tab's tiles stand in alchemy order: it asks to, and has no line breaks (such a section keeps the
@@ -1066,7 +1089,7 @@ const isRuleAt = (config, tabId) => Boolean(tabId && config) && isRuleTab(findTa
 function ordersByAlchemy(config, tabId) {
     const tab = tabId && config ? findTab(config, tabId)?.tab : null;
     // A rule tab's stored line breaks are not drawn
-    return isAlchemySorted(tab) && (isRuleTab(tab) || !tab.items.includes(LINEBREAK_HRID));
+    return isAlchemySorted(tab) && (!picksShown(tab) || !tab.items.includes(LINEBREAK_HRID));
 }
 
 export default class CustomTabsUI {
@@ -1722,7 +1745,7 @@ export default class CustomTabsUI {
             const owners = new Map();
             // Null: the tab is not drawn, and the owners gathered would include the tabs below it
             const claimed = claimedBeforeTab(view, tab.id, topTabPriority, owners);
-            const wanted = isRuleTab(tab) ? (rules?.get(tab.rule)?.items ?? []) : tab.items;
+            const wanted = wantedKeys(tab, rules);
             const ownerOf = (key) => owners.get(key) ?? owners.get(otherBeltHrid(key));
             return new Map(claimed ? wanted.map((key) => [key, ownerOf(key)]).filter(([, name]) => name) : []);
         };
@@ -3943,7 +3966,7 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
      * @returns {HTMLElement[]}
      */
     _claimForTab(tab, key, tileMap) {
-        if (!isRuleTab(tab) || /\+\d+$/.test(key)) return this._claimTilesForHrid(key, tileMap);
+        if (!isMarkKey(tab, key) || /\+\d+$/.test(key)) return this._claimTilesForHrid(key, tileMap);
         const hrid = resolveStoredHrid(key, (other) => tileMap.has(other));
         const claimed = exactTiles(hrid, tileMap);
         if (claimed.length === 0) return claimed;
@@ -4246,8 +4269,8 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
             }, 0);
         });
         header.addEventListener('dragover', (e) => {
-            // A tab that fills by mark takes no tile
-            if (this._tileDragData && isRuleTab(tab)) return;
+            // A tab that fills by mark alone takes no tile
+            if (this._tileDragData && !picksShown(tab)) return;
             e.preventDefault();
             e.dataTransfer.dropEffect = 'move';
             // Show different visual for tile drop vs tab reorder
@@ -4307,26 +4330,32 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
         const rightGroup = document.createElement('span');
         rightGroup.className = 'toolasha-ct-section-right';
 
-        // A rule names items that need not be in the bag: a rule tab counts those it holds there now
+        // A rule names items that need not be in the bag: marked ones count while held there, picks always
         const bag = isRuleTab(tab) ? bagKeys() : null;
-        const configuredItemCount = bag
-            ? tab.items.filter((key) => bag.has(resolveStoredHrid(key, (other) => bag.has(other)))).length
-            : tab.items.filter((h) => h !== LINEBREAK_HRID).length;
-        if (bag ? !tab.waiting : configuredItemCount > 0) {
+        const picked = picksShown(tab) ? tab.items.filter((h) => h !== LINEBREAK_HRID && !tab.markKeys?.has(h)) : [];
+        const pickedSet = new Set(picked);
+        const markedHeld = [...(tab.markKeys ?? [])].filter(
+            (key) => !pickedSet.has(getBaseHrid(key)) && bag.has(resolveStoredHrid(key, (other) => bag.has(other)))
+        );
+        const configuredItemCount = picked.length + markedHeld.length;
+        const marksOnly = Boolean(bag) && !picksShown(tab);
+        if (marksOnly ? !tab.waiting : configuredItemCount > 0) {
             const countBadge = document.createElement('span');
             countBadge.className = 'toolasha-ct-section-count';
             countBadge.textContent = `(${configuredItemCount})`;
-            countBadge.title = bag
+            countBadge.title = marksOnly
                 ? `${configuredItemCount} marked item${configuredItemCount === 1 ? '' : 's'} in your bag`
                 : tabItemCountTooltip(configuredItemCount);
             rightGroup.appendChild(countBadge);
         }
-        if (tab.waiting) {
+        if (tab.missing) {
             header.classList.add('toolasha-ct-section-header--waiting');
             const waiting = document.createElement('span');
             waiting.className = 'toolasha-ct-section-count toolasha-ct-section-waiting';
             waiting.textContent = 'Waiting for marks';
-            waiting.title = 'This tab fills by mark. Its items stay in their other tabs until the marks arrive';
+            waiting.title = picksShown(tab)
+                ? 'This tab also fills by mark. Marked items stay in their other tabs until the marks arrive'
+                : 'This tab fills by mark. Its items stay in their other tabs until the marks arrive';
             rightGroup.appendChild(waiting);
         }
 
@@ -4431,7 +4460,7 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
                     if (this._allClaimedHrids?.has(hrid)) return false;
                     if (ownedHrids.has(hrid)) return true;
                     // Base hrid matches any owned enhanced variant, except in a rule tab, whose key is one level
-                    if (!isRuleTab(tab) && !/\+\d+$/.test(hrid)) {
+                    if (!isMarkKey(tab, hrid) && !/\+\d+$/.test(hrid)) {
                         for (const owned of ownedHrids) {
                             if (owned.startsWith(hrid + '+')) return true;
                         }
@@ -4604,8 +4633,8 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
             const hrid = this._getHridFromTile(tile);
             if (!hrid) return;
             const sourceTabId = tile.dataset.toolashaTabId || '';
-            // A rule tab's tiles are not dragged: its rule says what it holds
-            if (isRuleAt(this._config, sourceTabId)) {
+            // A tile held by a mark is not dragged: the mark says where it is
+            if (isMarkTile(this._config, sourceTabId, hrid)) {
                 e.preventDefault();
                 return;
             }
@@ -4835,8 +4864,8 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
      */
     async _onTileDropOnTab(hrid, sourceTabId, targetTabId) {
         this._refusedReorder = false; // Dropped somewhere that takes it: nothing to explain
-        if (sourceTabId === targetTabId || isRuleAt(this._config, sourceTabId) || isRuleAt(this._config, targetTabId))
-            return;
+        if (sourceTabId === targetTabId || isMarkTile(this._config, sourceTabId, hrid)) return;
+        if (isRuleAt(this._config, targetTabId)) return;
         let newConfig;
         if (!sourceTabId) {
             // From unorganized → add to target tab
@@ -4860,7 +4889,7 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
      */
     async _onTileDropOnUnorganized(hrid, sourceTabId) {
         this._refusedReorder = false;
-        if (!sourceTabId || isRuleAt(this._config, sourceTabId)) return;
+        if (!sourceTabId || isMarkTile(this._config, sourceTabId, hrid)) return;
         const newConfig = removeItem(this._config, sourceTabId, hrid);
         this._config = newConfig;
         this._removeInjectedEls();
@@ -5186,17 +5215,23 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
     }
 
     /**
-     * The editor's "Fill" choice, offered while rules are supplied or the tab has one. A rule tab has no list to
-     * edit, so the item controls go away; the picked items stay stored.
+     * The editor's "Fill with" boxes, offered while rules are supplied or the tab has a mark: one for the player's
+     * picks and one for each mark. With no mark ticked the tab is its picks, so that box ticks itself again. A tab
+     * of marks alone has no list to edit, so the item controls go away; the picked items stay stored.
      * @param {HTMLElement} modal
      * @param {string} tabId
      */
     _renderFill(modal, tabId) {
         const tabNow = () => findTab(this._config, tabId)?.tab;
         const showPicks = () => {
-            const display = isRuleTab(tabNow()) ? 'none' : '';
+            const display = picksShown(tabNow()) ? '' : 'none';
             modal.querySelector('.toolasha-ct-editor-picks').style.display = display;
             modal.querySelector('.toolasha-ct-clear-btn').style.display = display;
+            // A marked tab takes no loadout
+            const loadouts = modal.querySelector('.toolasha-ct-loadouts');
+            const hidden = isRuleTab(tabNow()) ? 'none' : '';
+            loadouts.style.display = hidden;
+            loadouts.previousElementSibling.style.display = hidden;
         };
         showPicks();
         const tab = tabNow();
@@ -5204,56 +5239,72 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
         if (!tab || (!supplied.length && !isRuleTab(tab))) return;
 
         const bound = () => Object.keys(tabNow()?.loadoutBindings ?? {}).length > 0;
-        const label = document.createElement('label');
-        label.textContent = 'Fill';
-        const select = document.createElement('select');
-        select.className = 'toolasha-ct-fill toolasha-select';
+        const group = document.createElement('fieldset');
+        group.className = 'toolasha-ct-fill';
+        const legend = document.createElement('legend');
+        legend.textContent = 'Fill with';
+        group.appendChild(legend);
         const option = (value, text) => {
-            const el = document.createElement('option');
-            el.value = value;
+            const label = document.createElement('label');
+            label.className = 'toolasha-ct-fill-opt';
+            const box = document.createElement('input');
+            box.type = 'checkbox';
+            box.value = value;
+            const words = document.createElement('span');
             // The label and glyph come from another script: text only
-            el.textContent = text;
-            el.disabled = value !== '' && value !== tab.rule && bound();
-            select.appendChild(el);
+            words.textContent = text;
+            label.append(box, words);
+            group.appendChild(label);
         };
         option('', 'Items I pick');
-        for (const rule of supplied) {
-            option(rule.id, `By mark: ${rule.glyph ? `${rule.glyph} ` : ''}${rule.label}`);
-        }
-        if (isRuleTab(tab) && !supplied.some((rule) => rule.id === tab.rule)) {
+        for (const rule of supplied) option(rule.id, `${rule.glyph ? `${rule.glyph} ` : ''}${rule.label}`);
+        for (const id of marksOf(tab)) {
+            if (supplied.some((rule) => rule.id === id)) continue;
             // Its label comes with the marks, so until then the id is read as words
-            const words = tab.rule.replace(/-+/g, ' ').trim();
-            option(tab.rule, `By mark: ${words.charAt(0).toUpperCase()}${words.slice(1)} (no marks yet)`);
+            const words = id.replace(/-+/g, ' ').trim();
+            option(id, `${words.charAt(0).toUpperCase()}${words.slice(1)} (no marks yet)`);
         }
-        select.value = tab.rule || '';
+        const [picksBox, ...markBoxes] = group.querySelectorAll('input');
 
         const note = document.createElement('div');
         note.className = 'toolasha-ct-fill-note';
         const refused = 'A tab with loadouts cannot fill by mark.';
-        const showNote = () => {
-            if (isRuleTab(tabNow())) {
+        const showState = () => {
+            const marks = marksOf(tabNow());
+            picksBox.checked = picksShown(tabNow());
+            for (const box of markBoxes) {
+                box.checked = marks.includes(box.value);
+                box.disabled = !box.checked && bound();
+            }
+            if (!marks.length) note.textContent = bound() ? refused : '';
+            else if (picksShown(tabNow())) {
                 note.textContent =
-                    'Items with this mark fill the tab by themselves. Your own picks are kept: choose Items I pick to get them back.';
+                    'Marked items stay while they are marked: removing your pick of one does not take it out.';
             } else {
-                note.textContent = bound() ? refused : '';
+                note.textContent =
+                    'Items with a ticked mark fill the tab by themselves. Your own picks are kept: tick Items I pick to get them back.';
             }
         };
-        showNote();
+        showState();
 
-        select.addEventListener('change', () => {
-            this._config = setTabRule(this._config, tabId, select.value || null);
-            const now = tabNow()?.rule || '';
-            if (now !== select.value) {
-                select.value = now;
+        group.addEventListener('change', () => {
+            const marks = markBoxes.filter((box) => box.checked).map((box) => box.value);
+            const before = this._config;
+            this._config = setTabFill(this._config, tabId, marks, picksBox.checked);
+            const held = marksOf(tabNow());
+            if (held.length !== marks.length) {
+                showState();
                 note.textContent = refused;
                 return;
             }
-            this._save();
+            // Nothing to change: a tab of picks alone stays one
+            if (marks.length || marksOf(findTab(before, tabId)?.tab).length) this._save();
+            showState();
             showPicks();
-            showNote();
+            this._renderAssignedItems(modal.querySelector('.toolasha-ct-assigned-list'), tabId);
             this._applyLayout();
         });
-        modal.querySelector('.toolasha-ct-fill-row').append(label, select, note);
+        modal.querySelector('.toolasha-ct-fill-row').append(group, note);
     }
 
     _renderSearchResults(container, query, tabId, categoryFilter) {
@@ -6251,7 +6302,7 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
         const renderRows = () => {
             panel.innerHTML = '';
             for (const { tab, depth } of this._flattenTabs(this._config.tabs)) {
-                if (isRuleTab(tab)) continue;
+                if (!picksShown(tab)) continue;
                 // Held under either belt name; removeItem takes off whichever the tab stores
                 const alreadyAdded = tab.items.includes(resolveStoredHrid(itemHrid, (key) => tab.items.includes(key)));
                 const btn = document.createElement('button');

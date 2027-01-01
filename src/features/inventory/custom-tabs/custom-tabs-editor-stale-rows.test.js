@@ -246,50 +246,59 @@ describe('an open tab editor whose tab changed under it', () => {
     });
 });
 
-describe('the Fill control of the editor', () => {
-    const fill = () => document.querySelector('.toolasha-ct-fill');
+describe('the Fill with boxes of the editor', () => {
     const picks = () => document.querySelector('.toolasha-ct-editor-picks').style.display;
     const note = () => document.querySelector('.toolasha-ct-fill-note').textContent;
-    const choose = (value) => {
-        fill().value = value;
-        fill().dispatchEvent(new Event('change'));
-    };
+    const boxes = () => [...document.querySelectorAll('.toolasha-ct-fill input')];
+    const words = () => boxes().map((box) => box.parentElement.textContent);
+    const ticked = () => boxes().map((box) => box.checked);
+    // The label, as a player presses it
+    const press = (index) => boxes()[index].parentElement.querySelector('span').click();
+    const tab = () => ui._config.tabs[0];
 
     afterEach(() => {
         setRules('char1', null);
         document.body.innerHTML = '';
     });
 
-    test('switches a tab to a rule and back, its picked items kept; a tab with loadouts is refused', async () => {
-        setRules('char1', [{ id: 'craft', label: '<b>Craft</b>', glyph: 'c', items: [] }]);
+    test('ticks marks beside the picks and back, picks kept; a tab with loadouts is refused', async () => {
+        setRules('char1', [
+            { id: 'craft', label: '<b>Craft</b>', glyph: 'c', items: [] },
+            { id: 'alchemy', label: 'Alchemy', glyph: '', items: [] },
+        ]);
         await start();
         ui._openEditor('gear');
-        expect([...fill().options].map((o) => [o.textContent, o.disabled])).toEqual([
-            ['Items I pick', false],
-            ['By mark: c <b>Craft</b>', true],
-        ]);
-        ui._closeEditor?.();
+        expect(words()).toEqual(['Items I pick', 'c <b>Craft</b>', 'Alchemy']);
+        expect(boxes().map((box) => box.disabled)).toEqual([false, true, true]);
         document.querySelectorAll('.toolasha-ct-modal-overlay').forEach((el) => el.remove());
 
-        ui._config = { ...ui._config, tabs: [{ ...ui._config.tabs[0], loadoutBindings: {} }] };
+        ui._config = { ...ui._config, tabs: [{ ...tab(), loadoutBindings: {} }] };
         ui._openEditor('gear');
-        choose('craft');
-        expect(ui._config.tabs[0].rule).toBe('craft');
-        expect(picks()).toBe('none');
-        expect(note()).not.toBe('');
-        choose('');
-        expect(ui._config.tabs[0].rule).toBeUndefined();
-        expect(ui._config.tabs[0].items).toEqual([`${SWORD}+5`, SHIELD, HAT]);
+        press(2);
+        press(1);
+        expect(ticked()).toEqual([true, true, true]);
+        expect([tab().rule, tab().ruleMore.also, tab().ruleMore.picks]).toEqual(['craft', ['alchemy'], true]);
         expect(picks()).toBe('');
-        expect(note()).toBe('');
+
+        press(0);
+        expect([ticked(), picks(), tab().ruleMore.picks]).toEqual([[false, true, true], 'none', false]);
+
+        press(1);
+        press(2);
+        // Nothing ticked is the picks
+        expect([ticked(), picks(), note()]).toEqual([[true, false, false], '', '']);
+        expect([tab().rule, tab().ruleMore]).toEqual([undefined, undefined]);
+        press(0);
+        expect(ticked()).toEqual([true, false, false]);
+        expect(tab().items).toEqual([`${SWORD}+5`, SHIELD, HAT]);
     });
 
-    test('keeps a rule that is not supplied now selected', async () => {
+    test('keeps a mark that is not supplied now ticked', async () => {
         await start();
-        ui._config = { ...ui._config, tabs: [{ ...ui._config.tabs[0], loadoutBindings: {}, rule: 'craft-enhance' }] };
+        ui._config = { ...ui._config, tabs: [{ ...tab(), loadoutBindings: {}, rule: 'craft-enhance' }] };
         ui._openEditor('gear');
-        expect(fill().value).toBe('craft-enhance');
-        expect(fill().selectedOptions[0].textContent).toBe('By mark: Craft enhance (no marks yet)');
+        expect(words()).toEqual(['Items I pick', 'Craft enhance (no marks yet)']);
+        expect(ticked()).toEqual([false, true]);
         expect(picks()).toBe('none');
         expect(note()).not.toBe('');
     });
