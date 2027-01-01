@@ -115,7 +115,7 @@ import {
 import { MIRROR_FIRST_LEVEL, MIRROR_ITEM_HRID } from '../../utils/mirror-route.js';
 import { createPanel, panelCard, panelNote } from '../../utils/simple-panel.js';
 import { styleGameButton } from '../../utils/game-look.js';
-import { createEquipmentItemPicker } from './equipment-item-picker.js';
+import { createEquipmentItemPicker, createPickedItem } from './equipment-item-picker.js';
 import { registerRow } from '../../utils/overlay-rows.js';
 import { roomSkill } from '../../utils/room-skills.js';
 import {
@@ -219,6 +219,9 @@ const state = { targets: {}, noSell: false, marketValue: true, selected: null, l
 const editing = {
     itemHrid: '',
     itemSearch: '',
+    // The list brought back over an item already picked, and the row the arrow keys are on
+    itemReopened: false,
+    itemHighlight: null,
     enhancementLevel: 0,
     slot: '',
     abilityHrid: '',
@@ -903,6 +906,8 @@ export function setLocked(locked) {
     editing.slot = '';
     editing.itemHrid = '';
     editing.itemSearch = '';
+    editing.itemReopened = false;
+    editing.itemHighlight = null;
     persist();
 }
 
@@ -934,6 +939,8 @@ export function resetEquipmentSavings() {
     dropTilePlan();
     editing.itemHrid = '';
     editing.itemSearch = '';
+    editing.itemReopened = false;
+    editing.itemHighlight = null;
     editing.enhancementLevel = 0;
     editing.slot = '';
     editing.abilityHrid = '';
@@ -3388,16 +3395,10 @@ function slotPicker(slot) {
         padding: '7px',
     });
 
-    const heading = document.createElement('div');
-    Object.assign(heading.style, { display: 'flex', alignItems: 'center', gap: '8px' });
-
-    const label = document.createElement('span');
-    label.textContent = 'Compare with:';
-    Object.assign(label.style, { color: 'rgba(232, 236, 245, 0.6)', flex: '1', fontSize: '11px' });
-
     const watch = document.createElement('button');
     watch.textContent = '\u{1F441} Watch';
     watch.dataset.pickAdd = 'true';
+    watch.dataset.panelControl = 'equipment-pick-add';
     styleGameButton(watch, 'primary', true);
     watch.disabled = !editing.itemHrid;
     watch.style.opacity = editing.itemHrid ? '1' : '0.4';
@@ -3406,36 +3407,98 @@ function slotPicker(slot) {
         watchTarget(editing.itemHrid, editing.enhancementLevel);
         editing.itemHrid = '';
         editing.itemSearch = '';
+        editing.itemReopened = false;
+        editing.itemHighlight = null;
         editing.enhancementLevel = 0;
         editing.slot = '';
         equipmentSavingsPanel.render();
         equipmentSavingsPanel.panel?.querySelector(`[data-watch-slot="${slot}"]`)?.focus({ preventScroll: true });
     });
 
-    heading.append(label, watch);
-    card.appendChild(heading);
+    // Nothing typed or pressed in here is a game hotkey
+    card.addEventListener('keydown', (event) => event.stopPropagation());
 
     const group = equipmentBySlot().find((entry) => entry.type.split('/').pop() === slot);
-    card.appendChild(
-        createEquipmentItemPicker({
-            slot,
-            label: `${slotLabel(slot)} equipment`,
-            items: group?.items || [],
-            value: editing.itemHrid,
-            query: editing.itemSearch,
-            onSearch: (query) => {
-                editing.itemSearch = query;
-            },
-            onChange: (itemHrid) => {
-                editing.itemHrid = itemHrid;
-                equipmentSavingsPanel.render();
-            },
-        })
-    );
+    const label = `${slotLabel(slot)} equipment`;
+    const find = (selector) => equipmentSavingsPanel.panel?.querySelector(selector);
+    const closeList = () => {
+        editing.itemReopened = false;
+        editing.itemHighlight = null;
+        equipmentSavingsPanel.render();
+    };
+
+    if (editing.itemHrid && !editing.itemReopened) {
+        card.appendChild(
+            createPickedItem({
+                slot,
+                label,
+                itemHrid: editing.itemHrid,
+                name: nameOf(editing.itemHrid),
+                onReopen: () => {
+                    editing.itemReopened = true;
+                    editing.itemHighlight = null;
+                    equipmentSavingsPanel.render();
+                    find('[data-pick-item] [aria-selected="true"]')?.scrollIntoView({ block: 'nearest' });
+                    const search = find('[data-pick-search]');
+                    search?.focus({ preventScroll: true });
+                    search?.select();
+                },
+            })
+        );
+    } else {
+        card.appendChild(
+            createEquipmentItemPicker({
+                slot,
+                label,
+                items: group?.items || [],
+                value: editing.itemHrid,
+                query: editing.itemSearch,
+                highlight: editing.itemHighlight,
+                onSearch: (query) => {
+                    editing.itemSearch = query;
+                },
+                onHighlight: (itemHrid) => {
+                    editing.itemHighlight = itemHrid;
+                },
+                onChange: (itemHrid) => {
+                    editing.itemHrid = itemHrid;
+                    closeList();
+                    // A level rather than the picked row: a Space still held would press that and reopen the list
+                    if (itemHrid)
+                        find(`[data-pick-level="${editing.enhancementLevel}"]`)?.focus({ preventScroll: true });
+                },
+                onEscape: editing.itemHrid
+                    ? () => {
+                          closeList();
+                          find('[data-pick-change]')?.focus({ preventScroll: true });
+                      }
+                    : null,
+            })
+        );
+    }
 
     card.appendChild(enhancementButtons());
-    if (editing.itemHrid) card.appendChild(costPreview(editing.itemHrid, editing.enhancementLevel));
+    if (editing.itemHrid) card.appendChild(costPreview(editing.itemHrid, editing.enhancementLevel, watch));
+    else card.appendChild(neededLine('', watch));
     return card;
+}
+
+/**
+ * The figure being saved for with the Watch button on its line, under the levels.
+ *
+ * @param {string} text - The figure, empty before anything is picked
+ * @param {HTMLButtonElement} watch - The Watch button
+ * @returns {HTMLElement}
+ */
+function neededLine(text, watch) {
+    const line = document.createElement('div');
+    Object.assign(line.style, { display: 'flex', alignItems: 'center', gap: '8px' });
+    const figure = document.createElement('span');
+    figure.dataset.pickNeeded = 'true';
+    figure.textContent = text;
+    Object.assign(figure.style, { color: ROW_COLORS.gold, fontWeight: 'bold', flex: '1' });
+    line.append(figure, watch);
+    return line;
 }
 
 /**
@@ -3458,6 +3521,8 @@ function enhancementButtons() {
         const button = document.createElement('button');
         button.textContent = `+${level}`;
         button.dataset.pickLevel = String(level);
+        button.dataset.panelControl = `equipment-pick-level-${level}`;
+        button.disabled = !editing.itemHrid;
         Object.assign(button.style, {
             background: sold ? 'rgba(74, 222, 128, 0.22)' : 'rgba(255, 255, 255, 0.05)',
             border: `1px solid ${chosen ? '#e8ecf5' : sold ? '#4ade80' : 'rgba(255, 255, 255, 0.10)'}`,
@@ -3485,9 +3550,10 @@ function enhancementButtons() {
  *
  * @param {string} itemHrid - The piece
  * @param {number} enhancementLevel - Which enhancement
+ * @param {HTMLButtonElement} watch - The Watch button, set on the figure's line
  * @returns {HTMLElement}
  */
-function costPreview(itemHrid, enhancementLevel) {
+function costPreview(itemHrid, enhancementLevel, watch) {
     // The same costing the watched cards use, rather than a second reading of
     // the ask. Pricing the preview separately meant it could only ever offer a
     // purchase — a +7 cape previewed as "nobody is selling this one" and then
@@ -3501,12 +3567,7 @@ function costPreview(itemHrid, enhancementLevel) {
     const wrap = document.createElement('div');
     Object.assign(wrap.style, { display: 'flex', flexDirection: 'column', gap: '2px', fontSize: '11px' });
 
-    const title = document.createElement('div');
-    title.textContent =
-        `${nameOf(itemHrid)}${enhancementLevel ? ` +${enhancementLevel}` : ''}` +
-        (cost === null ? '' : `  ${formatKMB(cost)} needed`);
-    Object.assign(title.style, { color: ROW_COLORS.gold, fontWeight: 'bold' });
-    wrap.appendChild(title);
+    wrap.appendChild(neededLine(cost === null ? 'No price' : `${formatKMB(cost)} needed`, watch));
 
     if (cost === null) {
         const none = document.createElement('div');
@@ -4877,6 +4938,8 @@ function emptySlotRow(slot) {
         editing.slot = editing.slot === slot ? '' : slot;
         editing.itemHrid = '';
         editing.itemSearch = '';
+        editing.itemReopened = false;
+        editing.itemHighlight = null;
         editing.enhancementLevel = 0;
         equipmentSavingsPanel.render();
         if (editing.slot) {
