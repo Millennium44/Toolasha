@@ -14,7 +14,7 @@ import { navigateToMarketplace } from '../../utils/marketplace-tabs.js';
 import { createAutofillManager } from '../../utils/marketplace-autofill.js';
 import { booksToLevel } from '../../utils/ability-books.js';
 import { heldBookCount } from '../../utils/ability-cost-calculator.js';
-import { ironCowBook } from '../../utils/ironcow-valuation.js';
+import { cannotBuy, ironCowBook } from '../../utils/ironcow-valuation.js';
 import { maxLevel } from '../../utils/game-maximums.js';
 import { testerShopEnabled, testerShopCoinCost } from '../../utils/tester-shop.js';
 import { openTesterShopPage, setShopFilter } from '../../utils/tester-shop-nav.js';
@@ -50,6 +50,13 @@ class AbilityBookCalculator {
             } else {
                 this.disable();
             }
+        });
+
+        config.onSettingChange('ironCow_enabled', () => {
+            const hidden = cannotBuy();
+            document.querySelectorAll('[data-mwi-market-buy]').forEach((button) => {
+                button.hidden = hidden;
+            });
         });
 
         config.onSettingChange('color_accent', () => {
@@ -465,8 +472,13 @@ class AbilityBookCalculator {
             border-radius: 3px;
             cursor: pointer;
         `;
+        // Whoever cannot buy keeps only the shop's button
+        if (!useTesterShop) {
+            buyButton.dataset.mwiMarketBuy = '1';
+            buyButton.hidden = cannotBuy();
+        }
         buyButton.addEventListener('click', async () => {
-            if (!(currentBooks > 0)) return;
+            if (!(currentBooks > 0) || (!useTesterShop && cannotBuy())) return;
             const quantity = Math.ceil(currentBooks);
             if (useTesterShop) {
                 const testerTab = await openTesterShopPage();
@@ -479,6 +491,7 @@ class AbilityBookCalculator {
                     return;
                 }
                 // The shop could not be reached; the marketplace still sells books
+                if (cannotBuy()) return;
             }
             this.autofillManager.setQuantity(quantity, { itemHrid });
             navigateToMarketplace(itemHrid);
