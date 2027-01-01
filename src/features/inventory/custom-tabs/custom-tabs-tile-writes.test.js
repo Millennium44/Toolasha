@@ -398,9 +398,9 @@ describe('a divided stack', () => {
         expect(totals(inv)).toEqual(['500', '100']);
 
         // Prices that arrive after the layout reach the closed tab's total too
-        real.dataset.askValue = '1200';
+        real.dataset.askValue = '900';
         ui._refreshStaleHeaderTotals(inv);
-        expect(totals(inv)).toEqual(['1000', '200']);
+        expect(totals(inv)).toEqual(['750', '150']);
     });
 
     test('what no tab takes is shown in Unorganized at the rest of the count', async () => {
