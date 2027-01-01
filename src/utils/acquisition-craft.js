@@ -1,5 +1,5 @@
 /** Craft and enhance-a-lower-copy candidates for one target, with explicit inventory and injected services. */
-import { priceAcquisitionRoute } from './acquisition-route.js';
+import { heldCopyPremium, priceAcquisitionRoute } from './acquisition-route.js';
 import { cheapestEnhancedBase, upgradeLandingCosts } from './upgrade-enhancement.js';
 
 /**
@@ -12,6 +12,34 @@ import { cheapestEnhancedBase, upgradeLandingCosts } from './upgrade-enhancement
  */
 function heldAtLevel(copies, itemHrid, level) {
     return copies.some((copy) => copy.itemHrid === itemHrid && copy.level === level && copy.usable !== false);
+}
+
+/**
+ * The held copy below a level that sells for the most, among those a route could spend: one marked `kept`,
+ * worn and staying on, or with no sale figure sets no floor.
+ */
+function floorCopyBelow(copies, itemHrid, level) {
+    let best = null;
+    for (const copy of copies) {
+        if (copy.itemHrid !== itemHrid || copy.usable === false || copy.kept || !(copy.level < level)) continue;
+        if (copy.sale > (best?.sale ?? 0)) best = copy;
+    }
+    return best;
+}
+
+/**
+ * A priced route whose bought copy is counted no cheaper than a held lower one: `counted`, which only choosing
+ * between routes reads, is raised. `cash`, `gross`, `real` and the bill stay at the market's price. `heldFloor`
+ * names the held copy even when it raises nothing, as a caller with its own sale figure applies the same rule.
+ */
+function withHeldFloor(route, floor) {
+    if (!floor?.copy || !Number.isFinite(route.real)) return route;
+    const { copy, price, premium, share = 1 } = floor;
+    return {
+        ...route,
+        counted: route.real + premium,
+        heldFloor: { itemHrid: copy.itemHrid, level: copy.level, price, share },
+    };
 }
 
 /**
@@ -36,16 +64,25 @@ export function lowerCopyRoutes(context, services) {
         const cost = finishes.get(from);
         return Number.isFinite(cost) && cost >= 0 ? cost : null;
     };
+    const floorAt = (level, price) => {
+        const copy = floorCopyBelow(copies, itemHrid, level);
+        return copy ? { copy, price, premium: heldCopyPremium(copy.sale, price) } : null;
+    };
     const cheapest = (skip) => {
         let best = null;
+        let bestCounted = Infinity;
         for (let level = 0; level < target.level; level++) {
             if (skip(level)) continue;
             const price = priceOf(itemHrid, level);
+            if (!Number.isFinite(price) || !(price > 0)) continue;
+            const floor = floorAt(level, price);
+            const counted = price + (floor?.premium || 0);
             // A copy that alone reaches the best total is not worth solving the enhance for
-            if (!Number.isFinite(price) || !(price > 0) || price >= (best?.gross ?? Infinity)) continue;
+            if (counted >= bestCounted) continue;
             const finish = finishFrom(level);
-            if (finish === null || price + finish >= (best?.gross ?? Infinity)) continue;
-            best = { gross: price + finish, finish, fromLevel: level };
+            if (finish === null || counted + finish >= bestCounted) continue;
+            bestCounted = counted + finish;
+            best = { gross: price + finish, finish, fromLevel: level, ...(floor ? { floor } : {}) };
         }
         return best;
     };
@@ -70,7 +107,9 @@ export function lowerCopyRoutes(context, services) {
             ambiguous: services.opensCopy?.(copy) === false,
         });
     }
-    return options.map((option) => priceAcquisitionRoute({ id: 'enhance', ...option }, context));
+    return options.map(({ floor, ...option }) =>
+        withHeldFloor(priceAcquisitionRoute({ id: 'enhance', ...option }, context), floor)
+    );
 }
 
 /**
@@ -137,22 +176,34 @@ export function craftAcquisitionRoutes(context, services) {
             return finishes.get(from);
         };
         const held = (level) => heldAtLevel(copies, baseHrid, level);
-        const cheapest = (skip) =>
-            cheapestEnhancedBase({
+        const cheapest = (skip) => {
+            const floors = new Map();
+            const found = cheapestEnhancedBase({
                 targetLevel: target.level,
                 inputsCost: materials / outputCount,
                 basePrice: (level) => {
-                    const price = skip(level) ? null : (services.listed || services.buy)(baseHrid, level);
-                    return Number.isFinite(price) ? price / outputCount : null;
+                    const listed = skip(level) ? null : (services.listed || services.buy)(baseHrid, level);
+                    if (!Number.isFinite(listed)) return null;
+                    const price = listed / outputCount;
+                    const copy = floorCopyBelow(copies, baseHrid, level);
+                    const premium = heldCopyPremium(copy ? copy.sale / outputCount : null, price);
+                    floors.set(level, { copy, price, share: 1 / outputCount, premium });
+                    return price + premium;
                 },
                 finishCost,
                 minBaseLevel: 0,
             });
+            if (!found) return null;
+            // The levels are weighed at the counted price; what is bought costs the market's
+            const floor = floors.get(found.baseLevel);
+            return { ...found, basePrice: floor.price, floor };
+        };
         const best = context.canBuyBase === false ? null : cheapest(() => false);
         const clear = best && held(best.baseLevel) ? cheapest(held) : null;
         // `gross` is per craft, and the enhancing is per copy: the division below undoes the product
-        for (const bought of [best, clear].filter(Boolean)) {
+        for (const { floor, ...bought } of [best, clear].filter(Boolean)) {
             bases.push({
+                floor,
                 ambiguous: held(bought.baseLevel),
                 gross: (bought.basePrice + bought.finish) * outputCount,
                 consumed: [],
@@ -202,8 +253,12 @@ export function craftAcquisitionRoutes(context, services) {
     } else {
         // Keep the directly shoppable alternative first, including when a base
         // is already owned: the forgone sale can make buying a second one cheaper.
+        const listedAt = services.buy(baseHrid, needsLevel);
+        const lower = floorCopyBelow(copies, baseHrid, needsLevel);
+        const premium = heldCopyPremium(lower ? lower.sale / outputCount : null, listedAt / outputCount);
         bases.push({
-            gross: services.buy(baseHrid, needsLevel),
+            floor: { copy: lower, price: listedAt / outputCount, share: 1 / outputCount, premium },
+            gross: listedAt,
             consumed: [],
             baseLevel: needsLevel,
             bill: [{ itemHrid: baseHrid, enhancementLevel: needsLevel, count: 1 / outputCount }],
@@ -234,7 +289,7 @@ export function craftAcquisitionRoutes(context, services) {
     }
     return bases.map((base) => {
         const { materials: inputsCost, inputCosts, inputCrafts, bill } = base.inputs || inputs;
-        return priceAcquisitionRoute(
+        const priced = priceAcquisitionRoute(
             {
                 id: 'craft',
                 gross:
@@ -255,5 +310,6 @@ export function craftAcquisitionRoutes(context, services) {
             },
             context
         );
+        return withHeldFloor(priced, base.floor);
     });
 }

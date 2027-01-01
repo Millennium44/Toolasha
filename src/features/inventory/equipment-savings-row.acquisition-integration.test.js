@@ -1700,6 +1700,110 @@ describe('routes that start from another copy', () => {
         expect(['enhance', 'ladder']).not.toContain(target.route);
     });
 
+    const wear = (itemHrid, enhancementLevel) => {
+        const worn = { itemHrid, enhancementLevel, itemLocationHrid: '/item_locations/main_hand' };
+        game.inventory.push({ ...worn, count: 1 });
+        game.equipment.set('/item_locations/main_hand', worn);
+        game.candidateOverrides = { removedItems: [{ hrid: itemHrid, enhancementLevel }] };
+    };
+
+    // 20M of shards. The held +10 always lands +7 and sells for its bid less tax, about 24.5M to 25M; a bought
+    // +11 lands +7 too. Per row: what is held, the prices, then the base level counted and its real cost in M
+    test.each([
+        [
+            'worn +10, a +11 bid under its sale (patient buying)',
+            () => {
+                game.profitMode = 'patientBuy';
+                wear(BASE, 10);
+                game.prices[BASE + ':11'] = { ask: 60 * M, bid: 21 * M };
+            },
+            ['owned', 10],
+        ],
+        ['+10 in the bag, a +11 asking under its sale', () => own(BASE, 10), ['owned', 10]],
+        [
+            'worn +10, a +11 really asking under its sale',
+            () => {
+                wear(BASE, 10);
+                game.prices[BASE + ':11'] = { ask: 15 * M, bid: 14 * M };
+            },
+            ['owned', 10],
+        ],
+        [
+            'a locked +10 sets no floor',
+            () => {
+                own(BASE, 10);
+                game.locked = new Set([BASE + ':10']);
+            },
+            ['buy', 11],
+        ],
+        ['no held copy', () => {}, ['buy', 11]],
+        [
+            'a lower level is still bought when cheaper',
+            () => {
+                own(BASE, 10);
+                game.prices[BASE + ':8'] = { ask: M, bid: M };
+            },
+            ['buy', 8],
+        ],
+        [
+            'a +10 nobody bids on sets no floor',
+            () => {
+                own(BASE, 10);
+                game.prices[BASE + ':10'] = { ask: 60 * M, bid: 0 };
+            },
+            ['buy', 11],
+        ],
+    ])('a dearer copy is never cheaper than selling the held one: %s', (_label, setup, [kind, level]) => {
+        game.prices[BASE + ':10'] = { ask: 60 * M, bid: 26 * M };
+        game.prices[BASE + ':11'] = { ask: 21 * M, bid: 20 * M };
+        setup();
+        const value = watch();
+        expect(value.upgradeBaseAcquisition).toMatchObject({ kind, startLevel: level });
+        expect(value.routes.find((row) => row.chosen).id).toBe('craft');
+    });
+
+    test('the card and the upgrade table keep the worn base; the buy price stays the market one', async () => {
+        wear(BASE, 10);
+        game.prices[BASE + ':10'] = { ask: 60 * M, bid: 26 * M };
+        game.prices[BASE + ':11'] = { ask: 21 * M, bid: 20 * M };
+        const value = watch();
+        expect(value).toMatchObject({ route: 'craft', cost: 20 * M, realCost: 20 * M, wornConsumed: true });
+        expect(rows(value).craft.label).toBe('Craft from your +10');
+        expect(rows(value).ownCraft).toBeUndefined();
+        const table = tableRow('craft');
+        expect(table).toMatchObject({ baseAcquisition: 'owned', upgradeBaseLevel: 10 });
+        expect(table.real).toBeCloseTo(value.realCost, 0);
+        expect(card().textContent).toContain('always +7');
+        expect((await clickBill())[2].upgradeBaseAcquisition).toMatchObject({ kind: 'owned', startLevel: 10 });
+    });
+
+    test('a bought base that still wins leaves the craft from your own copy listed beside it', () => {
+        own(BASE, 10);
+        game.prices[BASE + ':10'] = { ask: 60 * M, bid: 26 * M };
+        game.prices[BASE + ':8'] = { ask: M, bid: M };
+        const value = watch();
+        expect(rows(value).craft).toMatchObject({ label: 'Craft from +8, enhance', chosen: true });
+        expect(rows(value).ownCraft).toMatchObject({ label: 'Craft from your +10', cash: 20 * M, chosen: false });
+        expect(rows(value).ownCraft.real).toBeGreaterThan(rows(value).craft.real);
+        expect(card().querySelector('[data-route-table]').textContent).toContain('Craft from your +10');
+    });
+
+    test('a dearer copy enhanced is weighed at no less than your lower one sells for; shown figures stay', () => {
+        // A +6 asking under what the held +5 sells for, and needing less enhancing
+        own(TARGET, 5);
+        game.prices[TARGET + ':5'] = { ask: 60 * M, bid: 30 * M };
+        game.prices[TARGET + ':6'] = { ask: 21 * M, bid: 10 * M };
+        game.actions['/actions/refine'].inputItems[0].count = 500;
+        game.enhanceStep = M;
+        const route = tableRow('enhance');
+        expect(route).toMatchObject({ baseAcquisition: 'buy', fromLevel: 6 });
+        expect(route.gross).toBe(22 * M);
+        expect(route.counted).toBeGreaterThan(route.gross);
+        expect(route.real).toBe(route.gross);
+        expect(rows(watch()).lower.cash).toBe(22 * M);
+        expect(rows(watch()).lower).toMatchObject({ chosen: true, real: route.real });
+    });
+
     test('a piece nobody lists: the run from the held copy reads the table price, and a craft may beat it', () => {
         delete game.prices[TARGET + ':7'];
         own(TARGET, 2);

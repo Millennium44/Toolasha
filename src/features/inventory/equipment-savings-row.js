@@ -61,6 +61,8 @@ import {
 import {
     selectAcquisitionRoute,
     chooseCraftAcquisition,
+    countedCost,
+    heldCopyPremium,
     priceAcquisitionRoute,
     acquisitionBookPrice,
     plannedCrafts,
@@ -678,6 +680,8 @@ const ROUTE_LABELS = {
  * `craft` a button can follow, and is never pinned or counted, so it is in neither list above.
  */
 const FRESH_CRAFT_ROW = 'freshCraft';
+/** A craft from a held copy beside a craft that beat it: listed like any route, never chosen or pinned */
+const OWN_CRAFT_ROW = 'ownCraft';
 
 /**
  * Fold a stored `route` that says enhance or ladder into `mode`, which owns ladder-ness.
@@ -2573,7 +2577,7 @@ function mirrorBuildRouteBody(itemHrid, level, { worn = null, noSell = false } =
  *   `lowerStartRoutes`
  */
 function lowerStartsOf(itemHrid, level, worn, keep) {
-    const none = { lower: null, craft: null, freshCraft: null, passedOver: [] };
+    const none = { lower: null, craft: null, ownCraft: null, freshCraft: null, passedOver: [] };
     const quote = level > 0 ? upgradeAdvisorModule()?.lowerStartRoutes : null;
     if (!quote) return none;
     return oncePerPass(`starts:${itemHrid}:${level}:${keep}`, () =>
@@ -2654,6 +2658,15 @@ function costOf(
         return sale === null ? null : gross + sale - credit;
     };
 
+    // A base bought at a level above a held one is counted no cheaper than that one sells for
+    const premiumOf = (option, alternatives) => {
+        if (option.upgradeBaseAcquisition?.kind !== 'buy') return 0;
+        const lower = alternatives
+            .filter((other) => other.consumed && other.consumed.level < option.upgradeBaseLevel)
+            .map((other) => gives(other.consumed) || 0);
+        const outputs = recipeFor(itemHrid)?.outputCount || 1;
+        return heldCopyPremium(Math.max(0, ...lower) / outputs, option.baseCost / outputs);
+    };
     const chooseCraft = (materials, requireAvailable = false) => {
         if (!materials) return null;
         const options = materials.alternatives.map((option) => {
@@ -2667,7 +2680,8 @@ function costOf(
                 { copies, sellIds: ['worn'], keep: noSell }
             );
             const { cash, real, credit: sold } = quote;
-            return { ...option, cash, real, sold, wornConsumed: Boolean(usesWorn) };
+            const counted = real === null ? null : real + premiumOf(option, materials.alternatives);
+            return { ...option, cash, real, counted, sold, wornConsumed: Boolean(usesWorn) };
         });
         return chooseCraftAcquisition(options, requireAvailable);
     };
@@ -2683,7 +2697,11 @@ function costOf(
         // A worn copy the route uses up is not sold; an off-hand that comes off beside it still is
         const sold = wornUsed && !noSell ? Math.max(0, credit - (gives(copy) || 0)) : credit;
         const cash = Number.isFinite(quote.gross) ? Math.max(0, quote.gross - sold) : null;
-        add(id, cash, cash === null ? null : realOf(quote.gross, copy), {
+        const real = cash === null ? null : realOf(quote.gross, copy);
+        const floor = quote.floor && gives({ itemHrid: quote.floor.itemHrid, level: quote.floor.level });
+        const premium = floor ? heldCopyPremium(floor * quote.floor.share, quote.floor.price) : 0;
+        add(id, cash, real, {
+            counted: real === null ? null : real + premium,
             wornConsumed: wornUsed,
             gross: quote.gross,
             sold,
@@ -2722,6 +2740,7 @@ function costOf(
                 start.craft.inputCrafts
             ),
         });
+        if (start.ownCraft) addStart(OWN_CRAFT_ROW, start.ownCraft, { label: craftLabel(start.ownCraft) });
         if (start.freshCraft) addStart(FRESH_CRAFT_ROW, start.freshCraft, { label: craftLabel(start.freshCraft) });
     };
 
@@ -2813,6 +2832,7 @@ function costOf(
             if (materials === null) add('craft', null, null, { eligibility, alternatives });
             else {
                 add('craft', craft.cash, craft.real, {
+                    counted: craft.counted,
                     recipe,
                     upgradeBaseLevel: craft.upgradeBaseLevel,
                     upgradeBaseAcquisition: craft.upgradeBaseAcquisition,
@@ -2880,18 +2900,19 @@ function costOf(
     const unfollowed = rows
         .filter((row) => row !== chosen && row.byHand && row.real !== null && row.eligibility?.status !== 'blocked')
         .map((row) => ({
-            route: row.id === FRESH_CRAFT_ROW ? 'craft' : row.id,
+            route: row.id === FRESH_CRAFT_ROW || row.id === OWN_CRAFT_ROW ? 'craft' : row.id,
             owned: row.start.owned,
             crafted: Boolean(row.start.crafted),
             enhances: row.start.landing?.finish > 0,
             level: row.start.fromLevel ?? row.start.baseLevel,
             real: row.real,
+            counted: countedCost(row),
             reason: row.byHand,
         }));
     const passedOver =
         chosen && !pin && preference === 'auto'
             ? [...start.passedOver, ...unfollowed]
-                  .filter((over) => over.real < chosen.real)
+                  .filter((over) => countedCost(over) < countedCost(chosen) - 0.5)
                   .sort((a, b) => a.real - b.real)[0] || null
             : null;
     const common = { routes, pin, pinNote, passedOver, pinned: Boolean(pin && chosen?.id === pin) };
