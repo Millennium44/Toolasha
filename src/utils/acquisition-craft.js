@@ -15,20 +15,20 @@ function heldAtLevel(copies, itemHrid, level) {
 }
 
 /**
- * The held copy below a level that sells for the most, among those a route could spend: one marked `kept`,
+ * The held copy at or below a level that sells for the most, among those a route could spend: one marked `kept`,
  * worn and staying on, or with no sale figure sets no floor.
  */
-function floorCopyBelow(copies, itemHrid, level) {
+function floorCopyUpTo(copies, itemHrid, level) {
     let best = null;
     for (const copy of copies) {
-        if (copy.itemHrid !== itemHrid || copy.usable === false || copy.kept || !(copy.level < level)) continue;
+        if (copy.itemHrid !== itemHrid || copy.usable === false || copy.kept || !(copy.level <= level)) continue;
         if (copy.sale > (best?.sale ?? 0)) best = copy;
     }
     return best;
 }
 
 /**
- * A priced route whose bought copy is counted no cheaper than a held lower one: `counted`, which only choosing
+ * A priced route whose bought copy is counted no cheaper than a held one of that level or lower: `counted`, which only choosing
  * between routes reads, is raised. `cash`, `gross`, `real` and the bill stay at the market's price. `heldFloor`
  * names the held copy even when it raises nothing, as a caller with its own sale figure applies the same rule.
  */
@@ -65,7 +65,7 @@ export function lowerCopyRoutes(context, services) {
         return Number.isFinite(cost) && cost >= 0 ? cost : null;
     };
     const floorAt = (level, price) => {
-        const copy = floorCopyBelow(copies, itemHrid, level);
+        const copy = floorCopyUpTo(copies, itemHrid, level);
         return copy ? { copy, price, premium: heldCopyPremium(copy.sale, price) } : null;
     };
     const cheapest = (skip) => {
@@ -185,7 +185,7 @@ export function craftAcquisitionRoutes(context, services) {
                     const listed = skip(level) ? null : (services.listed || services.buy)(baseHrid, level);
                     if (!Number.isFinite(listed)) return null;
                     const price = listed / outputCount;
-                    const copy = floorCopyBelow(copies, baseHrid, level);
+                    const copy = floorCopyUpTo(copies, baseHrid, level);
                     const premium = heldCopyPremium(copy ? copy.sale / outputCount : null, price);
                     floors.set(level, { copy, price, share: 1 / outputCount, premium });
                     return price + premium;
@@ -254,7 +254,7 @@ export function craftAcquisitionRoutes(context, services) {
         // Keep the directly shoppable alternative first, including when a base
         // is already owned: the forgone sale can make buying a second one cheaper.
         const listedAt = services.buy(baseHrid, needsLevel);
-        const lower = floorCopyBelow(copies, baseHrid, needsLevel);
+        const lower = floorCopyUpTo(copies, baseHrid, needsLevel);
         const premium = heldCopyPremium(lower ? lower.sale / outputCount : null, listedAt / outputCount);
         bases.push({
             floor: { copy: lower, price: listedAt / outputCount, share: 1 / outputCount, premium },

@@ -59,8 +59,8 @@ export function priceAcquisitionRoute(route, { copies = [], sellIds = [], keep =
 const HELD_TIE = 0.01;
 
 /**
- * What a bought copy is counted at on top of its price, against a lower copy the player holds: a higher level
- * is never counted as cheaper than what the lower one sells for. For comparing only; the price to pay stays
+ * What a bought copy is counted at on top of its price, against a copy of that level or lower the player holds: it
+ * is never counted as cheaper than what the held one sells for. For comparing only; the price to pay stays
  * the market's.
  * @param {number|null|undefined} sale - After-tax sale of the held copy; none or 0 leaves the price as it is
  * @param {number} price - The bought copy's market price

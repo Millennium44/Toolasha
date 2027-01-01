@@ -987,20 +987,6 @@ describe('the advisor ranks a supported row on the shared route', () => {
             'enhances your held base first',
         ],
         ['the craft may not start', () => (game.skills = []), 'not known to be startable'],
-        [
-            'a held base at the level makes it ambiguous',
-            () => {
-                // Selling the held +13 fetches more than a listed one costs, so the bought base wins
-                game.prices[BASE + ':13'].bid = 160 * M;
-                game.inventory.push({
-                    itemHrid: BASE,
-                    enhancementLevel: 13,
-                    count: 1,
-                    itemLocationHrid: '/item_locations/inventory',
-                });
-            },
-            'ambiguous',
-        ],
     ])('Craft wins but %s: cost and shopping both stay on the advisor quote', (_label, setup, reason) => {
         setup();
         const { cost, detail } = priced();
@@ -1045,6 +1031,17 @@ describe('the advisor ranks a supported row on the shared route', () => {
             });
             // The cost is the shards plus the sale the held copy gives up, as the route priced it
             expect(cost).toBe(20 * M + 10 * M * 0.96);
+        });
+
+        test('a held copy that sells for more than a listed one costs is still the one used', () => {
+            holdAtLevel();
+            game.prices[BASE + ':13'].bid = 160 * M;
+            const { cost, detail } = priced();
+            expect(detail.sharedRoute).toMatchObject({
+                applied: true,
+                shop: { upgradeBaseAcquisition: { kind: 'owned', startLevel: 13 } },
+            });
+            expect(cost).toBe(20 * M + 160 * M * 0.96);
         });
 
         test('a spare copy gone since the advice reads as the route out of date, never a base to buy', () => {

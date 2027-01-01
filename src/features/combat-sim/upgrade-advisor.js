@@ -5587,7 +5587,7 @@ function advisorRouteComparison(candidate, gameData, isSelf) {
  *   owned: boolean, level: number, gross: number, real: number, enhances: boolean, reason: string}>}} Each route null
  *   when it does not apply or cannot be priced. `freshCraft` is a craft from a base crafted too, when that is cheaper
  *   than `craft`: always by hand. `ownCraft` is the craft from a held copy when `craft` starts from something else.
- *   A route with `floor` buys a higher level than a held copy sells for: `floor.price` is the market's, and the
+ *   A route with `floor` buys a level no lower than a held copy: `floor.price` is the market's, and the
  *   caller counts it no cheaper than that sale. `passedOver` holds the cheaper alternatives not chosen because the player's own
  *   copies make them unclear to shop for or open
  */

@@ -2665,11 +2665,11 @@ function costOf(
         return sale === null ? null : gross + sale - credit;
     };
 
-    // A base bought at a level above a held one is counted no cheaper than that one sells for
+    // A base bought at a held one's level or above is counted no cheaper than that one sells for
     const premiumOf = (option, alternatives) => {
         if (option.upgradeBaseAcquisition?.kind !== 'buy') return 0;
         const lower = alternatives
-            .filter((other) => other.consumed && other.consumed.level < option.upgradeBaseLevel)
+            .filter((other) => other.consumed && other.consumed.level <= option.upgradeBaseLevel)
             .map((other) => gives(other.consumed) || 0);
         const outputs = recipeFor(itemHrid)?.outputCount || 1;
         return heldCopyPremium(Math.max(0, ...lower) / outputs, option.baseCost / outputs);
