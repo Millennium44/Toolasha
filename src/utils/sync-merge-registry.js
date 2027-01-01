@@ -340,7 +340,8 @@ function isSettingsMapKey(store, key) {
 
 /**
  * Whether a sync PULL may replace a key under a running page without latching it: a registered `liveSafe`
- * record, a key its registration answers for (`livePullSafe`), or a settings map or its stamps.
+ * record, a key its registration answers for (`livePullSafe`), a key no page holds ({@link registerPullUnheld}), or
+ * a settings map or its stamps.
  *
  * The settings maps have no registered merge (a pull folds them per setting before any registry lookup, in
  * `foldSettingsMap`), so they cannot be `liveSafe` registrations. They are safe for a pull anyway: every save
@@ -355,7 +356,28 @@ function isSettingsMapKey(store, key) {
  */
 export function isLivePullSafeKey(store, key) {
     if (isLiveSafeKey(store, key) || isSettingsMapKey(store, key)) return true;
+    if (typeof key === 'string' && unheldRules.some((rule) => rule.store === store && rule.unheld(key))) return true;
     return mergeForKey(store, key)?.livePullSafe?.(key) === true;
+}
+
+/** @type {Array<{store: string, unheld: (key: string) => boolean}>} */
+const unheldRules = [];
+
+/**
+ * Name keys with no merge of their own that the running page does not hold. A pull still writes them whole by its
+ * usual rule; it only stops latching them, which is what asks the player to reload. Asked for each key as a pull
+ * writes it and again once it has landed, so the rule answers for the moment it is asked.
+ * @param {string} store - Object store name
+ * @param {(key: string) => boolean} unheld - Whether nothing in memory was read from this key or will write it
+ * @returns {() => void} Take the rule back
+ */
+export function registerPullUnheld(store, unheld) {
+    const rule = { store, unheld };
+    unheldRules.push(rule);
+    return () => {
+        const index = unheldRules.indexOf(rule);
+        if (index !== -1) unheldRules.splice(index, 1);
+    };
 }
 
 /** @type {Set<(written: Record<string, Array<string>>, deleted?: Record<string, Array<string>>) => (void|Promise<void>)>} */
