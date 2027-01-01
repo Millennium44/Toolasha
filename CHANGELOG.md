@@ -12,6 +12,22 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 - Duplicates a finished order proves are also removed from the sync copy, once every device you sync with has run this version or newer for a week.
 - In rare cases, tidying the trade history when the game loads could remove a real trade. That is fixed.
 
+### Iron Cow Mode turns off much less
+
+Net worth, inventory values, profit, the alchemy calculator, item hover values, queue and task values and token shop values now stay on, and what the mode had turned off returns to your own setting. Double-click to market, the arbitrage board and the market item finder turn off instead.
+
+### Iron Cow Mode asks how to value items
+
+Turning the mode on as an Iron Cow lets you pick market price, vendor price, or the better of vendor and coinify.
+
+### Combat Sim fits Iron Cows
+
+Upgrades no longer offer to buy on the market, coin figures are called drop value, zones start sorted by XP, and dungeon keys are priced from crafting them.
+
+### Iron Cows plan house materials instead of buying them
+
+The house window has "Plan these" in place of the marketplace button: it adds what you are short of to the Craft Planner. Ability books no longer send you to the market.
+
 <!-- shipped in 3.111.0 -->
 
 ### Craft Planner
