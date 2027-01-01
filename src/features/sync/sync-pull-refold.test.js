@@ -39,6 +39,8 @@ vi.mock('../../utils/adoption-consent.js', () => ({
 
 function fakeDb(names) {
     const data = new Map(names.map((name) => [name, new Map()]));
+    /** Transactions not yet ended, by store, oldest first: one that writes runs alone, as in IndexedDB */
+    const lines = new Map(names.map((name) => [name, []]));
     const db = {
         objectStoreNames: Object.assign([...names], { contains: (name) => names.includes(name) }),
         version: 99,
@@ -47,89 +49,103 @@ function fakeDb(names) {
         transaction(wanted, mode = 'readonly') {
             const name = Array.isArray(wanted) ? wanted[0] : wanted;
             const backing = data.get(name);
-            const map = mode === 'readwrite' ? new Map(backing) : backing;
-            let aborted = false;
+            const line = lines.get(name);
+            const writes = mode === 'readwrite';
+            const queue = [];
+            let map = null;
+            let ended = false;
+            let finishing = false;
+            let busy = false;
             const txn = {
+                mode,
                 oncomplete: null,
                 onerror: null,
                 onabort: null,
                 error: null,
                 abort() {
-                    if (aborted) return;
-                    aborted = true;
-                    setTimeout(() => txn.onabort?.(), 0);
+                    if (!ended) end(true);
                 },
             };
-            let open = 0;
-            let scheduled = false;
-            const done = () => {
-                if (open === 0 && !scheduled) {
-                    scheduled = true;
-                    setTimeout(() => {
-                        if (aborted) return;
-                        if (open === 0) {
-                            if (mode === 'readwrite') {
-                                if (db.abortWrite === name) {
-                                    db.abortWrite = null;
-                                    txn.abort();
-                                    return;
-                                }
-                                backing.clear();
-                                for (const [key, value] of map) backing.set(key, value);
-                            }
-                            txn.oncomplete?.();
-                        } else scheduled = false;
-                    }, 0);
+            const ready = () =>
+                line.slice(0, line.indexOf(txn)).every((other) => !(writes || other.mode === 'readwrite'));
+            const end = (aborted) => {
+                ended = true;
+                if (writes && !aborted && map) {
+                    backing.clear();
+                    for (const [key, value] of map) backing.set(key, value);
                 }
+                line.splice(line.indexOf(txn), 1);
+                setTimeout(() => (aborted ? txn.onabort?.() : txn.oncomplete?.()), 0);
+                for (const other of [...line]) other.kick();
             };
+            txn.kick = () => {
+                if (ended || busy || !ready()) return;
+                map ||= writes ? new Map(backing) : backing;
+                busy = true;
+                setTimeout(() => {
+                    busy = false;
+                    if (ended) return;
+                    const job = queue.shift();
+                    if (job) {
+                        finishing = false;
+                        job();
+                        txn.kick();
+                    } else if (!finishing) {
+                        finishing = true;
+                        txn.kick();
+                    } else if (writes && db.abortWrite === name) {
+                        db.abortWrite = null;
+                        end(true);
+                    } else end(false);
+                }, 0);
+            };
+            line.push(txn);
             const req = (fn) => {
                 const r = { onsuccess: null, onerror: null, result: undefined, error: null };
-                open++;
-                setTimeout(() => {
-                    if (aborted) return;
+                queue.push(() => {
                     r.result = fn();
                     r.onsuccess?.({ target: r });
-                    open--;
-                    done();
-                }, 0);
+                });
+                txn.kick();
                 return r;
             };
             txn.objectStore = () => ({
                 get: (k) =>
                     req(() => {
-                        if (mode === 'readwrite' && db.failRead === k) {
+                        if (writes && db.failRead === k) {
                             db.failRead = null;
                             txn.abort();
                             return undefined;
                         }
                         return map.has(k) ? structuredClone(map.get(k)) : undefined;
                     }),
-                put: (v, k) =>
-                    req(() => {
-                        map.set(k, structuredClone(v));
+                put: (v, k) => {
+                    const copy = structuredClone(v);
+                    return req(() => {
+                        map.set(k, copy);
                         return k;
-                    }),
+                    });
+                },
                 delete: (k) =>
                     req(() => {
                         map.delete(k);
                     }),
                 getAllKeys: () => req(() => [...map.keys()]),
                 openCursor: () => {
-                    const entries = [...map.entries()];
                     const r = { onsuccess: null, onerror: null };
+                    let entries = null;
                     let at = 0;
                     const step = () => {
-                        open++;
-                        setTimeout(() => {
-                            const hit = at < entries.length;
-                            const result = hit
-                                ? { key: entries[at][0], value: structuredClone(entries[at][1]), continue: step }
-                                : null;
+                        queue.push(() => {
+                            entries ||= [...map.entries()];
+                            const result =
+                                at < entries.length
+                                    ? { key: entries[at][0], value: structuredClone(entries[at][1]), continue: step }
+                                    : null;
                             at += 1;
                             r.onsuccess?.({ target: { result } });
-                            open--;
-                            done();
-                        }, 0);
+                        });
+                        txn.kick();
                     };
                     step();
                     return r;
@@ -145,13 +161,14 @@ const { default: storage } = await import('../../core/storage.js');
 const { default: store, recordKey, bucketOf } = await import('../market/trade-ledger-store.js');
 const { applyPayload } = await import('./sync-payload.js');
 const { importEverything } = await import('../../utils/full-backup.js');
-const { registerSyncMerge } = await import('../../utils/sync-merge-registry.js');
+const { registerSyncMerge, isLivePullSafeKey, isLiveSafeKey } = await import('../../utils/sync-merge-registry.js');
 
 // Waits on the real database opening, which this fake stands in for
 storage.ready = Promise.resolve(true);
 const STORE = 'marketListings';
 const STATE_KEY = 'tradeLedgerState_c1';
 const hrid = '/items/x';
+const DAY_MS = 24 * 60 * 60 * 1000;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const row = (id, t, q) => ({
     t,
@@ -220,7 +237,7 @@ beforeEach(() => {
     storage._restoreDepth = 0;
     storage._restoreInProgress = false;
     storage._closingForTeardown = false;
-    db = fakeDb([STORE, 'settings']);
+    db = fakeDb([STORE, 'settings', 'guildHistory']);
     storage.db = db;
     storage.available = true;
     disk = db.data.get(STORE);
@@ -513,6 +530,35 @@ describe('#792 baseline policy at the write transaction', () => {
     });
 });
 
+const { default: priceStore } = await import('../market/mooket/market-price-store.js');
+
+describe('the two market price caches', () => {
+    test('a pull keeps the newer price, leaves the order books alone and latches neither', async () => {
+        const price = (ask, at) => ({ ask, bid: 1, askQty: 0, bidQty: 0, at, rise: 0, riseSpanMs: 0 });
+        const now = Date.now();
+        const books = { '/items/x': { lastUpdated: now, data: { itemHrid: '/items/x', orderBooks: [] } } };
+        disk.set('mooketPrices', { 'a:0': price(100, now - 1000), 'b:0': price(50, now - 9000) });
+        disk.set('marketOrderBooksCache', books);
+        await priceStore.initialize();
+        const heard = vi.fn();
+        priceStore.onChange(heard);
+
+        const result = await pull({
+            mooketPrices: { 'a:0': price(90, now - 5000), 'b:0': price(60, now - 2000) },
+            marketOrderBooksCache: { '/items/x': { lastUpdated: now - DAY_MS, data: null } },
+        });
+        await sleep(80);
+
+        expect(result.latchedKeys).toEqual([]);
+        expect(disk.get('marketOrderBooksCache')).toEqual(books);
+        expect(disk.get('mooketPrices')['a:0'].ask).toBe(100);
+        expect(disk.get('mooketPrices')['b:0'].ask).toBe(60);
+        expect(priceStore.get('b').ask).toBe(60);
+        expect(heard).toHaveBeenCalledWith(['b:0']);
+        priceStore.cleanup();
+    });
+});
+
 describe('strict refolds and committed pull reports', () => {
     test.each(['throws', 'undefined'])(
         'an initially successful fold that later %s rolls back its whole store',
@@ -674,5 +720,319 @@ describe('strict refolds and committed pull reports', () => {
         );
         expect(count).toBe(1);
         expect(disk.get('plain')).toEqual({ incoming: true });
+    });
+});
+
+/** Runs `act` once, right after the pull's write of the store has landed and before the pull is announced */
+function afterThePullWrote(act) {
+    let ran = false;
+    storage.putAll = async function (name, entries, options) {
+        const done = await REAL_PUT_ALL.call(storage, name, entries, options);
+        if (!ran && name === STORE && options?.bypassRestoreLatch) {
+            ran = true;
+            act();
+        }
+        return done;
+    };
+}
+const DAY = recordKey('c1', bucketOf({ t: Date.now() }));
+const emitListings = () =>
+    dm.emit('market_listings_updated', { myMarketListings: dm.listings, endMarketListings: dm.listings });
+const settled = () => vi.waitFor(() => expect(store._held || store._pulling || store._fillWrites.size).toBeFalsy());
+
+/** Close the page with what is still queued, and open it again on the same disk */
+async function reopen() {
+    await storage.closeForTeardown('pagehide');
+    await sleep(30);
+    storage.cleanupPendingWrites();
+    storage._restorePendingKeys.clear();
+    storage._restorePendingStores.clear();
+    storage._restoreDepth = 0;
+    storage._restoreInProgress = false;
+    storage._closingForTeardown = false;
+    storage.db = db;
+    storage.available = true;
+    await store.handleCharacterSwitch();
+}
+
+describe('the ledger on screen takes a pull without a reload', () => {
+    beforeEach(async () => {
+        disk.set('tradeLedgerRecordsSplit_c1', { at: 1, records: 0 });
+        disk.set(STATE_KEY, { 100: baseline(0), 200: baseline(0) });
+        dm.listings = [wire(100, 0), wire(200, 0)];
+        await store.initialize();
+        await sleep(30);
+    });
+
+    test('nothing is latched, and the next live update is compared with the pulled baseline', async () => {
+        await pull({ [DAY]: [row(100, Date.now() - 5000, 4)], [STATE_KEY]: { 100: baseline(4) } });
+        await settled();
+
+        expect(storage.isRestorePending(STORE, DAY)).toBe(false);
+        expect(storage.isRestorePending(STORE, STATE_KEY)).toBe(false);
+        expect(qty(store.getRecords(), 100)).toBe(4);
+
+        dm.listings = [wire(100, 6), wire(200, 0)];
+        emitListings();
+        await settled();
+        expect(qty(store.getRecords(), 100)).toBe(6);
+    });
+
+    test('a view is told once the pulled rows are in memory', async () => {
+        const seen = [];
+        const stop = store.onPulled(() => seen.push(qty(store.getRecords(), 100)));
+        await pull({ [DAY]: [row(100, Date.now() - 5000, 4)], [STATE_KEY]: { 100: baseline(4) } });
+        await settled();
+        stop();
+        expect(seen).toEqual([4]);
+    });
+
+    test('a pull that writes and is never announced does not leave every later update re-reading', async () => {
+        await storage.beginRestore();
+        expect(isLivePullSafeKey(STORE, STATE_KEY)).toBe(true);
+        disk.set(DAY, [row(100, Date.now() - 5000, 4)]);
+        disk.set(STATE_KEY, { 100: baseline(4), 200: baseline(0) });
+        await storage.endRestore();
+
+        dm.listings = [wire(100, 6), wire(200, 0)];
+        emitListings();
+        await settled();
+
+        expect(store._pulling).toBeNull();
+        expect(qty(store.getRecords(), 100)).toBe(6);
+    });
+
+    test('a live update between the pull landing and the re-read does not record the pulled fill again', async () => {
+        afterThePullWrote(() => {
+            dm.listings = [wire(100, 6), wire(200, 1)];
+            emitListings();
+        });
+        await pull({ [DAY]: [row(100, Date.now() - 5000, 4)], [STATE_KEY]: { 100: baseline(4) } });
+        await settled();
+
+        expect(qty(store.getRecords(), 100)).toBe(6);
+        expect(qty(store.getRecords(), 200)).toBe(1);
+    });
+
+    test.each([
+        ['made before the re-read failed', true],
+        ['made while the re-read keeps failing', false],
+    ])('pulled baselines that cannot be read: a fill %s waits for them and is there once', async (_n, early) => {
+        const read = storage.tryGet;
+        const fill = () => {
+            dm.listings = [wire(100, 6), wire(200, 0)];
+            emitListings();
+        };
+        afterThePullWrote(() => {
+            if (early) fill();
+            storage.tryGet = async () => null;
+        });
+        await pull({ [DAY]: [row(100, Date.now() - 5000, 4)], [STATE_KEY]: { 100: baseline(4) } });
+        await sleep(30);
+        if (!early) fill();
+        expect(qty(store.getRecords(), 100)).toBe(0);
+        storage.tryGet = read;
+        await settled();
+        expect(qty(store.getRecords(), 100)).toBe(6);
+    });
+
+    test.each([
+        ['at its first read', 'tradeLedgerRecordsSplit_c1', [4]],
+        ['at the baselines', STATE_KEY, [4]],
+        ['at the baselines, three fills of one listing', STATE_KEY, [1, 2, 3]],
+    ])('a fill made during a pull is there once after a close inside the re-read, %s', async (_n, key, steps) => {
+        const read = storage.tryGet;
+        let filled = 0;
+        afterThePullWrote(() => {
+            for (const step of steps) {
+                filled += step;
+                dm.listings = [wire(100, filled), wire(200, 0)];
+                emitListings();
+            }
+            storage.tryGet = (k, ...rest) => (k === key ? new Promise(() => {}) : read.call(storage, k, ...rest));
+        });
+        await pull({ [DAY]: [row(200, Date.now() - 5000, 2)], [STATE_KEY]: { 100: baseline(0), 200: baseline(2) } });
+        await sleep(30);
+        storage.tryGet = read;
+        dm.listings = [wire(100, filled), wire(200, 2)];
+        await reopen();
+        await settled();
+
+        expect(qty(store.getRecords(), 100)).toBe(filled);
+        expect(qty(store.getRecords(), 200)).toBe(2);
+    });
+
+    test('a close inside the re-read reads what waited for a pulled listing against the pulled baseline', async () => {
+        const read = storage.tryGet;
+        afterThePullWrote(() => {
+            dm.listings = [wire(100, 0), wire(200, 5)];
+            emitListings();
+            storage.tryGet = (k, ...rest) =>
+                k === 'tradeLedgerRecordsSplit_c1' ? new Promise(() => {}) : read.call(storage, k, ...rest);
+        });
+        await pull({ [DAY]: [row(200, Date.now() - 5000, 2)], [STATE_KEY]: { 100: baseline(0), 200: baseline(2) } });
+        await sleep(30);
+        storage.tryGet = read;
+        await reopen();
+        await settled();
+
+        expect(qty(store.getRecords(), 200)).toBe(5);
+    });
+
+    test('a fill with no baseline record stored is let go once its row lands', async () => {
+        disk.delete(STATE_KEY);
+        dm.listings = [wire(100, 3), wire(200, 0)];
+        emitListings();
+        await vi.waitFor(() => expect(store._unsavedFills.size).toBe(0));
+        await settled();
+        expect(qty(disk.get(DAY), 100)).toBe(3);
+    });
+
+    /** Local fills, pulls of another device's fills, switches and page closes in a random order, against a model */
+    test('random order of fills, pulls, switches and closes: every fill is there once', async () => {
+        // Run at 200 and more when this code changes
+        const seeds = 4;
+        for (let seed = 1; seed <= seeds; seed++) {
+            let n = seed * 7919;
+            const random = (max) => {
+                n = (Math.imul(n, 1103515245) + 12345) & 0x7fffffff;
+                return (n >> 8) % max;
+            };
+            disk.clear();
+            disk.set('tradeLedgerRecordsSplit_c1', { at: 1, records: 0 });
+            const ids = [100, 200, 300];
+            const filled = Object.fromEntries(ids.map((id) => [id, 0]));
+            disk.set(STATE_KEY, Object.fromEntries(ids.map((id) => [id, baseline(0)])));
+            const show = () => (dm.listings = ids.map((id) => wire(id, filled[id])));
+            const fill = (id) => {
+                filled[id] += 1 + random(3);
+                show();
+                emitListings();
+            };
+            show();
+            storage.pendingWrites.clear();
+            await store.handleCharacterSwitch();
+            const trail = [];
+            for (let step = 0; step < 10; step++) {
+                const op = ['fill', 'fill', 'pull', 'pull', 'switch', 'close'][random(6)];
+                trail.push(op);
+                if (op === 'fill') {
+                    for (let i = 0; i <= random(3); i++) fill(ids[random(3)]);
+                } else if (op === 'pull') {
+                    if (random(2)) await settled();
+                    // The other device pulled what this one pushed, then saw fills this one did not
+                    await storage.flushAll();
+                    await settled();
+                    const [id, other] = random(2) ? [100, 200] : [300, 100];
+                    const more = 1 + random(4);
+                    filled[id] += more;
+                    const rows = [...(disk.get(DAY) || []), row(id, Date.now() - 1000 - step, more)];
+                    const states = { ...disk.get(STATE_KEY), [id]: baseline(filled[id]) };
+                    const late = random(3);
+                    if (late === 1) afterThePullWrote(() => fill(id));
+                    else if (late === 2) afterThePullWrote(() => fill(other));
+                    await pull({ [DAY]: rows, [STATE_KEY]: states });
+                    storage.putAll = REAL_PUT_ALL;
+                    show();
+                } else if (op === 'switch') {
+                    // A switch inside the baseline's debounce records its fill once more, pull or no pull (see `saveStates`)
+                    await settled();
+                    await sleep(20);
+                    await storage.flushAll();
+                    dm.characterId = 'c2';
+                    dm.listings = [];
+                    await store.handleCharacterSwitch();
+                    dm.characterId = 'c1';
+                    show();
+                    await store.handleCharacterSwitch();
+                } else {
+                    // Closed inside the re-read, what waited is read against the old baseline (see `_readHeld`)
+                    await settled();
+                    await reopen();
+                }
+            }
+            await settled();
+            const context = `seed ${seed}: ${trail.join(' ')}`;
+            for (const id of ids) expect(qty(store.getRecords(), id), `${context}, memory ${id}`).toBe(filled[id]);
+            await storage.flushAll();
+            await reopen();
+            await settled();
+            for (const id of ids) expect(qty(store.getRecords(), id), `${context}, disk ${id}`).toBe(filled[id]);
+        }
+    });
+});
+
+describe('keys a pull may write under the page that is open', () => {
+    test.each([
+        ['settings', 'dungeonTracker_uiState', true],
+        ['settings', 'dungeonTracker_uiState_c1', false],
+        ['settings', 'taskIconFilters', true],
+        ['settings', 'taskIconFilters_c1', false],
+        ['settings', 'sessionBriefingListings_c1', true],
+        ['settings', 'tradeHistory_c1', true],
+        ['settings', 'inventoryReservationLedger_c1', true],
+        ['rerollSpending', 'taskRerollData', true],
+        ['rerollSpending', 'taskRerollData_c1', false],
+        ['guildHistory', 'guildShrineLevels_default', true],
+        ['guildHistory', 'guildShrineLevels_c1', false],
+        ['guildHistory', 'guildXP_Some Guild', true],
+        ['guildHistory', 'memberXP_12', true],
+        ['collections', 'collections:c2', true],
+        ['collections', 'collectionsUpdatedAt_c2', true],
+        ['collections', 'collections_c1', false],
+    ])('%s/%s: %s', async (name, key, open) => {
+        await import('../guild/guild-xp-tracker.js');
+        await import('../market/trade-history.js');
+        await import('../../utils/inventory-reservations.js');
+        expect(isLivePullSafeKey(name, key)).toBe(open);
+        // A restore is a rollback and latches them all
+        expect(isLiveSafeKey(name, key)).toBe(false);
+    });
+
+    test('prices, claims and guild XP in memory take the pulled ones in', async () => {
+        const { default: prices } = await import('../market/trade-history.js');
+        const claims = await import('../../utils/inventory-reservations.js');
+        const { guildXPTracker } = await import('../guild/guild-xp-tracker.js');
+        const t = Date.now();
+        await prices.initialize();
+        await claims.reserve('mine', [{ itemHrid: hrid, count: 2 }]);
+        Object.assign(guildXPTracker, { initialized: true, ownGuildName: 'G', guildXPHistory: { G: [{ t, xp: 5 }] } });
+
+        await applyPayload(
+            JSON.stringify({
+                formatVersion: 1,
+                exportedAt: '2026-11-04T00:00:00.000Z',
+                stores: {
+                    settings: {
+                        tradeHistory_c1: { '/items/x:0': { buy: 42, buyAt: t } },
+                        inventoryReservationLedger_c1: {
+                            theirs: { lines: [{ itemHrid: hrid, count: 3, enhancementLevel: 0 }], updatedAt: t },
+                        },
+                    },
+                    guildHistory: { guildXP_G: { G: [{ t: t + 1000, xp: 9 }] } },
+                },
+            })
+        );
+
+        await vi.waitFor(() => expect(prices.getHistory(hrid, 0)?.buy).toBe(42));
+        await vi.waitFor(() => expect(Object.keys(claims.allReservations()).sort()).toEqual(['mine', 'theirs']));
+        await vi.waitFor(() => expect(guildXPTracker.guildXPHistory.G.map((d) => d.xp)).toEqual([5, 9]));
+        // A login's write as-is, still waiting, would put the old history over a pulled one
+        guildXPTracker._overwriting.set('guildXP_G', 1);
+        expect(isLivePullSafeKey('guildHistory', 'guildXP_G')).toBe(false);
+        guildXPTracker._overwriting.clear();
+        guildXPTracker.initialized = false;
+    });
+
+    test('the settings fingerprint of another device is not written here', async () => {
+        const key = 'toolasha_settingsFingerprint_script_settingsMap_c1';
+        await applyPayload(
+            JSON.stringify({
+                formatVersion: 1,
+                exportedAt: '2026-11-04T00:00:00.000Z',
+                stores: { settings: { [key]: '{"version":"1","ids":["a"],"at":1}' } },
+            })
+        );
+        expect(db.data.get('settings').has(key)).toBe(false);
     });
 });

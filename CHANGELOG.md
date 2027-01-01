@@ -6,12 +6,6 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
-### Sync clears out trades recorded twice
-
-- Some trades sat in the sync copy twice, so a pull could ask for a reload again and again. Pulling another character's trades no longer asks for one.
-- Duplicates a finished order proves are also removed from the sync copy, once every device you sync with has run this version or newer for a week.
-- In rare cases, tidying the trade history when the game loads could remove a real trade. That is fixed.
-
 ### Iron Cow Mode turns off much less
 
 Net worth, inventory values, profit, the alchemy calculator, item hover values, queue and task values and token shop values now stay on, and what the mode had turned off returns to your own setting. Double-click to market, the arbitrage board and the market item finder turn off instead.
@@ -27,6 +21,33 @@ Upgrades no longer offer to buy on the market, coin figures are called drop valu
 ### Iron Cows plan house materials instead of buying them
 
 The house window has "Plan these" in place of the marketplace button: it adds what you are short of to the Craft Planner. Ability books no longer send you to the market.
+
+### Sync no longer asks for a reload after most pulls
+
+Trades, market orders, guild XP and reserved items from your other device now appear while the game stays open. A few records, such as the dungeon tracker of the character you are playing, can still ask.
+
+### Orders wrongly marked expired keep their fills
+
+When an order was marked expired by mistake, syncing could bring back an older number filled. The higher number now stays.
+
+### Sync clears out trades recorded twice
+
+- Some trades sat in the sync copy twice, so a pull could ask for a reload again and again. Pulling another character's trades no longer asks for one.
+- Duplicates a finished order proves are also removed from the sync copy, once every device you sync with has run this version or newer for a week.
+- In rare cases, tidying the trade history when the game loads could remove a real trade. That is fixed.
+
+### A custom tab can hold several marks and your own picks
+
+- A tab's Fill with list has a tick box for each mark and one for Items I pick, so one tab can show, say, alchemy items, what alchemy made, and items you chose. An item that fits twice shows once.
+- Tabs you already have stay as they are. Update all your devices together: an older version shows only the first mark, and its Bulk Sell does not keep back your picks in such a tab.
+
+### Ability book tooltips say how many books to the next level
+
+The XP to Next line on an ability book now also gives the number of books that takes, such as "12,487 (25 books)".
+
+### The Enhancement Tracker stays closed when you close it
+
+Closing it now lasts through a page refresh, for each character, until you open it again. For new players it also shows only on the Enhancing screen once turned on.
 
 <!-- shipped in 3.111.0 -->
 

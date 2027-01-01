@@ -5,7 +5,7 @@
 
 import dataManager from '../../core/data-manager.js';
 import storage from '../../core/storage.js';
-import { registerSyncMerge } from '../../utils/sync-merge-registry.js';
+import { onSyncPullApplied, registerSyncMerge } from '../../utils/sync-merge-registry.js';
 import config from '../../core/config.js';
 import { captureOwner, stillOurs, noteTeardown } from '../../utils/init-ownership.js';
 import { otherBeltHrid } from '../../utils/talisman-belt-aliases.js';
@@ -75,8 +75,9 @@ registerSyncMerge({
     // good, and at the cap every exchange brought "news" that the next save pruned again
     merge: mergeCappedHistory,
     label: 'Personal trade prices',
-    // Not liveSafe: readers use the in-memory `this.history`, which a pull does not refresh, so without a
-    // reload a running tab would keep showing old prices. `saveHistory` folds, so writes stay safe either way
+    // A pull needs no reload: `saveHistory` folds inside its own write, and memory reads the stored prices back
+    // when the pull is announced (`_adoptPulled`). A restore is a rollback and still latches
+    livePullSafe: () => true,
 });
 
 /**
@@ -171,6 +172,9 @@ export function pruneHistory(history) {
 export function mergeCappedHistory(local, incoming) {
     return pruneHistory(mergeHistory(local, incoming));
 }
+
+/** Told when a sync pull's prices are in memory; see {@link TradeHistory#onAdopted} */
+const adoptedListeners = new Set();
 
 /**
  * TradeHistory class manages personal buy/sell price tracking
@@ -396,6 +400,29 @@ class TradeHistory {
         // owns this flag, and setting it here would let a fill write before
         // their history had been read back
         this.isLoaded = true;
+    }
+
+    /**
+     * Read back the prices a sync pull stored, folded under the ones in memory.
+     * @param {Record<string, Array<string>>} written - The keys the pull wrote, by store
+     * @returns {Promise<void>}
+     * @private
+     */
+    async _adoptPulled(written) {
+        if (!this.isLoaded || this.characterId !== dataManager.getCurrentCharacterId()) return;
+        if (!(written?.settings || []).includes(this.getStorageKey())) return;
+        await this.loadHistory();
+        for (const callback of [...adoptedListeners]) callback();
+    }
+
+    /**
+     * Call back each time the prices of a sync pull have been read into memory, for a display already on screen.
+     * @param {() => void} callback - Called with nothing
+     * @returns {() => void} Stops calling
+     */
+    onAdopted(callback) {
+        adoptedListeners.add(callback);
+        return () => adoptedListeners.delete(callback);
     }
 
     /**
@@ -637,5 +664,7 @@ tradeHistory.setupSettingListener();
 dataManager.on('character_switched', () => {
     tradeHistory.handleCharacterSwitch();
 });
+
+onSyncPullApplied((written) => tradeHistory._adoptPulled(written));
 
 export default tradeHistory;

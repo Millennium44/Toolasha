@@ -4119,6 +4119,30 @@ describe('ability book status at the maximum level', () => {
     });
 });
 
+describe('the books to the next ability level', () => {
+    afterEach(() => {
+        vi.restoreAllMocks();
+    });
+
+    test.each([
+        ['rounds up to whole books', 1000, 500, 'XP to Next: 12,487 (25 books)'],
+        ['one book', 13100, 500, 'XP to Next: 387 (1 book)'],
+        ['a book whose XP is not known', 1000, undefined, 'XP to Next: 12,487'],
+    ])('%s', async (_name, experience, experienceGain, line) => {
+        const { default: dataManager } = await import('../../core/data-manager.js');
+        vi.spyOn(dataManager, 'getInitClientData').mockReturnValue({
+            abilityDetailMap: { '/abilities/berserk': { name: 'Berserk' } },
+            itemDetailMap: { '/items/berserk': { name: 'Berserk', abilityBookDetail: { experienceGain } } },
+            levelExperienceTable: [0, 0, 13487],
+        });
+        characterState.data = { characterAbilities: [{ abilityHrid: '/abilities/berserk', level: 1, experience }] };
+        const el = itemTooltip('Berserk');
+        tooltipPrices.injectAbilityStatusDisplay(el, tooltipPrices.getAbilityStatus('/items/berserk'), false);
+        const lines = [...el.querySelectorAll('.mwi-ability-status div')].map((div) => div.textContent);
+        expect(lines).toContain(line);
+    });
+});
+
 describe('a reused collection popper clears the previous item', () => {
     // A collection popper may carry an item text block too: the enhancement sections always draw there
     const collectionTooltip = (name) =>
