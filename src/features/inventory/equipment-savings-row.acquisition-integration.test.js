@@ -2314,6 +2314,79 @@ describe('routes that start from another copy', () => {
             ],
         ])('%s', (_label, run) => run());
 
+        // One attempt: the copy leaves its level and turns up at another, in one update
+        const attempt = (from, to) => {
+            game.inventory = game.inventory.filter(
+                (item) => !(item.itemHrid === TARGET && item.enhancementLevel === from)
+            );
+            if (to !== null) own(TARGET, to);
+            changed();
+            equipmentSavingsPanel.render();
+        };
+        const saved = () => game.writes.filter((write) => String(write.key).startsWith('equipmentSavings')).length;
+
+        test.each([
+            ['a copy locked in hand', () => lockLower(true), 0],
+            [
+                'a copy bought for the lock',
+                () => {
+                    lockLower(false);
+                    own(TARGET, 4);
+                    changed();
+                },
+                0,
+            ],
+            [
+                'the copy a locked craft made',
+                () => {
+                    lockOwn();
+                    drop(BASE);
+                    own(TARGET, 4);
+                    changed();
+                },
+                0,
+            ],
+        ])('%s is followed up and down the run', async (_label, start, writes) => {
+            start();
+            await new Promise((resolve) => setTimeout(resolve, 0));
+            const before = saved();
+            expect(before).toBeGreaterThan(0);
+            let at = 4;
+            for (const level of [5, 4, 3, 0, 1, 2, 3, 4, 5, 6, 0]) {
+                attempt(at, level);
+                at = level;
+                expect(card().textContent).toContain(`Enhance your +${level} to +7`);
+                neverSays('no longer', 'Next: buy', 'Not clear');
+            }
+            await new Promise((resolve) => setTimeout(resolve, 0));
+            expect(saved() - before).toBe(writes);
+            attempt(at, 7);
+            says('Reached');
+        });
+
+        test('a followed copy that leaves with no level gained is gone', () => {
+            own(TARGET, 1);
+            lockLower(true);
+            attempt(4, 3);
+            attempt(3, null);
+            says('which you no longer have');
+        });
+
+        test('a base enhanced first still records the craft and goes on to enhance', () => {
+            game.prices[BASE + ':8'] = { ask: 30 * M, bid: 26 * M };
+            own(BASE, 8);
+            setRoutePin(TARGET, 7, 'craft', { owned: true, level: 8, enhance: true });
+            drop(BASE);
+            own(BASE, 10);
+            changed();
+            notMade();
+            drop(BASE);
+            own(TARGET, 2);
+            changed();
+            made();
+            says('Enhance your +2 to +7', 'Next: enhance your +2');
+        });
+
         test('a route row keeps the keyboard across a redraw, and the answered lock is a copy', () => {
             lockOwn();
             row('ownCraft').focus();

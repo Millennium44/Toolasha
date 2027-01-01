@@ -8,7 +8,7 @@
  * `lock: {route, owned, level, crafted, enhance, had, base, seen, made}` beside `route`/`craft` on a target. `had` is
  * the copies of the target held at the lock, by level, listed ones included; `base` those of the recipe's base at
  * `level`; `seen` that a base bought for the lock has been held; `made` the level the craft was seen to land on;
- * `claimed` how many arrivals are another card's craft.
+ * `claimed` how many arrivals are another card's craft; `got` the level a bought lower copy arrived at.
  *
  * A build without locks keeps `lock` and never clears it, so `craft` carries the mark that ties it to its pin:
  * `'locked'` on a craft (truthy, so such a build reads plain Craft) and `false` on a lower copy or the Enhance row.
@@ -107,7 +107,9 @@ export function writePin(target, route, from, baseHrid) {
     delete target.lock;
     if (route === 'enhance') target.lock = { route };
     else if (from && (route === 'craft' || route === 'lower')) {
-        const base = route === 'craft' && baseHrid ? { base: copiesHeld(baseHrid, from.level, true) } : {};
+        // A base to be enhanced first changes level, so all of its copies are counted
+        const base =
+            route === 'craft' && baseHrid ? { base: copiesHeld(baseHrid, from.enhance ? null : from.level, true) } : {};
         target.lock = { route, had: levelCounts(target.itemHrid), ...base, ...from };
     }
     if (route && route !== 'enhance') target.route = route;
@@ -120,13 +122,17 @@ export function writePin(target, route, from, baseHrid) {
 
 /*
  * What "arrived" and "made" mean, for every card. Held at the lock: `had`, copies of the target by level, and `base`,
- * those of the recipe's base at the locked level. Held now: the same, listed copies included.
+ * those of the recipe's base at the locked level (at every level when it is enhanced first). Held now: the same, listed copies included.
  * - Arrived: a level holds more than in `had` AND there are more copies in all, beyond those other cards claimed.
  *   A level gained with no more copies is a copy enhanced (or one sold and one got): not an arrival.
  * - Made: arrived AND the base lost (a held one fewer; a bought one seen, then gone). Recorded, and it stays.
  * - Unclear: arrived with the base not lost, or a level gained and the base lost with no more copies. It is said, the
  *   steps stay, and nothing is recorded.
- * `had` follows the copies down when there are fewer in all, so a spare sold earlier does not hide a later craft.
+ * `had` follows the copies down when there are fewer in all, so a spare sold earlier does not hide a later craft. That
+ * is kept in memory only (copies used as protection would write on every attempt) and saved with the next change.
+ *
+ * A lower copy once in hand (`ownCopy`) is followed by what is held against `had`: gone only when no level gained one.
+ * Nothing of that is written, so an enhancing run writes nothing.
  */
 const total = (counts) => Object.values(counts).reduce((sum, count) => sum + count, 0);
 
@@ -146,13 +152,31 @@ function gains(lock, itemHrid) {
     return { levels, moved: moved > claimed, arrived: levels.length > 0 && more > claimed, more, now };
 }
 
+/** Copies of a craft lock's base, as `lock.base` counts them */
+const baseCount = (lock, baseHrid) => copiesHeld(baseHrid, lock.enhance ? null : lock.level, true);
+
+/**
+ * The level now of the lower copy a lock is run on: the one locked, or the one since bought. A level gained as that
+ * one lost a copy is the same copy, enhanced or failed.
+ * @param {Object|null} lock - As stored
+ * @param {string} itemHrid - The piece
+ * @returns {number|null|undefined} Null when it is gone, undefined when none has been in hand
+ */
+function ownCopy(lock, itemHrid) {
+    if (lock?.route !== 'lower' || !(lock.owned || lock.got !== undefined)) return undefined;
+    const at = lock.got ?? lock.level;
+    const { levels, now } = gains(lock, itemHrid);
+    if (now[at] && now[at] >= (lock.had?.[at] || 0)) return at;
+    if (levels.length) return Math.max(...levels);
+    return now[at] ? at : null;
+}
+
 /** The level a locked craft is seen to have landed on (`made`), or one that is only `unclear` */
 function craftEvidence(target, baseHrid) {
     const { lock } = target;
     const { levels, moved, arrived } = gains(lock, target.itemHrid);
     const below = levels.filter((level) => level < (target.enhancementLevel || 0));
-    // A base enhanced before the craft changes level by itself, so its going says nothing
-    const base = baseHrid && !lock.enhance && lock.base !== undefined ? copiesHeld(baseHrid, lock.level, true) : null;
+    const base = baseHrid && lock.base !== undefined ? baseCount(lock, baseHrid) : null;
     const lost = base !== null && (lock.owned ? base < lock.base : Boolean(lock.seen) && base <= lock.base);
     const level = below.length ? Math.max(...below) : null;
     if (level === null) return { made: null, unclear: null };
@@ -177,23 +201,27 @@ export function observeLocks(targets, baseHridOf) {
     let changed = false;
     for (const target of locked) {
         const { lock } = target;
-        const { now, more } = gains(lock, target.itemHrid);
-        if (total(now) < total(lock.had)) {
+        if (lock.route === 'lower') {
+            // Once, when the copy to buy arrives: from then on it is followed like one locked in hand
+            const { arrived, levels, now } = gains(lock, target.itemHrid);
+            const bought = levels.filter((level) => level >= lock.level);
+            if (lock.owned || lock.got !== undefined || !arrived || !bought.length) continue;
+            lock.got = Math.min(...bought);
             lock.had = now;
             changed = true;
+            continue;
         }
-        // A claimed copy that has since gone is no longer counted against the next arrival
-        if (lock.claimed > more) {
-            lock.claimed = more;
-            changed = true;
-        }
+        // Not a change to save by itself; see the rules above
+        const { now, more } = gains(lock, target.itemHrid);
+        if (total(now) < total(lock.had)) lock.had = now;
+        if (lock.claimed > more) lock.claimed = more;
     }
     const crafts = locked.filter((target) => target.lock.route === 'craft');
     for (const target of crafts) {
         const { lock } = target;
         const baseHrid = baseHridOf(target.itemHrid);
         if (lock.made !== undefined || !baseHrid) continue;
-        if (!lock.owned && !lock.seen && copiesHeld(baseHrid, lock.level, true) > lock.base) {
+        if (!lock.owned && !lock.seen && baseCount(lock, baseHrid) > lock.base) {
             lock.seen = true;
             changed = true;
         }
@@ -205,9 +233,9 @@ export function observeLocks(targets, baseHridOf) {
             if (other === target || other.itemHrid !== target.itemHrid || other.lock.made !== undefined) continue;
             // By count, not level: the claimed copy is enhanced next
             other.lock.claimed = (other.lock.claimed || 0) + 1;
-            if (other.lock.level !== lock.level) continue;
+            if (other.lock.level !== lock.level || other.lock.enhance !== lock.enhance) continue;
             // Only a base counted at that card's lock comes off its count; a bought one was never in it
-            if (other.lock.base > copiesHeld(baseHrid, lock.level, true)) other.lock.base -= 1;
+            if (other.lock.base > baseCount(lock, baseHrid)) other.lock.base -= 1;
             delete other.lock.seen;
         }
     }
@@ -603,6 +631,13 @@ function methodSteps(target, context) {
         } else step(`Enhance your +${from} to +${enhancementLevel}`, false, enhancing(itemHrid, from));
         return steps;
     }
+    // Failing and succeeding only move the copy: nothing is to be bought again
+    const copy = ownCopy(target.lock, itemHrid);
+    if (copy !== undefined && copy !== null) {
+        if (!target.lock.owned) step(`Buy: ${name(itemHrid, target.lock.level)} 1/1`, true);
+        step(`Enhance your +${copy} to +${enhancementLevel}`, false, enhancing(itemHrid, copy));
+        return steps;
+    }
     if (route === 'buy') {
         single(itemHrid, enhancementLevel);
     } else if (route === 'mirror' && target.mirrorBuild) {
@@ -723,10 +758,9 @@ export function lockInForce(lock, itemHrid, target) {
         const level = bestUsable(itemHrid, target);
         return level === null ? null : { route: 'lower', owned: true, level };
     }
-    if (lock?.route !== 'lower' || lock.owned) return lock;
-    const { arrived, levels } = gains(lock, itemHrid);
-    const bought = arrived ? levels.filter((level) => level >= lock.level && level < target) : [];
-    return bought.length ? { ...lock, owned: true, level: Math.min(...bought) } : lock;
+    const copy = ownCopy(lock, itemHrid);
+    if (copy === undefined) return lock;
+    return { ...lock, owned: true, level: copy ?? lock.got ?? lock.level };
 }
 
 /**
@@ -824,7 +858,7 @@ export function cleanLock(lock) {
     for (const key of ['crafted', 'enhance', 'seen']) {
         if (typeof lock[key] === 'boolean') clean[key] = lock[key];
     }
-    for (const key of ['base', 'made', 'claimed']) {
+    for (const key of ['base', 'made', 'claimed', 'got']) {
         if (Number.isFinite(lock[key])) clean[key] = lock[key];
     }
     if (lock.had && typeof lock.had === 'object') {
