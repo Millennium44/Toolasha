@@ -5591,7 +5591,7 @@ function advisorRouteComparison(candidate, gameData, isSelf) {
  *   caller counts it no cheaper than that sale. `passedOver` holds the cheaper alternatives not chosen because the player's own
  *   copies make them unclear to shop for or open
  */
-export function lowerStartRoutes({ itemHrid, level, worn = [], keep = false }, gameData) {
+export function lowerStartRoutes({ itemHrid, level, worn = [], keep = false, lock = null }, gameData) {
     const none = { lower: null, craft: null, ownCraft: null, freshCraft: null, passedOver: [] };
     if (!(level > 0)) return none;
     const candidate = {
@@ -5641,16 +5641,43 @@ export function lowerStartRoutes({ itemHrid, level, worn = [], keep = false }, g
     });
     const named = [...craftOver, ...lowerOver].filter((route) => route.eligibility?.status !== 'blocked');
     const fresh = named.find((route) => route.baseAcquisition === 'craft');
+    const lowerQuote = (route, reason) => ({
+        byHand: reason,
+        gross: route.gross,
+        finish: route.finish,
+        fromLevel: route.fromLevel,
+        owned: route.baseAcquisition === 'owned',
+        copy: spent(route),
+        floor: route.heldFloor || null,
+    });
+    // The one start a card is locked to, whether or not it still wins: a bought copy is asked for at the locked
+    // level only, so a cheaper level elsewhere on the market cannot stand in for it
+    const lockedQuote = () => {
+        if (!lock) return null;
+        const listed = services.listed || services.buy;
+        const at = { ...services, listed: (hrid, atLevel) => (atLevel === lock.level ? listed(hrid, atLevel) : null) };
+        const lowerLock = lock.route === 'lower';
+        const routes = lowerLock
+            ? lowerCopyRoutes(context, at)
+            : context.recipe && !context.recipe.retainAllEnhancement
+              ? craftAcquisitionRoutes(context, at)
+              : [];
+        const levelOf = (route) => (lowerLock ? route.fromLevel : route.upgradeBaseLevel);
+        const owned = routes.filter((route) => route.baseAcquisition === 'owned');
+        let match = owned.find((route) => levelOf(route) === lock.level);
+        // A copy being enhanced changes level: it is still the copy the lower route is run on
+        if (!match && lowerLock && lock.owned) match = [...owned].sort((a, b) => levelOf(b) - levelOf(a))[0];
+        if (!match && !lock.owned) {
+            const from = lock.crafted ? 'craft' : 'buy';
+            match = routes.find((route) => route.baseAcquisition === from && levelOf(route) === lock.level);
+        }
+        if (!match) return null;
+        const reason = byHand(match, shopping([match]));
+        return lowerLock ? lowerQuote(match, reason) : craftQuote(match, reason);
+    };
     return {
-        lower: lower && {
-            byHand: byHand(lower),
-            gross: lower.gross,
-            finish: lower.finish,
-            fromLevel: lower.fromLevel,
-            owned: lower.baseAcquisition === 'owned',
-            copy: spent(lower),
-            floor: lower.heldFloor || null,
-        },
+        locked: lockedQuote(),
+        lower: lower && lowerQuote(lower, byHand(lower)),
         craft: craft && craftQuote(craft, byHand(craft)),
         ownCraft: own && craftQuote(own, byHand(own, shopping([own]))),
         freshCraft: fresh ? craftQuote(fresh, passedOverReason(fresh)) : null,

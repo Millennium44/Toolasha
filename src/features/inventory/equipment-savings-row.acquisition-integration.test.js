@@ -250,6 +250,7 @@ const {
     setRoutePin,
     setNoSell,
     resetEquipmentSavings,
+    savingsTargets,
 } = await import('./equipment-savings-row.js');
 
 beforeEach(() => {
@@ -370,6 +371,10 @@ vi.mock('../combat-sim/combat-sim-runner.js', () => ({
 }));
 vi.mock('../../utils/item-navigation.js', async (importOriginal) => ({
     ...(await importOriginal()),
+    navigateToAction: (actionHrid) => {
+        game.actionOpens?.push(actionHrid);
+        return true;
+    },
     navigateToEnhanceItem: (hash) => {
         game.enhanceOpens.push(hash);
         return true;
@@ -507,7 +512,7 @@ async function clickBill() {
     equipmentSavingsPanel.show();
     expect(text()).not.toContain(FAILED);
     [...equipmentSavingsPanel.panel.querySelectorAll('button')]
-        .find((el) => el.textContent === 'Missing Mats Marketplace')
+        .find((el) => /^(Missing Mats Marketplace|Next: buy )/.test(el.textContent))
         .click();
     await vi.waitFor(() => expect(game.bills).toHaveLength(1));
     return game.bills[0];
@@ -1671,18 +1676,19 @@ describe('routes that start from another copy', () => {
         ]);
     });
 
-    test('the chip steps through the new route and the setting prefers it', () => {
+    test('the chip and the rows lock the new route, and the setting prefers it', () => {
         game.prices[TARGET + ':4'] = { ask: 60 * M, bid: 50 * M };
         game.enhanceStep = 90 * M;
         game.routePreference = 'enhance';
         expect(watch()).toMatchObject({ route: 'lower', pin: null });
         game.routePreference = 'auto';
         press('Auto: Buy');
-        press('Pinned: Buy');
-        // Too low for a Mirror build, so the lower copy is next
-        press('Pinned: Mirror');
+        expect(watch()).toMatchObject({ pin: 'buy' });
+        press('Locked: Buy');
+        expect(watch().pin).toBeNull();
+        card().querySelector('[data-route-row="lower"]').click();
         expect(watch()).toMatchObject({ route: 'lower', pin: 'lower' });
-        press('Pinned: Enhance a lower copy');
+        press('Locked: Buy +4, enhance');
         expect(watch().pin).toBeNull();
     });
 
@@ -1828,5 +1834,119 @@ describe('routes that start from another copy', () => {
         delete window.Toolasha.Sim;
         expect(watch().route).toBe('buy');
         expect(Object.keys(rows(watch()))).toEqual(['buy', 'mirror']);
+    });
+
+    describe('locking a method', () => {
+        const chip = () => card().querySelector('[data-target-route]');
+        const row = (id) => card().querySelector(`[data-route-row="${id}"]`);
+        const steps = () => card().querySelector('[data-route-steps]');
+        const next = () => [...steps().querySelectorAll('button')].find((el) => el.textContent.startsWith('Next:'));
+        const stored = () => savingsTargets()[0];
+        const drop = (itemHrid) => (game.inventory = game.inventory.filter((item) => item.itemHrid !== itemHrid));
+        // A bought +8 wins; the held +10 is listed beside it
+        const ownAndBought = () => {
+            own(BASE, 10);
+            game.prices[BASE + ':10'] = { ask: 60 * M, bid: 26 * M };
+            game.prices[BASE + ':8'] = { ask: M, bid: M };
+        };
+        const lockOwn = () => {
+            ownAndBought();
+            row('ownCraft').click();
+        };
+
+        test('pressing a row locks that copy, and pressing it again goes back to Auto', () => {
+            lockOwn();
+            expect(stored()).toMatchObject({
+                route: 'craft',
+                craft: true,
+                lock: { route: 'craft', owned: true, level: 10, had: 0 },
+            });
+            expect(watch()).toMatchObject({ route: 'craft', cost: 20 * M, upgradeBaseLevel: 10 });
+            expect(chip().textContent).toBe('Locked: Craft from your +10');
+            expect(row('ownCraft').getAttribute('aria-pressed')).toBe('true');
+
+            row('ownCraft').click();
+            expect(stored().lock).toBeUndefined();
+            expect(stored().route).toBeUndefined();
+            expect(chip().textContent).toBe('Auto: Craft');
+        });
+
+        test('a bought copy stays at the locked level when another gets cheaper', () => {
+            ownAndBought();
+            row('craft').click();
+            game.prices[BASE + ':8'] = { ask: 500 * M, bid: M };
+            game.prices[BASE + ':9'] = { ask: M, bid: M };
+            expect(watch()).toMatchObject({ pin: 'craft', inForce: true, upgradeBaseLevel: 8 });
+        });
+
+        test('a held copy that is gone is said, and the lock stays', () => {
+            lockOwn();
+            drop(BASE);
+            expect(watch()).toMatchObject({ pin: 'craft', inForce: false });
+            expect(card().textContent).toContain('needs your Plain Spear +10, which you no longer have');
+            expect(chip().textContent).toBe('Locked: Craft from your +10');
+            expect(steps()).toBeNull();
+            expect(stored().lock).toMatchObject({ level: 10 });
+        });
+
+        test('once the craft is made the card moves to enhancing what landed', () => {
+            lockOwn();
+            drop(BASE);
+            own(TARGET, 2);
+            expect(watch()).toMatchObject({ craftMade: true, route: 'lower' });
+            expect(steps().textContent).toContain('Craft: made');
+            next().click();
+            expect(game.enhanceOpens).toHaveLength(1);
+        });
+
+        test('the steps open the shopping while short, then the craft, naming a loadout on the copy', () => {
+            game.actionOpens = [];
+            let held = 0;
+            window.Toolasha.Actions.missingMaterialsButton.billShortfall = ({ items }) =>
+                items.map((item) => ({ ...item, available: held, onOrder: 3 }));
+            window.Toolasha.Combat = {
+                loadoutSnapshot: {
+                    getAllSnapshots: () => [{ name: 'Range', equipment: [{ itemHrid: BASE, enhancementLevel: 10 }] }],
+                },
+            };
+            lockOwn();
+            expect(steps().textContent).toContain('Shard 0/20 (3 ordered)');
+            next().click();
+            expect(game.bills.at(-1)[2].upgradeBaseAcquisition).toMatchObject({ kind: 'owned', startLevel: 10 });
+            expect(game.actionOpens).toEqual([]);
+
+            held = 20;
+            equipmentSavingsPanel.render();
+            expect(steps().textContent).toContain('Used by your Range loadout.');
+            next().click();
+            expect(game.actionOpens).toEqual(['/actions/refine']);
+        });
+
+        test('pressing Missing Mats on an Auto card locks what it was showing', async () => {
+            game.prices[BASE + ':10'] = { ask: 100 * M, bid: 90 * M };
+            await clickBill();
+            expect(stored().lock).toMatchObject({ route: 'craft', owned: false, level: 10 });
+            expect(equipmentSavingsPanel.panel.querySelector('[data-target-route]').textContent).toBe(
+                'Locked: Craft from a +10'
+            );
+            chip().click();
+            expect(stored().lock).toBeUndefined();
+        });
+
+        test.each([
+            // An older build changes `route`/`craft` and leaves `lock` as it was
+            ['re-pinned to Buy', { route: 'buy' }, 'buy'],
+            ['unpinned', {}, null],
+            ['left on the locked route', { route: 'craft', craft: true }, 'craft'],
+        ])('a stored lock read back %s counts only with its own pin', async (_label, pins, pin) => {
+            ownAndBought();
+            const lock = { route: 'craft', owned: true, level: 10, had: 0 };
+            resetEquipmentSavings();
+            game.stored = { targets: { [`${TARGET}::6`]: { itemHrid: TARGET, enhancementLevel: 6, ...pins, lock } } };
+            for (const handler of game.gameListeners.character_initialized) handler();
+            const read = () => watchedTargets().find((target) => target.enhancementLevel === 6);
+            await vi.waitFor(() => expect(read()).toBeTruthy());
+            expect(read()).toMatchObject({ pin, lock: pin === 'craft' ? lock : null });
+        });
     });
 });

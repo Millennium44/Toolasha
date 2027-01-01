@@ -99,7 +99,8 @@ import {
     ROW_COLORS,
 } from '../../utils/overlay-format.js';
 import { navigateToMarketplace } from '../../utils/marketplace-tabs.js';
-import { navigateToEnhanceItem } from '../../utils/item-navigation.js';
+import { navigateToAction, navigateToEnhanceItem } from '../../utils/item-navigation.js';
+import { loadoutGear } from '../market/bulk-sell-holds.js';
 import { buildItemHash } from '../../utils/item-hash.js';
 import { upgradeLandingText } from '../../utils/upgrade-enhancement.js';
 import { describeEnhancementSource, enhancementParamsFor } from '../enhancement/enhancement-params-source.js';
@@ -127,6 +128,7 @@ import {
     craftingPlanCalculator,
     missingMaterialsButton,
     upgradeAdvisorModule,
+    loadoutSnapshot,
 } from '../../utils/bundle-bridge.js';
 import {
     upgradeCost,
@@ -511,7 +513,7 @@ function listStamp() {
     const targets = Object.entries(state.targets).map(
         ([key, target]) =>
             `${key}:${target.enhancementLevel || 0}:${target.noSell ?? ''}:${target.craft ?? ''}:` +
-            `${target.mode ?? ''}:${target.route ?? ''}:${target.quotedCost ?? ''}`
+            `${target.mode ?? ''}:${target.route ?? ''}:${target.quotedCost ?? ''}:${JSON.stringify(target.lock ?? '')}`
     );
     const abilities = abilityGoals().map((goal) => `${goal.abilityHrid}:${goal.targetLevel}:${goal.cost ?? ''}`);
     const houses = houseGoals().map((goal) => `${goal.houseRoomHrid}:${goal.targetLevel}:${goal.cost ?? ''}`);
@@ -707,8 +709,13 @@ function foldLadderRoutes(targets) {
 }
 
 /**
- * The route a target is pinned to, if any: one of {@link PINNABLE_ROUTES}. Null is Auto, and so is a name this
- * build does not know.
+ * The route a target is pinned to, if any: one of {@link PINNABLE_ROUTES} or `enhance`. Null is Auto, and so is a
+ * name this build does not know.
+ *
+ * `lock` says exactly which method of that route: `{route, owned, level, crafted, enhance, had}`, the copy it starts
+ * from and how many of the target were held then. It counts only while its `route` agrees with the two older fields,
+ * so a pin changed by a build that does not know it wins over a leftover `lock`. A lock on the Enhance row lives
+ * in `lock` alone, since every build drops a stored `route: 'enhance'`; an older build reads it as Auto.
  *
  * Stored in two fields so an older build keeps working. `craft: true` is the old Crafting switch and
  * is written for a craft pin; `route` carries the others (which an older build ignores, reading
@@ -726,19 +733,55 @@ function routePinOf(target) {
     const route = PINNABLE_ROUTES.includes(target.route) ? target.route : null;
     if (target.craft) return 'craft';
     if (route === 'craft') return 'buy';
+    if (!route && target.lock?.route === 'enhance') return 'enhance';
     return route;
+}
+
+/**
+ * The method detail of a stored pin, or null when it has none that agrees with the pin.
+ * @param {Object|undefined} target - A stored target
+ * @returns {Object|null}
+ */
+function lockOf(target) {
+    const lock = target?.lock;
+    const pin = routePinOf(target);
+    return lock && (pin === 'craft' || pin === 'lower') && lock.route === pin && Number.isFinite(lock.level)
+        ? lock
+        : null;
+}
+
+/**
+ * @param {string} itemHrid - The piece
+ * @param {number|null} [level] - Only copies at this level
+ * @returns {number} Copies in hand: bag and worn, not listed
+ */
+function copiesHeld(itemHrid, level = null) {
+    let count = 0;
+    for (const item of dataManager.getInventory?.() || []) {
+        if (item.itemHrid !== itemHrid || item.count === 0 || item.itemLocationHrid === LISTED_LOCATION) continue;
+        if (level !== null && (item.enhancementLevel || 0) !== level) continue;
+        count += item.count ?? 1;
+    }
+    return count;
 }
 
 /**
  * Pin a target to one of {@link PINNABLE_ROUTES}, or back to Auto. Never touches `mode`.
  * @param {string} itemHrid - The target
  * @param {number} enhancementLevel - Which enhancement of it
- * @param {string|null} route - 'buy', 'craft', 'mirror', 'lower', or null for Auto
+ * @param {string|null} route - 'buy', 'craft', 'mirror', 'lower', 'enhance', or null for Auto
+ * @param {{owned: boolean, level: number, crafted?: boolean, enhance?: boolean}|null} [from] - The starting copy of
+ *   a craft or lower-copy lock
  */
-export function setRoutePin(itemHrid, enhancementLevel = 0, route = null) {
+export function setRoutePin(itemHrid, enhancementLevel = 0, route = null, from = null) {
     const target = state.targets[targetKey(itemHrid, enhancementLevel)];
     if (!target) return;
 
+    delete target.lock;
+    if (route === 'enhance') target.lock = { route };
+    else if (from && (route === 'craft' || route === 'lower')) {
+        target.lock = { route, ...from, had: copiesHeld(itemHrid) };
+    }
     if (PINNABLE_ROUTES.includes(route)) target.route = route;
     else delete target.route;
     // The old Crafting switch, kept in step so a rollback sees a craft pin as Crafting and the rest as Buying
@@ -789,22 +832,10 @@ export function clearAllRoutePins() {
         if (!target || routePinOf(target) === null) continue;
         delete target.route;
         delete target.craft;
+        delete target.lock;
         changed = true;
     }
     if (changed) persist();
-}
-
-/**
- * Step the chip: Auto, then each route offered on the card in turn, then Auto again.
- * @param {string} itemHrid - The target
- * @param {number} enhancementLevel - Which enhancement of it
- * @param {Array<string>} offered - The route ids the card lists
- */
-export function cycleRoutePin(itemHrid, enhancementLevel = 0, offered = []) {
-    const order = [null, ...PINNABLE_ROUTES.filter((id) => offered.includes(id))];
-    const at = order.indexOf(routePin(itemHrid, enhancementLevel));
-    // A pin to a route the card no longer lists starts the cycle over
-    setRoutePin(itemHrid, enhancementLevel, order[(at + 1) % order.length]);
 }
 
 /**
@@ -2583,16 +2614,16 @@ function mirrorBuildRouteBody(itemHrid, level, { worn = null, noSell = false } =
  * @returns {{lower: Object|null, craft: Object|null, freshCraft: Object|null, passedOver: Array<Object>}} From its
  *   `lowerStartRoutes`
  */
-function lowerStartsOf(itemHrid, level, worn, keep) {
+function lowerStartsOf(itemHrid, level, worn, keep, lock = null) {
     const none = { lower: null, craft: null, ownCraft: null, freshCraft: null, passedOver: [] };
     const quote = level > 0 ? upgradeAdvisorModule()?.lowerStartRoutes : null;
     if (!quote) return none;
-    return oncePerPass(`starts:${itemHrid}:${level}:${keep}`, () =>
+    return oncePerPass(`starts:${itemHrid}:${level}:${keep}:${lock ? JSON.stringify(lock) : ''}`, () =>
         partSpan('lowerStarts', () => {
             try {
                 const data = dataManager.getInitClientData?.();
                 const pieces = [worn, worn?.alsoDisplaced].filter(Boolean);
-                return data ? quote({ itemHrid, level, worn: pieces, keep }, data) : none;
+                return data ? quote({ itemHrid, level, worn: pieces, keep, ...(lock ? { lock } : {}) }, data) : none;
             } catch (error) {
                 console.error('[EquipmentSavings] Pricing a route from a lower copy failed:', error);
                 return none;
@@ -2637,7 +2668,13 @@ function countsAverage(target) {
 function costOf(
     itemHrid,
     enhancementLevel,
-    { mirror: allowMirror = true, pin: routePinned = null, ladder: ladderPinned = false, preference = 'auto' } = {}
+    {
+        mirror: allowMirror = true,
+        pin: routePinned = null,
+        lock: lockedTo = null,
+        ladder: ladderPinned = false,
+        preference = 'auto',
+    } = {}
 ) {
     let base = conventionalCost(itemHrid, enhancementLevel);
     const worn = wornRivalOf(itemHrid);
@@ -2674,6 +2711,35 @@ function costOf(
         const outputs = recipeFor(itemHrid)?.outputCount || 1;
         return heldCopyPremium(Math.max(0, ...lower) / outputs, option.baseCost / outputs);
     };
+    // A craft that was made: one more of the target is in hand than when the lock was set, so what is left is the
+    // enhancing of it
+    const made = lockedTo?.route === 'craft' && lockedTo.had >= 0 && copiesHeld(itemHrid) > lockedTo.had;
+    const heldTarget = made ? highestOwnedLevel(itemHrid) : null;
+    // A lower-copy lock whose copy has been bought since is run on the copy held
+    const lock = made
+        ? { route: 'lower', owned: true, level: heldTarget }
+        : lockedTo?.route === 'lower' && !lockedTo.owned && copiesHeld(itemHrid) > lockedTo.had
+          ? { ...lockedTo, owned: true }
+          : lockedTo;
+    let craftMissed = false;
+    // The recipe's own base alternatives a craft lock allows: the copy held first, else got the way it was locked
+    const lockedAlternatives = (options) => {
+        if (lock?.route !== 'craft') return options;
+        const held = options.filter((option) => {
+            const got = option.upgradeBaseAcquisition;
+            return got?.kind.startsWith('owned') && (lock.enhance || got.startLevel === lock.level);
+        });
+        if (held.length) return held;
+        const bought = lock.owned
+            ? []
+            : options.filter((option) => {
+                  const got = option.upgradeBaseAcquisition;
+                  return got && !got.kind.startsWith('owned') && got.startLevel === lock.level;
+              });
+        if (bought.length) return bought;
+        craftMissed = true;
+        return options;
+    };
     const chooseCraft = (materials, requireAvailable = false) => {
         if (!materials) return null;
         const options = materials.alternatives.map((option) => {
@@ -2690,14 +2756,23 @@ function costOf(
             const counted = real === null ? null : real + premiumOf(option, materials.alternatives);
             return { ...option, cash, real, counted, sold, wornConsumed: Boolean(usesWorn) };
         });
-        return chooseCraftAcquisition(options, requireAvailable);
+        return chooseCraftAcquisition(lockedAlternatives(options), requireAvailable);
     };
 
     const rows = [];
     const add = (id, cash, real, extra = {}) =>
-        rows.push({ id, label: ROUTE_LABELS[id], cash, real, priced: cash !== null && real !== null, ...extra });
+        rows.push({
+            id,
+            label: ROUTE_LABELS[id],
+            cash,
+            real,
+            priced: cash !== null && real !== null,
+            method: { route: id },
+            ...extra,
+        });
     // The routes that start from another copy: their outlay is the upgrade tables' own, and the trade-in this card's
-    const start = { ...lowerStartsOf(itemHrid, enhancementLevel, worn, noSell) };
+    const wanted = lock ? { route: lock.route, owned: lock.owned, level: lock.level, crafted: lock.crafted } : null;
+    const start = { ...lowerStartsOf(itemHrid, enhancementLevel, worn, noSell, wanted) };
     const addStart = (id, quote, extra) => {
         const copy = quote.copy && { itemHrid: quote.copy.itemHrid, level: quote.copy.level };
         const wornUsed = Boolean(quote.copy?.taken);
@@ -2717,38 +2792,45 @@ function costOf(
             ...extra,
         });
     };
-    const addLower = () =>
-        addStart('lower', start.lower, {
-            label: `${start.lower.owned ? 'Your' : 'Buy'} +${start.lower.fromLevel}, enhance`,
+    const addLower = (id = 'lower', quote = start.lower) =>
+        addStart(id, quote, {
+            label: `${quote.owned ? 'Your' : 'Buy'} +${quote.fromLevel}, enhance`,
+            method: { route: 'lower', from: { owned: quote.owned, level: quote.fromLevel } },
         });
     const craftLabel = ({ crafted, owned, baseLevel, landing }) =>
         `Craft ${crafted ? 'both ' : ''}from ${owned ? 'your ' : ''}+${baseLevel}${landing.finish > 0 ? ', enhance' : ''}`;
-    const addLandingCraft = () => {
-        addStart('craft', start.craft, {
-            label: craftLabel(start.craft),
+    const addCraftFrom = (id, quote) =>
+        addStart(id, quote, {
+            label: craftLabel(quote),
+            method: {
+                route: 'craft',
+                from: { owned: quote.owned, level: quote.baseLevel, crafted: Boolean(quote.crafted) },
+            },
             recipe: recipeFor(itemHrid),
-            eligibility: start.craft.eligibility,
+            eligibility: quote.eligibility,
             alternatives: [],
-            upgradeBaseLevel: start.craft.baseLevel,
-            inputCosts: start.craft.inputCosts,
-            baseCost: start.craft.landing.basePrice ?? 0,
+            upgradeBaseLevel: quote.baseLevel,
+            inputCosts: quote.inputCosts,
+            baseCost: quote.landing.basePrice ?? 0,
             upgradeBaseAcquisition: withInputCrafts(
                 {
-                    kind: start.craft.crafted ? 'craft' : start.craft.owned ? 'owned' : 'buy',
-                    itemHrid: start.craft.baseHrid,
-                    startLevel: start.craft.baseLevel,
-                    targetLevel: start.craft.baseLevel,
-                    ...(start.craft.baseCrafts ? { baseCrafts: start.craft.baseCrafts } : {}),
-                    ...((start.craft.crafted || start.craft.inputCrafts) && start.craft.landing.finish > 0
+                    kind: quote.crafted ? 'craft' : quote.owned ? 'owned' : 'buy',
+                    itemHrid: quote.baseHrid,
+                    startLevel: quote.baseLevel,
+                    targetLevel: quote.baseLevel,
+                    ...(quote.baseCrafts ? { baseCrafts: quote.baseCrafts } : {}),
+                    ...((quote.crafted || quote.inputCrafts) && quote.landing.finish > 0
                         ? { enhanceTo: enhancementLevel }
                         : {}),
-                    ...(start.craft.owned ? { sourceLocation: start.craft.copy?.location || BAG_LOCATION } : {}),
+                    ...(quote.owned ? { sourceLocation: quote.copy?.location || BAG_LOCATION } : {}),
                 },
-                start.craft.inputCrafts
+                quote.inputCrafts
             ),
         });
-        if (start.ownCraft) addStart(OWN_CRAFT_ROW, start.ownCraft, { label: craftLabel(start.ownCraft) });
-        if (start.freshCraft) addStart(FRESH_CRAFT_ROW, start.freshCraft, { label: craftLabel(start.freshCraft) });
+    const addLandingCraft = () => {
+        addCraftFrom('craft', start.craft);
+        if (start.ownCraft) addCraftFrom(OWN_CRAFT_ROW, start.ownCraft);
+        if (start.freshCraft) addCraftFrom(FRESH_CRAFT_ROW, start.freshCraft);
     };
 
     let eligible;
@@ -2838,7 +2920,21 @@ function costOf(
             }
             if (materials === null) add('craft', null, null, { eligibility, alternatives });
             else {
+                const got = craft.upgradeBaseAcquisition;
                 add('craft', craft.cash, craft.real, {
+                    method: {
+                        route: 'craft',
+                        ...(got
+                            ? {
+                                  from: {
+                                      owned: got.kind.startsWith('owned'),
+                                      level: got.startLevel,
+                                      crafted: got.kind === 'craft' || Boolean(got.baseCrafts),
+                                      enhance: got.kind.endsWith('-enhance'),
+                                  },
+                              }
+                            : {}),
+                    },
                     counted: craft.counted,
                     recipe,
                     upgradeBaseLevel: craft.upgradeBaseLevel,
@@ -2864,32 +2960,81 @@ function costOf(
 
     // The pin: on a piece nobody sells it is the ladder switch (`mode`) first, and a route's where the card has a
     // route to pin
-    const pinnable = !base.enhancing || rows.some((row) => PINNABLE_ROUTES.includes(row.id));
+    const pinnable =
+        !base.enhancing || routePinned === 'enhance' || rows.some((row) => PINNABLE_ROUTES.includes(row.id));
     const pin = base.enhancing && ladderPinned ? 'ladder' : pinnable ? routePinned : null;
+
+    // The row a lock on a starting copy stands on: one listed already, or the locked start added beside them
+    let standing = pin;
+    let lockMissed = false;
+    if (lock && pin === routePinned) {
+        const sameFrom = (row) =>
+            row.method.route === lock.route &&
+            row.method.from?.level === lock.level &&
+            row.method.from.owned === lock.owned &&
+            Boolean(row.method.from.crafted) === Boolean(lock.crafted);
+        let row = rows.find(sameFrom);
+        const quote = start.locked;
+        if (!row && quote) {
+            if (lock.route === 'lower') addLower('lockedLower', quote);
+            else addCraftFrom('lockedCraft', quote);
+            row = rows[rows.length - 1];
+        }
+        // An enhancing piece's own run from the held copy is the Enhance row
+        if (!row && lock.route === 'lower' && base.enhancing && base.ownsBase) {
+            row = rows.find((entry) => entry.id === 'enhance');
+        }
+        // A craft the recipe itself makes has no quote of its own: the row is the recipe's, filtered above
+        if (!row && lock.route === 'craft' && !craftMissed) {
+            row = rows.find((entry) => entry.id === 'craft' && !entry.start);
+        }
+        if (row) standing = row.id;
+        else {
+            lockMissed = true;
+            standing = null;
+        }
+    }
 
     // On that same piece, preferring to enhance a lower copy means the cheaper of the runs, whichever row holds it
     const eitherRun = base.enhancing && preference === 'lower';
     const pick = (from, among, prefer) =>
-        selectAcquisitionRoute(from, { pin, preference: prefer, eligible: among, allowMirror });
+        selectAcquisitionRoute(from, { pin: standing, preference: prefer, eligible: among, allowMirror });
     const choose = (from) => {
         const run = eitherRun ? pick(from, ['enhance', 'lower'], 'auto') : null;
         return run?.chosen ? run : pick(from, eligible, eitherRun ? 'auto' : preference);
     };
     // A route no button can follow is counted only when it is pinned or nothing else has a price, as in the tables
-    let picked = choose(rows.filter((row) => !row.byHand || row.id === pin));
+    let picked = choose(rows.filter((row) => (!row.byHand && !row.id.startsWith('locked')) || row.id === standing));
     if (!picked.chosen) picked = choose(rows);
-    const { chosen, pinUnavailable } = picked;
+    const { chosen } = picked;
+    const pinUnavailable = picked.pinUnavailable || lockMissed;
     let pinNote = '';
-    if (pinUnavailable) {
-        const applies = rows.some((row) => row.id === pin && (allowMirror || pin !== 'mirror'));
+    if (pin && lockMissed) {
+        const copy = `${nameOf(lock.route === 'craft' ? recipeFor(itemHrid)?.upgradeItemHrid : itemHrid)} +${lock.level}`;
+        const why =
+            lock.owned &&
+            copiesHeld(lock.route === 'craft' ? recipeFor(itemHrid)?.upgradeItemHrid : itemHrid, lock.level)
+                ? 'cannot be priced right now'
+                : lock.owned
+                  ? `needs your ${copy}, which you no longer have`
+                  : 'cannot be priced right now';
+        pinNote = `${lockLabel(pin, lock)} is locked but ${why}. Counted along ${chosen?.label || 'no route'} meanwhile.`;
+    } else if (pin && pinUnavailable) {
+        const applies = rows.some((row) => row.id === standing && (allowMirror || pin !== 'mirror'));
         pinNote = applies
-            ? `${ROUTE_LABELS[pin]} is pinned but has no price right now, so Auto is used.`
-            : `${ROUTE_LABELS[pin]} is pinned but doesn't apply to this item, so Auto is used.`;
+            ? `${lockLabel(pin, lock)} is locked but has no price right now, so Auto is used.`
+            : `${lockLabel(pin, lock)} is locked but doesn't apply to this item, so Auto is used.`;
+    } else if (pin && chosen && lock?.route === 'lower' && chosen.method.from?.level > lock.level && !made) {
+        pinNote = `Locked on your +${lock.level}; counted from your +${chosen.method.from.level}.`;
     }
+    const held = Boolean(pin && chosen && !pinUnavailable);
 
     const routes = rows.map(
-        ({ id, label, cash, real, priced, estimated, eligibility, alternatives, start: from, byHand }) => ({
+        ({ id, label, cash, real, priced, estimated, eligibility, alternatives, start: from, byHand, method }) => ({
             id,
+            method,
+            // The row that pressing again unlocks: the one in force, or a pinned route that has no price just now
+            locked: Boolean(pin && !made && (held ? chosen.id === id : !lock && standing === id)),
             label,
             cash,
             real,
@@ -2907,7 +3052,7 @@ function costOf(
     const unfollowed = rows
         .filter((row) => row !== chosen && row.byHand && row.real !== null && row.eligibility?.status !== 'blocked')
         .map((row) => ({
-            route: row.id === FRESH_CRAFT_ROW || row.id === OWN_CRAFT_ROW ? 'craft' : row.id,
+            route: row.method.route,
             owned: row.start.owned,
             crafted: Boolean(row.start.crafted),
             enhances: row.start.landing?.finish > 0,
@@ -2922,7 +3067,20 @@ function costOf(
                   .filter((over) => countedCost(over) < countedCost(chosen) - 0.5)
                   .sort((a, b) => a.real - b.real)[0] || null
             : null;
-    const common = { routes, pin, pinNote, passedOver, pinned: Boolean(pin && chosen?.id === pin) };
+    const common = {
+        routes,
+        pin,
+        pinNote,
+        passedOver: lockedTo ? null : passedOver,
+        pinned: held,
+        // The method a buy press on an Auto card locks to
+        method: chosen?.method || null,
+        // The lock is what the card is counted along, so it can walk its steps
+        inForce: held,
+        craftMade: made,
+        lock: lockedTo,
+        byHand: chosen?.byHand || null,
+    };
     if (!chosen) {
         const blockedCraft = rows.some((row) => row.id === 'craft' && row.eligibility?.status === 'blocked');
         return {
@@ -2941,13 +3099,14 @@ function costOf(
         ...common,
         cost: chosen.cash,
         realCost: chosen.real,
-        route: chosen.id,
+        // The extra craft and lower rows are that route from another copy
+        route: chosen.id === 'ladder' || chosen.id === 'enhance' ? chosen.id : chosen.method.route,
         mirrorBuild: build,
         wornConsumed: chosen.id === 'mirror' ? build?.wornConsumed === true : chosen.wornConsumed === true,
     };
-    if (chosen.id === 'ladder') result.mode = 'ladder';
-    else if (chosen.id === 'enhance') result.mode = 'direct';
-    else if (chosen.id === 'craft') {
+    if (result.route === 'ladder') result.mode = 'ladder';
+    else if (result.route === 'enhance') result.mode = 'direct';
+    else if (result.route === 'craft') {
         result.recipe = chosen.recipe || result.recipe;
         result.upgradeBaseLevel = chosen.upgradeBaseLevel || 0;
         result.upgradeBaseAcquisition = chosen.upgradeBaseAcquisition;
@@ -2956,7 +3115,7 @@ function costOf(
         result.gross = chosen.gross;
         result.sold = chosen.sold;
         result.start = chosen.start || null;
-    } else if (chosen.id === 'lower') {
+    } else if (result.route === 'lower') {
         result.start = chosen.start;
         result.mode = 'direct';
         result.upgradeBaseLevel = 0;
@@ -3030,8 +3189,14 @@ function costTarget(key, target, coins, perDay) {
         wornConsumed,
         start,
         passedOver,
+        method,
+        inForce,
+        craftMade,
+        lock,
+        byHand,
     } = costOf(itemHrid, enhancementLevel, {
         pin: routePinOf(target),
+        lock: lockOf(target),
         ladder: target.mode === 'ladder',
         preference: routePreference(),
     });
@@ -3111,6 +3276,11 @@ function costTarget(key, target, coins, perDay) {
         // The route the card is pinned to (null = Auto), and why a pin is not in force
         pin: pin || null,
         pinNote,
+        method: method || null,
+        inForce: Boolean(inForce),
+        craftMade: Boolean(craftMade),
+        lock: lock || null,
+        byHand: byHand || null,
         // The priced build whether or not it won, for the card to name or offer
         mirrorBuild: mirrorBuild || null,
         // The advisor's figure from when the card was added, shown beside the live one
@@ -4016,17 +4186,23 @@ function targetCard(target) {
     // a lone one, so pressing it never makes it vanish and leave the player unsure what it was set to
     const pinnable =
         !target.enhancing ||
-        (target.mode !== 'ladder' && target.routes.some((route) => PINNABLE_ROUTES.includes(route.id)));
+        (target.mode !== 'ladder' &&
+            (target.pin === 'enhance' || target.routes.some((route) => PINNABLE_ROUTES.includes(route.id))));
     if (pinnable && (target.routes.length > 0 || target.pin)) perTarget.appendChild(routeChip(target));
     card.appendChild(perTarget);
 
+    // A locked card walks its method step by step, its one button standing in for the route's own
+    const walking = Boolean(target.pin && target.inForce && target.mode !== 'ladder');
+    const routeButton = (build) => (walking ? null : build());
+    const append = (node) => node && card.appendChild(node);
+
     if (target.route === 'mirror' && target.mirrorBuild) {
         card.appendChild(mirrorLines(target));
-        card.appendChild(mirrorBillButton(target.mirrorBuild));
+        append(routeButton(() => lockOnPress(mirrorBillButton(target.mirrorBuild), target, card)));
     } else if (target.route === 'lower' && target.start) {
         for (const line of startLines(target)) card.appendChild(line);
         if (target.ladder) card.appendChild(ladderLine(target.ladder, target.enhancementLevel));
-        card.appendChild(lowerCopyButton(target));
+        append(routeButton(() => lockOnPress(lowerCopyButton(target), target, card)));
     } else if (target.enhancing && target.route !== 'craft') {
         // The chosen path leads in gold and the other follows in blue, so the
         // two rows swap places rather than the card losing one of them: the
@@ -4061,8 +4237,18 @@ function targetCard(target) {
     } else if (target.route === 'craft' || (target.route === null && target.crafted)) {
         card.appendChild(recipeLines(target));
         if (target.recipe?.actionHrid)
-            card.appendChild(
-                missingMatsButton(target.recipe.actionHrid, target.upgradeBaseLevel || 0, target.upgradeBaseAcquisition)
+            append(
+                routeButton(() =>
+                    lockOnPress(
+                        missingMatsButton(
+                            target.recipe.actionHrid,
+                            target.upgradeBaseLevel || 0,
+                            target.upgradeBaseAcquisition
+                        ),
+                        target,
+                        card
+                    )
+                )
             );
         if (target.enhancing && target.ladder) card.appendChild(ladderLine(target.ladder, target.enhancementLevel));
     } else if (target.ask > 0) {
@@ -4107,6 +4293,7 @@ function targetCard(target) {
     }
 
     // Why a pin is not in force, then every route side by side
+    const table = target.routes.length > 1 ? routeTable(target) : null;
     if (target.pinNote) {
         const note = document.createElement('div');
         note.textContent = target.pinNote;
@@ -4114,7 +4301,8 @@ function targetCard(target) {
         Object.assign(note.style, { color: ROW_COLORS.accent, fontSize: '10px' });
         card.appendChild(note);
     }
-    if (target.routes.length > 1) card.appendChild(routeTable(target));
+    append(table);
+    if (walking) card.appendChild(stepsBlock(target));
     const craftRoute = target.routes.find((route) => route.id === 'craft');
     if (craftRoute?.eligibility) {
         const availability = document.createElement('div');
@@ -4196,9 +4384,14 @@ function appendProgress(card, target) {
  *   did. 0 (the default, and every plain craft) opens the +0 listing as before.
  * @returns {HTMLElement}
  */
-function missingMatsButton(actionHrid, upgradeBaseLevel = 0, upgradeBaseAcquisition = null) {
+function missingMatsButton(
+    actionHrid,
+    upgradeBaseLevel = 0,
+    upgradeBaseAcquisition = null,
+    label = 'Missing Mats Marketplace'
+) {
     const button = document.createElement('button');
-    button.textContent = 'Missing Mats Marketplace';
+    button.textContent = label;
     styleGameButton(button, 'primary', true);
     Object.assign(button.style, { marginTop: '4px', width: '100%', height: 'auto', minHeight: '1.5rem' });
     button.title =
@@ -4286,22 +4479,30 @@ function lowerCopyButton(target) {
             navigateToMarketplace(itemHrid, start.fromLevel);
             return;
         }
-        // The copy may have been sold, worn or enhanced since this card was drawn
-        const copy = (dataManager.getInventory?.() || []).find(
-            (item) =>
-                item.itemHrid === itemHrid &&
-                (item.enhancementLevel || 0) === start.fromLevel &&
-                item.count !== 0 &&
-                item.itemLocationHrid === BAG_LOCATION
-        );
-        const hash =
-            copy &&
-            (copy.hash ||
-                buildItemHash(dataManager.getCurrentCharacterId?.(), BAG_LOCATION, itemHrid, start.fromLevel));
-        if (!copy) button.textContent = `Put your +${start.fromLevel} in the bag first`;
-        else if (!hash || !navigateToEnhanceItem(hash)) button.textContent = 'Could not open Enhancing';
+        openEnhancingOn(button, itemHrid, start.fromLevel);
     });
     return button;
+}
+
+/**
+ * Open Enhancing on a copy in the bag, saying on the button why it did not.
+ * @param {HTMLElement} button - The button pressed
+ * @param {string} itemHrid - The piece
+ * @param {number} level - The copy's level
+ */
+function openEnhancingOn(button, itemHrid, level) {
+    // The copy may have been sold, worn or enhanced since this card was drawn
+    const copy = (dataManager.getInventory?.() || []).find(
+        (item) =>
+            item.itemHrid === itemHrid &&
+            (item.enhancementLevel || 0) === level &&
+            item.count !== 0 &&
+            item.itemLocationHrid === BAG_LOCATION
+    );
+    const hash =
+        copy && (copy.hash || buildItemHash(dataManager.getCurrentCharacterId?.(), BAG_LOCATION, itemHrid, level));
+    if (!copy) button.textContent = `Put your +${level} in the bag first`;
+    else if (!hash || !navigateToEnhanceItem(hash)) button.textContent = 'Could not open Enhancing';
 }
 
 /**
@@ -4314,9 +4515,61 @@ function mirrorInputName(input) {
 }
 
 /**
- * The chip beside the sell and craft switches: Auto, or the route the card is pinned to.
- * Clicking steps through Auto and each route the card lists. A pin that is not in force right now
- * (the route has no price) keeps its label, so the player can see it is still set.
+ * How a locked method reads.
+ * @param {string} pin - The pinned route
+ * @param {Object|null} lock - Its starting copy, if locked to one
+ * @returns {string}
+ */
+function lockLabel(pin, lock) {
+    if (lock?.route !== pin || !Number.isFinite(lock.level)) return ROUTE_LABELS[pin] || pin;
+    if (pin === 'lower') return `${lock.owned ? 'Your' : 'Buy'} +${lock.level}, enhance`;
+    const from =
+        lock.crafted && !lock.owned ? `both from +${lock.level}` : `from ${lock.owned ? 'your' : 'a'} +${lock.level}`;
+    return `Craft ${from}`;
+}
+
+/**
+ * Lock a card to a method from its table, or, given none, back to Auto. The ladder is its own switch (`mode`).
+ * @param {Object} target - A costed target
+ * @param {{route: string, from?: Object}|null} method - The row's method
+ */
+function lockCard(target, method) {
+    const { itemHrid, enhancementLevel } = target;
+    if (method?.route === 'ladder') {
+        setRoutePin(itemHrid, enhancementLevel, null);
+        setLadder(itemHrid, enhancementLevel, true);
+        return;
+    }
+    if (target.mode === 'ladder' && method) setLadder(itemHrid, enhancementLevel, false);
+    setRoutePin(itemHrid, enhancementLevel, method?.route || null, method?.from || null);
+}
+
+/**
+ * Lock an Auto card to the method it is showing when one of its buying buttons is pressed. The chip is redrawn in
+ * place, so the pressed button stays to say how its opening went.
+ * @param {HTMLElement} button - The card's button
+ * @param {Object} target - A costed target
+ * @param {HTMLElement} card - The card it sits on
+ * @returns {HTMLElement} The button
+ */
+function lockOnPress(button, target, card) {
+    button.addEventListener('click', () => {
+        const stored = state.targets[targetKey(target.itemHrid, target.enhancementLevel)];
+        if (!stored || routePinOf(stored) || stored.mode === 'ladder' || !target.method) return;
+        if (target.method.route === 'ladder' || target.method.route === 'enhance') return;
+        lockCard(target, target.method);
+        const pin = routePinOf(stored);
+        card.querySelector('[data-target-route]')?.replaceWith(
+            routeChip({ ...target, pin, lock: lockOf(stored), inForce: true })
+        );
+    });
+    return button;
+}
+
+/**
+ * The chip beside the sell and craft switches: Auto, or the method the card is locked to. Pressing it locks the
+ * method Auto is counting, or goes back to Auto. A lock that is not in force right now keeps its label, so the player
+ * can see it is still set.
  *
  * @param {Object} target - A costed target
  * @returns {HTMLElement}
@@ -4325,10 +4578,10 @@ function routeChip(target) {
     const button = document.createElement('button');
     const pinned = Boolean(target.pin);
     // Names the route actually in force, so the chip never says one thing while the card is counted
-    // along another: a pin that has fallen back to Auto still shows the pin, and the note says why
+    // along another: a lock that has fallen back to Auto still shows the lock, and the note says why
     const inForce = target.route ? ROUTE_LABELS[target.route] : '';
     button.textContent = pinned
-        ? `Pinned: ${ROUTE_LABELS[target.pin] || target.pin}`
+        ? `Locked: ${lockLabel(target.pin, target.lock)}`
         : `Auto${inForce ? `: ${inForce}` : ''}`;
     button.dataset.targetRoute = target.itemHrid;
     Object.assign(button.style, {
@@ -4343,13 +4596,11 @@ function routeChip(target) {
     button.title =
         'Which route the cost, the bar and the countdown are counted along.\n' +
         'Auto takes the lowest real cost (or the route preferred in settings).\n' +
-        'Click to pin a route; a pinned route with no price right now falls back to Auto.';
+        (pinned ? 'Click to go back to Auto.' : 'Click to lock this one, or press a route below.');
     button.addEventListener('click', () => {
-        cycleRoutePin(
-            target.itemHrid,
-            target.enhancementLevel,
-            target.routes.map((route) => route.id)
-        );
+        const stored = state.targets[targetKey(target.itemHrid, target.enhancementLevel)];
+        if (routePinOf(stored)) lockCard(target, null);
+        else if (target.method && target.method.route !== 'ladder') lockCard(target, target.method);
         equipmentSavingsPanel.render();
     });
     return button;
@@ -4358,7 +4609,8 @@ function routeChip(target) {
 /**
  * Every route that applies, side by side: the coins to find and the real cost, which also counts
  * the sale value of the owned copies the route uses up. The route the card is counted along is
- * marked. Short labels and KMB figures, to fit a phone.
+ * marked. Short labels and KMB figures, to fit a phone. Each row is a button: pressing it locks the card to that
+ * method, and pressing the locked one again goes back to Auto.
  *
  * @param {Object} target - A costed target
  * @returns {HTMLElement}
@@ -4370,13 +4622,14 @@ function routeTable(target) {
         display: 'grid',
         gridTemplateColumns: 'minmax(0, 1fr) auto auto',
         columnGap: '10px',
-        rowGap: '1px',
+        rowGap: '2px',
         fontSize: '10px',
         marginTop: '2px',
     });
     table.title =
         'Cash is the coins to find. Real cost also counts the sale value of any copy of yours the route ' +
-        'uses up, net of selling the piece it replaces. The marked row is the one the bar fills against.';
+        'uses up, net of selling the piece it replaces. The marked row is the one the bar fills against. ' +
+        'Press a row to lock it.';
 
     const cell = (text, { color = 'rgba(232, 236, 245, 0.55)', bold = false, right = true } = {}) => {
         const element = document.createElement('span');
@@ -4390,23 +4643,283 @@ function routeTable(target) {
         return element;
     };
 
-    table.append(cell('Route', { right: false }), cell('Cash'), cell('Real cost'));
+    const head = [cell('Route', { right: false }), cell('Cash'), cell('Real cost')];
+    for (const title of head) title.style.padding = '0 5px';
+    table.append(...head);
     for (const route of target.routes) {
         const color = route.chosen ? ROW_COLORS.gold : route.priced ? ROW_COLORS.neutral : ROW_COLORS.bad;
         // Display clamps at zero; the comparison does not. An estimated price is marked with a tilde
-        const name = cell(`${route.chosen ? '▸ ' : ''}${route.label}`, { color, bold: route.chosen, right: false });
+        const locked = route.id === 'ladder' ? target.mode === 'ladder' && target.enhancing : route.locked;
+        const mark = locked ? '\u{1F512} ' : route.chosen ? '▸ ' : '';
+        const name = cell(`${mark}${route.label}`, { color, bold: route.chosen, right: false });
+        name.style.whiteSpace = 'normal';
         const plan = route.plan ? `${route.plan[0].toUpperCase()}${route.plan.slice(1)}.` : '';
         const byHand = route.byHand ? ` ${route.chosen ? 'By hand' : 'Not counted'}: ${route.byHand}` : '';
         if (plan) name.title = plan + byHand;
         const figure = (value) =>
             value === null ? 'no price' : `${route.estimated ? '~' : ''}${formatKMB(Math.max(0, value))}`;
-        table.append(
+        const row = document.createElement('button');
+        row.type = 'button';
+        row.dataset.routeRow = route.id;
+        row.setAttribute('aria-pressed', String(Boolean(locked)));
+        Object.assign(row.style, {
+            gridColumn: '1 / -1',
+            display: 'grid',
+            gridTemplateColumns: 'subgrid',
+            alignItems: 'center',
+            minHeight: '32px',
+            padding: '2px 4px',
+            background: locked ? 'rgba(100, 149, 237, 0.18)' : 'rgba(255, 255, 255, 0.04)',
+            border: `1px solid ${locked ? '#6495ed' : 'rgba(255, 255, 255, 0.10)'}`,
+            borderRadius: '3px',
+            cursor: 'pointer',
+            font: 'inherit',
+        });
+        row.append(
             name,
             cell(figure(route.cash), { color, bold: route.chosen }),
             cell(figure(route.real), { color, bold: route.chosen })
         );
+        row.addEventListener('click', () => {
+            if (locked && route.id === 'ladder') setLadder(target.itemHrid, target.enhancementLevel, false);
+            else lockCard(target, locked ? null : route.method);
+            equipmentSavingsPanel.render();
+        });
+        table.append(row);
     }
     return table;
+}
+
+/**
+ * The units of each thing a locked card's method buys, from what the card was costed with.
+ * @param {Object} target - A costed target
+ * @returns {Array<{itemHrid: string, enhancementLevel: number, count: number}>}
+ */
+function stepPurchases(target) {
+    const wanted = [];
+    const want = (itemHrid, count, enhancementLevel = 0) => {
+        if (itemHrid && itemHrid !== '/items/coin' && count > 0) {
+            wanted.push({ itemHrid, enhancementLevel, count: Math.ceil(count - 1e-9) });
+        }
+    };
+    if (target.route === 'mirror') {
+        for (const line of target.mirrorBuild?.bill || []) want(line.itemHrid, line.count, line.enhancementLevel || 0);
+        return wanted;
+    }
+    for (const input of target.recipe?.inputItems || []) {
+        want(input.itemHrid, target.inputCosts?.[input.itemHrid]?.units ?? input.count);
+    }
+    const got = target.upgradeBaseAcquisition;
+    const baseHrid = target.recipe?.upgradeItemHrid;
+    if (baseHrid && !got?.kind.startsWith('owned')) {
+        want(baseHrid, 1, got?.kind === 'fresh-enhance' || got?.baseCrafts ? 0 : target.upgradeBaseLevel || 0);
+    }
+    for (const line of got?.enhancementMaterials || []) want(line.itemHrid, line.count);
+    return wanted;
+}
+
+/**
+ * How much of each purchase is in hand. The action panel's own count where it can give one (bought and uncollected
+ * counted, what the queue holds left out, open orders told apart), else the bag.
+ * @param {Array<Object>} wanted - From {@link stepPurchases}
+ * @returns {Array<Object>} Each with `have` and `ordered`
+ */
+function stepStock(wanted) {
+    let rows = null;
+    try {
+        rows = wanted.length ? missingMaterialsButton()?.billShortfall?.({ items: wanted }) : null;
+    } catch (error) {
+        console.error('[EquipmentSavings] Counting the materials held failed:', error);
+    }
+    return wanted.map((line) => {
+        const row = rows?.find(
+            (entry) => entry.itemHrid === line.itemHrid && entry.enhancementLevel === line.enhancementLevel
+        );
+        const inBag = () =>
+            (dataManager.getInventory?.() || [])
+                .filter(
+                    (item) =>
+                        item.itemHrid === line.itemHrid &&
+                        (item.enhancementLevel || 0) === line.enhancementLevel &&
+                        (item.itemLocationHrid || BAG_LOCATION) === BAG_LOCATION
+                )
+                .reduce((sum, item) => sum + (item.count ?? 1), 0);
+        const have = row ? row.available : inBag();
+        return { ...line, have: Math.min(line.count, have), ordered: row?.onOrder || 0 };
+    });
+}
+
+/**
+ * What else wants the held copy a craft is about to use up: saved loadouts, and other locked cards. Nothing is said
+ * while a second copy of that level would be left.
+ * @param {Object} target - A costed target
+ * @param {string} baseHrid - The copy's item
+ * @param {number} level - Its level
+ * @returns {string[]} Warnings
+ */
+function copyWarnings(target, baseHrid, level) {
+    if (copiesHeld(baseHrid, level) > 1) return [];
+    const warnings = [];
+    try {
+        const store = loadoutSnapshot();
+        const names = [];
+        for (const snapshot of store?.getAllSnapshots?.() || []) {
+            const { saved, resolved } = loadoutGear(store, snapshot);
+            const uses = [...saved, ...resolved].some(
+                (piece) => piece.itemHrid === baseHrid && (piece.enhancementLevel || 0) === level
+            );
+            if (uses) names.push(snapshot.name || 'unnamed');
+        }
+        if (names.length) {
+            warnings.push(`Used by your ${names.join(', ')} loadout${names.length > 1 ? 's' : ''}.`);
+        }
+    } catch (error) {
+        console.error('[EquipmentSavings] Reading the saved loadouts failed:', error);
+    }
+    const key = targetKey(target.itemHrid, target.enhancementLevel);
+    for (const [otherKey, other] of Object.entries(state.targets)) {
+        const lock = lockOf(other);
+        if (otherKey === key || lock?.route !== 'craft' || !lock.owned || lock.level !== level) continue;
+        if (recipeFor(other.itemHrid)?.upgradeItemHrid !== baseHrid) continue;
+        const name = `${nameOf(other.itemHrid)}${other.enhancementLevel ? ` +${other.enhancementLevel}` : ''}`;
+        warnings.push(`Your ${name} card is locked to this same copy.`);
+    }
+    return warnings;
+}
+
+/**
+ * The steps of a locked card's method: buy, craft, enhance, whichever it has.
+ * @param {Object} target - A costed target whose lock is in force
+ * @returns {Array<{text: string, done: boolean, warnings?: string[], next: Function|null}>} `next` builds the button
+ *   that opens the step, null when nothing here can open it
+ */
+function methodSteps(target) {
+    const { itemHrid, enhancementLevel, recipe, route } = target;
+    const name = (hrid, level) => `${nameOf(hrid)}${level > 0 ? ` +${level}` : ''}`;
+    const opener = (label, open) => () => {
+        const button = document.createElement('button');
+        button.textContent = label;
+        styleGameButton(button, 'primary', true);
+        Object.assign(button.style, { marginTop: '4px', width: '100%', height: 'auto', minHeight: '32px' });
+        button.addEventListener('click', () => open(button));
+        return button;
+    };
+    const market = (hrid, level) => opener(`Next: buy ${name(hrid, level)}`, () => navigateToMarketplace(hrid, level));
+    const enhancing = (hrid, level) =>
+        opener(`Next: enhance your +${level}`, (button) => openEnhancingOn(button, hrid, level));
+    const steps = [];
+    const buyStep = (makeNext) => {
+        const stock = stepStock(stepPurchases(target));
+        if (!stock.length) return;
+        const short = stock.find((line) => line.have < line.count);
+        const line = ({ itemHrid: hrid, enhancementLevel: level, have, count, ordered }) =>
+            `${name(hrid, level)} ${formatWithSeparator(have)}/${formatWithSeparator(count)}` +
+            (ordered > 0 && have < count ? ` (${formatWithSeparator(ordered)} ordered)` : '');
+        steps.push({
+            text: `Buy: ${stock.map(line).join(' · ')}`,
+            done: !short,
+            next: short ? makeNext(`Next: buy ${name(short.itemHrid, short.enhancementLevel)}`) : null,
+        });
+    };
+
+    if (target.craftMade) {
+        const held = highestOwnedLevel(itemHrid);
+        steps.push({ text: 'Craft: made', done: true, next: null });
+        steps.push({
+            text: `Enhance your +${held} to +${enhancementLevel}`,
+            done: false,
+            next: enhancing(itemHrid, held),
+        });
+        return steps;
+    }
+    if (route === 'buy') {
+        steps.push({
+            text: `Buy ${name(itemHrid, enhancementLevel)}`,
+            done: false,
+            next: market(itemHrid, enhancementLevel),
+        });
+    } else if (route === 'mirror' && target.mirrorBuild) {
+        buyStep((label) => () => mirrorBillButton(target.mirrorBuild, label));
+        steps.push({ text: "Build it with the Philosopher's Mirror at Enhancing", done: false, next: null });
+    } else if (route === 'craft' && recipe?.actionHrid) {
+        const got = target.upgradeBaseAcquisition;
+        const baseHrid = recipe.upgradeItemHrid;
+        buyStep((label) => () => missingMatsButton(recipe.actionHrid, target.upgradeBaseLevel || 0, got, label));
+        if (got?.kind.endsWith('-enhance') && highestOwnedLevel(baseHrid, got.targetLevel) !== got.targetLevel) {
+            const level = highestOwnedLevel(baseHrid, got.targetLevel);
+            steps.push({
+                text: `Enhance ${nameOf(baseHrid)} to +${got.targetLevel}`,
+                done: false,
+                next: level === null ? null : enhancing(baseHrid, level),
+            });
+        }
+        const used = got?.kind.startsWith('owned') ? (got.kind === 'owned' ? got.startLevel : got.targetLevel) : null;
+        steps.push({
+            text:
+                used !== null
+                    ? `Craft with your ${name(baseHrid, used)}`
+                    : `Craft ${nameOf(itemHrid)}${baseHrid ? ` from the ${name(baseHrid, target.upgradeBaseLevel)}` : ''}`,
+            done: false,
+            warnings: used === null ? [] : copyWarnings(target, baseHrid, used),
+            next: opener(`Next: craft ${nameOf(itemHrid)}`, (button) => {
+                if (!navigateToAction(recipe.actionHrid)) button.textContent = 'Could not open the craft';
+            }),
+        });
+        if (target.start?.landing?.finish > 0) {
+            steps.push({ text: `Enhance it to +${enhancementLevel}`, done: false, next: null });
+        }
+    } else if (route === 'lower' && target.start) {
+        const { fromLevel, owned } = target.start;
+        if (!owned) {
+            steps.push({ text: `Buy ${name(itemHrid, fromLevel)}`, done: false, next: market(itemHrid, fromLevel) });
+        }
+        steps.push({
+            text: `Enhance ${owned ? 'your' : 'it from'} +${fromLevel} to +${enhancementLevel}`,
+            done: false,
+            next: owned ? enhancing(itemHrid, fromLevel) : null,
+        });
+    } else if (route === 'enhance') {
+        const from = target.ownsBase ? target.fromLevel : 0;
+        if (!target.ownsBase) {
+            steps.push({ text: `Buy ${nameOf(itemHrid)} +0`, done: false, next: market(itemHrid, 0) });
+        }
+        steps.push({
+            text: `Enhance ${target.ownsBase ? 'your' : 'it from'} +${from} to +${enhancementLevel}`,
+            done: false,
+            next: target.ownsBase ? enhancing(itemHrid, from) : null,
+        });
+    }
+    return steps;
+}
+
+/**
+ * The numbered steps of a locked card and the one button that opens the next. It only opens: nothing is bought,
+ * crafted or queued.
+ * @param {Object} target - A costed target whose lock is in force
+ * @returns {HTMLElement}
+ */
+function stepsBlock(target) {
+    const wrap = document.createElement('div');
+    wrap.dataset.routeSteps = target.itemHrid;
+    Object.assign(wrap.style, { display: 'flex', flexDirection: 'column', gap: '2px', fontSize: '11px' });
+    const steps = methodSteps(target);
+    const line = (text, color) => {
+        const element = document.createElement('div');
+        element.textContent = text;
+        Object.assign(element.style, { color, whiteSpace: 'normal', overflowWrap: 'anywhere' });
+        wrap.appendChild(element);
+        return element;
+    };
+    steps.forEach((step, index) => {
+        const text = `${index + 1}. ${step.done ? '\u2713 ' : ''}${step.text}`;
+        line(text, step.done ? ROW_COLORS.good : ROW_COLORS.neutral).dataset.stepDone = String(step.done);
+        for (const warning of step.warnings || []) line(warning, ROW_COLORS.bad).dataset.stepWarning = 'true';
+    });
+    const current = steps.find((step) => !step.done);
+    // A method only the player's hand can follow gets no button: one would open another method's shopping
+    if (target.byHand) line(`By hand: ${target.byHand}`, ROW_COLORS.accent);
+    else if (current?.next) wrap.appendChild(current.next());
+    return wrap;
 }
 
 /**
@@ -4531,9 +5044,9 @@ function mirrorLines(target) {
  * @param {Object} build - From `mirrorBuildRoute`
  * @returns {HTMLElement}
  */
-function mirrorBillButton(build) {
+function mirrorBillButton(build, label = 'Missing Mats Marketplace') {
     const button = document.createElement('button');
-    button.textContent = 'Missing Mats Marketplace';
+    button.textContent = label;
     button.dataset.mirrorBill = 'true';
     styleGameButton(button, 'primary', true);
     Object.assign(button.style, { marginTop: '4px', width: '100%', height: 'auto', minHeight: '1.5rem' });
