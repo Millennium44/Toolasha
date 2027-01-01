@@ -367,6 +367,10 @@ describe('the listed alchemy profit and what the market trades', () => {
         el.innerHTML =
             '<div class="ItemTooltipText_itemTooltipText__x"><div class="ItemTooltipText_name__x">Eye</div></div>';
         document.body.appendChild(el);
+        Object.assign(state.settings, {
+            itemTooltip_alchemyInsteadOfBuying: true,
+            itemTooltip_alchemyInsteadOfSelling: true,
+        });
         installVolumeCapKey((element) => tooltipPrices.handleTooltip(element));
         const press = () => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'v', bubbles: true }));
         const chipText = () => el.querySelector('.mwi-volume-cap-chip')?.textContent;
@@ -390,7 +394,15 @@ describe('the listed alchemy profit and what the market trades', () => {
         await new Promise((resolve) => setTimeout(resolve, 50));
         expect(el.querySelectorAll('.market-multi-action-injected')).toHaveLength(1);
         expect(el.querySelectorAll('.mwi-volume-cap-chip')).toHaveLength(1);
-        expect(rowsIn(el).join(' ')).not.toContain('capped');
+        for (const section of ['.mwi-alchemy-instead', '.mwi-alchemy-instead-selling']) {
+            expect(el.querySelectorAll(section).length).toBeLessThanOrEqual(1);
+        }
+        expect(el.textContent).not.toContain('capped');
+
+        // The game reuses the popper: an item with nothing to show must not keep the chip, or V stays live
+        el.querySelector('.ItemTooltipText_name__x').textContent = 'No Such Item';
+        await tooltipPrices.handleTooltip(el);
+        expect(chipText()).toBeUndefined();
         uninstallVolumeCapKey();
     });
 

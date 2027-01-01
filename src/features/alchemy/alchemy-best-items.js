@@ -1220,7 +1220,9 @@ class AlchemyBestItems {
             : entry;
         // A rate that earns nothing is never checked
         const volumeCheck =
-            entry.profitPerHour > 0 ? volumeCheckOf(entry.profitData, sells, capped.unmeasured, buys) : null;
+            entry.profitPerHour > 0
+                ? volumeCheckOf(entry.profitData, sells, capped.unmeasured, liquidityCapEnabled('buying') ? buys : [])
+                : null;
         const bounded = volumeCheck ? { ...limited, volumeCheck } : limited;
         if (!entry.retransmute) return bounded;
         const { retransmute: _retransmute, plainProfitPerHour, ...row } = entry;
@@ -2130,7 +2132,9 @@ class AlchemyBestItems {
             return (
                 'Outputs are valued as materials you keep, at what they would cost you to buy (the buy side of ' +
                 'your pricing, no market tax). Nothing is sold' +
-                (this.volumeCapOn() ? ', so only what it buys is capped by market volume.\n' : '.\n') +
+                (this.volumeCapOn() && liquidityCapEnabled('buying')
+                    ? ', so only what it buys is capped by market volume.\n'
+                    : '.\n') +
                 `Selling every output instead: ${formatKMB(Math.round(item.marketProfitPerHour))}/hr` +
                 // Other rows' figures are volume capped; this one was never checked
                 (this.volumeCapOn() ? ' (not capped by market volume)' : '')

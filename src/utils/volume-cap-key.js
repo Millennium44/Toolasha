@@ -20,6 +20,7 @@ const PROFIT_SECTIONS = [
     '.market-multi-action-injected',
     '.mwi-alchemy-instead',
     '.mwi-alchemy-instead-selling',
+    '.mwi-craft-instead-selling',
 ].join(',');
 
 let handlers = null;

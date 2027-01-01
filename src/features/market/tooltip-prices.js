@@ -1348,6 +1348,10 @@ class TooltipPrices {
         // Item changed (or first visit) — remove any previously injected elements so
         // stale data from the previous item doesn't bleed through.
         if (tooltipElement.dataset.pricesProcessedItem) {
+            // Kept through a redraw of the same item, so V still finds it while the sections are out
+            if (tooltipElement.dataset.pricesProcessedItem !== itemName) {
+                tooltipElement.querySelector('.mwi-volume-cap-chip')?.remove();
+            }
             // A collection tooltip's sections are drawn into its own content block, the rest (and the enhancement
             // sections of any tooltip) into the item text block: both are cleared
             const blocks = [
