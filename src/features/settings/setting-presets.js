@@ -472,6 +472,7 @@ export const LEFT_OUT = {
     market_volumeStats:
         'child of the default-off price history panel, which calls a third-party server and so needs its own opt-in',
     enhancementTracker_autoCombine: 'child of the default-off Enhancement Tracker',
+    enhancementTracker_showOnlyOnEnhancingScreen: 'child of the default-off Enhancement Tracker',
     tasks_rerollWalkTrashAtLimit: 'child of the default-off reroll walk',
     combatDpsHitTape: 'child of the default-off per-player damage panel',
     combatUnitBuffBars_showAuras: 'child of the default-off buff bars',

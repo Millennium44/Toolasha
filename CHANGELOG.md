@@ -29,6 +29,10 @@ When an order was marked expired by mistake, syncing could bring back an older n
 
 The XP to Next line on an ability book now also gives the number of books that takes, such as "12,487 (25 books)".
 
+### The Enhancement Tracker stays closed when you close it
+
+Closing it now lasts through a page refresh, for each character, until you open it again. For new players it also shows only on the Enhancing screen once turned on.
+
 <!-- shipped in 3.111.0 -->
 
 ### Craft Planner

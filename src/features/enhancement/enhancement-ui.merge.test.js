@@ -58,6 +58,8 @@ vi.mock('../../utils/panel-geometry.js', () => ({
     restoreGeometry: () => Promise.resolve(),
     saveGeometry: () => {},
     markPanelInteracted: () => {},
+    saveOpenState: async () => {},
+    wasOpen: async () => false,
 }));
 
 vi.mock('../../utils/market-data.js', () => ({

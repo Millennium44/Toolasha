@@ -2054,7 +2054,7 @@ export const settingsGroups = {
                 id: 'enhancementTracker_showOnlyOnEnhancingScreen',
                 label: 'Show tracker only on Enhancing screen',
                 type: 'checkbox',
-                default: false,
+                default: true,
                 help: 'Hide tracker when not on the Enhancing screen',
                 requires: 'enhancementTracker',
             },
