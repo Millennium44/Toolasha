@@ -872,19 +872,40 @@ export const PANEL_CSS = `
     flex: 1;
     margin-bottom: 0;
 }
-.toolasha-ct-fill legend { font-size: 12px; color: ${GAME_COLORS.textDim}; }
-.toolasha-ct-fill {
-    min-width: 0;
-    margin: 0;
-    padding: 4px 8px;
+.toolasha-ct-modal .toolasha-ct-fill-line {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    padding: 6px 8px;
     border: 1px solid ${GAME_COLORS.border};
     border-radius: 4px;
+    background: #111;
+    color: ${GAME_COLORS.text};
+    font-size: 13px;
+    margin-bottom: 8px;
+    text-align: left;
+    cursor: pointer;
 }
+.toolasha-ct-fill-line-text { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.toolasha-ct-fill-line:focus-visible { outline: 2px solid ${GAME_COLORS.text}; outline-offset: 2px; }
+/* Fixed, so neither the editor body nor the modal's edge clips it */
+.toolasha-ct-fill {
+    position: fixed;
+    z-index: 1;
+    overflow-y: auto;
+    padding: 4px 8px;
+    border: 1px solid ${GAME_COLORS.frame};
+    border-radius: 4px;
+    background: ${GAME_COLORS.background};
+    box-shadow: ${GAME_COLORS.frameGlow};
+}
+.toolasha-ct-fill[hidden] { display: none; }
 .toolasha-ct-modal .toolasha-ct-fill-opt {
     display: flex;
     align-items: center;
     gap: 8px;
-    min-height: 36px;
+    min-height: 28px;
     margin: 0;
     color: ${GAME_COLORS.text};
     font-size: 13px;
@@ -892,6 +913,9 @@ export const PANEL_CSS = `
 }
 .toolasha-ct-fill-opt input { width: 18px; height: 18px; margin: 0; flex-shrink: 0; cursor: pointer; }
 .toolasha-ct-fill-opt input:focus-visible { outline: 2px solid ${GAME_COLORS.text}; outline-offset: 2px; }
+@media (pointer: coarse) {
+    .toolasha-ct-modal .toolasha-ct-fill-opt { min-height: 40px; }
+}
 .toolasha-ct-fill-note { font-size: 12px; color: ${GAME_COLORS.textDim}; margin: 4px 0 8px; }
 .toolasha-ct-cat-filter {
     padding: 4px 6px;
@@ -5217,7 +5241,7 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
     }
 
     /**
-     * The editor's "Fill with" boxes, offered while rules are supplied or the tab has a mark: one for the player's
+     * The editor's "Fill with" line and the boxes it opens, offered while rules are supplied or the tab has a mark: one for the player's
      * picks and one for each mark. With no mark ticked the tab is its picks, so that box ticks itself again. A tab
      * of marks alone has no list to edit, so the item controls go away; the picked items stay stored.
      * @param {HTMLElement} modal
@@ -5241,11 +5265,11 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
         if (!tab || (!supplied.length && !isRuleTab(tab))) return;
 
         const bound = () => Object.keys(tabNow()?.loadoutBindings ?? {}).length > 0;
-        const group = document.createElement('fieldset');
+        const group = document.createElement('div');
         group.className = 'toolasha-ct-fill';
-        const legend = document.createElement('legend');
-        legend.textContent = 'Fill with';
-        group.appendChild(legend);
+        group.setAttribute('role', 'group');
+        group.setAttribute('aria-label', 'Fill with');
+        group.hidden = true;
         const option = (value, text) => {
             const label = document.createElement('label');
             label.className = 'toolasha-ct-fill-opt';
@@ -5267,6 +5291,7 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
             option(id, `${words.charAt(0).toUpperCase()}${words.slice(1)} (no marks yet)`);
         }
         const [picksBox, ...markBoxes] = group.querySelectorAll('input');
+        const line = this._createFillDropdown(group);
 
         const note = document.createElement('div');
         note.className = 'toolasha-ct-fill-note';
@@ -5278,6 +5303,12 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
                 box.checked = marks.includes(box.value);
                 box.disabled = !box.checked && bound();
             }
+            line.setText(
+                [picksBox, ...markBoxes]
+                    .filter((box) => box.checked)
+                    .map((box) => box.parentElement.textContent)
+                    .join(', ')
+            );
             if (!marks.length) note.textContent = bound() ? refused : '';
             else if (picksShown(tabNow())) {
                 note.textContent =
@@ -5303,6 +5334,7 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
             if (marksOf(tabNow()).length !== marks.length) {
                 showState();
                 note.textContent = refused;
+                line.place();
                 return;
             }
             // Nothing to change: a tab of picks alone stays one
@@ -5311,8 +5343,96 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
             showPicks();
             this._renderAssignedItems(modal.querySelector('.toolasha-ct-assigned-list'), tabId);
             this._applyLayout();
+            // The editor is centered: what the tick showed or hid has moved the line
+            line.place();
         });
-        modal.querySelector('.toolasha-ct-fill-row').append(group, note);
+        const label = document.createElement('label');
+        label.textContent = 'Fill with';
+        modal.querySelector('.toolasha-ct-fill-row').append(label, line.button, group, note);
+    }
+
+    /**
+     * The one line that opens a list of boxes over the editor. The list stays beside its button in the editor, so
+     * Tab reaches it next and it goes with the editor; document listeners exist only while it is open.
+     * @param {HTMLElement} list - Hidden until the line is pressed
+     * @returns {{button: HTMLButtonElement, setText: (text: string) => void, place: () => void}}
+     */
+    _createFillDropdown(list) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'toolasha-ct-fill-line';
+        button.setAttribute('aria-expanded', 'false');
+        const words = document.createElement('span');
+        words.className = 'toolasha-ct-fill-line-text';
+        const arrow = document.createElement('span');
+        arrow.textContent = '\u25be';
+        arrow.setAttribute('aria-hidden', 'true');
+        button.append(words, arrow);
+
+        const place = () => {
+            if (list.hidden) return;
+            const scrolled = list.scrollTop;
+            list.style.maxHeight = '';
+            const rect = button.getBoundingClientRect();
+            const height = list.offsetHeight;
+            const below = window.innerHeight - rect.bottom - 8;
+            const above = rect.top - 8;
+            const upward = height > below && above > below;
+            const room = Math.max(0, upward ? above : below);
+            list.style.left = `${rect.left}px`;
+            list.style.width = `${rect.width}px`;
+            list.style.maxHeight = `${room}px`;
+            list.style.top = `${upward ? rect.top - 4 - Math.min(height, room) : rect.bottom + 4}px`;
+            list.scrollTop = scrolled;
+        };
+        const within = (node) => button.contains(node) || list.contains(node);
+        const onPress = (e) => {
+            // The editor may have gone without the list being closed
+            if (!button.isConnected || !within(e.target)) close();
+        };
+        const onKeydown = (e) => {
+            if (!button.isConnected) return close();
+            if (e.key !== 'Escape') return;
+            // Spent on the list: nothing behind it closes too
+            e.preventDefault();
+            e.stopPropagation();
+            if (list.contains(document.activeElement)) button.focus();
+            close();
+        };
+        const onMove = (e) => {
+            if (!button.isConnected) close();
+            else if (!list.contains(e.target)) place();
+        };
+        const onFocusOut = (e) => {
+            if (e.relatedTarget && !within(e.relatedTarget)) close();
+        };
+        const close = () => {
+            list.hidden = true;
+            button.setAttribute('aria-expanded', 'false');
+            document.removeEventListener('pointerdown', onPress, true);
+            document.removeEventListener('keydown', onKeydown, true);
+            document.removeEventListener('scroll', onMove, true);
+            window.removeEventListener('resize', onMove);
+        };
+        button.addEventListener('click', () => {
+            if (!list.hidden) return close();
+            list.hidden = false;
+            button.setAttribute('aria-expanded', 'true');
+            place();
+            document.addEventListener('pointerdown', onPress, true);
+            document.addEventListener('keydown', onKeydown, true);
+            document.addEventListener('scroll', onMove, true);
+            window.addEventListener('resize', onMove);
+        });
+        button.addEventListener('focusout', onFocusOut);
+        list.addEventListener('focusout', onFocusOut);
+
+        const setText = (text) => {
+            words.textContent = text;
+            button.title = text;
+            button.setAttribute('aria-label', `Fill with: ${text}`);
+        };
+        return { button, setText, place };
     }
 
     _renderSearchResults(container, query, tabId, categoryFilter) {

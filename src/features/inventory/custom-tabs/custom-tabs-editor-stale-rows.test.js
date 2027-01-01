@@ -256,6 +256,12 @@ describe('the Fill with boxes of the editor', () => {
     // The label, as a player presses it
     const press = (index) => boxes()[index].parentElement.querySelector('span').click();
     const tab = () => ui._config.tabs[0];
+    const line = () => document.querySelector('.toolasha-ct-fill-line');
+    const list = () => document.querySelector('.toolasha-ct-fill');
+    const open = () => {
+        ui._openEditor('gear');
+        line().click();
+    };
 
     afterEach(() => {
         setRules('char1', null);
@@ -268,13 +274,13 @@ describe('the Fill with boxes of the editor', () => {
             { id: 'alchemy', label: 'Alchemy', glyph: '', items: [] },
         ]);
         await start();
-        ui._openEditor('gear');
+        open();
         expect(words()).toEqual(['Items I pick', 'c <b>Craft</b>', 'Alchemy']);
         expect(boxes().map((box) => box.disabled)).toEqual([false, true, true]);
         document.querySelectorAll('.toolasha-ct-modal-overlay').forEach((el) => el.remove());
 
         ui._config = { ...ui._config, tabs: [{ ...tab(), loadoutBindings: {} }] };
-        ui._openEditor('gear');
+        open();
         press(2);
         press(1);
         expect(ticked()).toEqual([true, true, true]);
@@ -301,7 +307,7 @@ describe('the Fill with boxes of the editor', () => {
         ]);
         await start();
         ui._config = { ...ui._config, tabs: [{ ...tab(), loadoutBindings: {} }] };
-        ui._openEditor('gear');
+        open();
         const at = Date.now() + 1000;
         const pulled = structuredClone(ui._config);
         const ruleMore = { at, also: ['from-elsewhere'], picks: true };
@@ -320,10 +326,32 @@ describe('the Fill with boxes of the editor', () => {
     test('keeps a mark that is not supplied now ticked', async () => {
         await start();
         ui._config = { ...ui._config, tabs: [{ ...tab(), loadoutBindings: {}, rule: 'craft-enhance' }] };
-        ui._openEditor('gear');
+        open();
         expect(words()).toEqual(['Items I pick', 'Craft enhance (no marks yet)']);
         expect(ticked()).toEqual([false, true]);
         expect(picks()).toBe('none');
         expect(note()).not.toBe('');
+    });
+
+    test('opens from its line, names what is ticked, and Escape closes the list alone', async () => {
+        setRules('char1', [{ id: 'alchemy', label: 'Alchemy', glyph: '', items: [] }]);
+        await start();
+        ui._config = { ...ui._config, tabs: [{ ...tab(), loadoutBindings: {} }] };
+        ui._openEditor('gear');
+        expect([list().hidden, line().textContent]).toEqual([true, 'Items I pick\u25be']);
+
+        line().click();
+        press(1);
+        expect([list().hidden, line().title]).toEqual([false, 'Items I pick, Alchemy']);
+        expect(line().getAttribute('aria-expanded')).toBe('true');
+
+        const escape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+        boxes()[1].dispatchEvent(escape);
+        expect([list().hidden, escape.defaultPrevented]).toEqual([true, true]);
+        expect(document.querySelector('.toolasha-ct-modal-overlay')).not.toBeNull();
+
+        line().click();
+        document.querySelector('.toolasha-ct-editor-name').dispatchEvent(new Event('pointerdown', { bubbles: true }));
+        expect([list().hidden, line().getAttribute('aria-expanded')]).toEqual([true, 'false']);
     });
 });
