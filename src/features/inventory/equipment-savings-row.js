@@ -712,8 +712,8 @@ function foldLadderRoutes(targets) {
  * The route a target is pinned to, if any: one of {@link PINNABLE_ROUTES} or `enhance`. Null is Auto, and so is a
  * name this build does not know.
  *
- * `lock` says exactly which method of that route: `{route, owned, level, crafted, enhance, had}`, the copy it starts
- * from and how many of the target were held then. It counts only while its `route` agrees with the two older fields,
+ * `lock` says exactly which method of that route: `{route, owned, level, crafted, enhance, had, base}`, the copy it
+ * starts from, and how many of the target and of the recipe's base were held then. It counts only while its `route` agrees with the two older fields,
  * so a pin changed by a build that does not know it wins over a leftover `lock`. A lock on the Enhance row lives
  * in `lock` alone, since every build drops a stored `route: 'enhance'`; an older build reads it as Auto.
  *
@@ -780,7 +780,13 @@ export function setRoutePin(itemHrid, enhancementLevel = 0, route = null, from =
     delete target.lock;
     if (route === 'enhance') target.lock = { route };
     else if (from && (route === 'craft' || route === 'lower')) {
-        target.lock = { route, ...from, had: copiesHeld(itemHrid) };
+        const baseHrid = route === 'craft' ? recipeFor(itemHrid)?.upgradeItemHrid : null;
+        target.lock = {
+            route,
+            ...from,
+            had: copiesHeld(itemHrid),
+            ...(baseHrid ? { base: copiesHeld(baseHrid) } : {}),
+        };
     }
     if (PINNABLE_ROUTES.includes(route)) target.route = route;
     else delete target.route;
@@ -2711,9 +2717,14 @@ function costOf(
         const outputs = recipeFor(itemHrid)?.outputCount || 1;
         return heldCopyPremium(Math.max(0, ...lower) / outputs, option.baseCost / outputs);
     };
-    // A craft that was made: one more of the target is in hand than when the lock was set, so what is left is the
-    // enhancing of it
-    const made = lockedTo?.route === 'craft' && lockedTo.had >= 0 && copiesHeld(itemHrid) > lockedTo.had;
+    // A craft that was made: one more of the target is in hand than when the lock was set, and the base it takes is
+    // gone (a held one used up, a bought one not sitting there unused), so what is left is the enhancing of it. A
+    // target bought or dropped beside an untouched base is not that
+    const made =
+        lockedTo?.route === 'craft' &&
+        copiesHeld(itemHrid) > lockedTo.had &&
+        (lockedTo.base === undefined ||
+            copiesHeld(recipeFor(itemHrid)?.upgradeItemHrid) < lockedTo.base + (lockedTo.owned ? 0 : 1));
     const heldTarget = made ? highestOwnedLevel(itemHrid) : null;
     // A lower-copy lock whose copy has been bought since is run on the copy held
     const lock = made
@@ -2968,12 +2979,12 @@ function costOf(
     let standing = pin;
     let lockMissed = false;
     if (lock && pin === routePinned) {
-        const sameFrom = (row) =>
-            row.method.route === lock.route &&
-            row.method.from?.level === lock.level &&
-            row.method.from.owned === lock.owned &&
-            Boolean(row.method.from.crafted) === Boolean(lock.crafted);
-        let row = rows.find(sameFrom);
+        const from = (row) => (row.method.route === lock.route ? row.method.from : null);
+        const atLevel = rows.filter((row) => from(row)?.level === lock.level);
+        // The copy held comes first (the one locked, or the one since bought), else got the way it was locked
+        let row =
+            atLevel.find((entry) => from(entry).owned) ||
+            (lock.owned ? undefined : atLevel.find((entry) => Boolean(from(entry).crafted) === Boolean(lock.crafted)));
         const quote = start.locked;
         if (!row && quote) {
             if (lock.route === 'lower') addLower('lockedLower', quote);
@@ -2993,6 +3004,17 @@ function costOf(
             lockMissed = true;
             standing = null;
         }
+    }
+
+    // The run from the held copy moves between the Enhance row and the lower-copy one as their figures meet
+    if (pin === 'enhance' && base.enhancing && !rows.some((row) => row.id === 'enhance')) {
+        const run = rows.find(
+            (row) =>
+                row.id === 'lower' &&
+                row.method.from.owned === base.ownsBase &&
+                row.method.from.level === base.fromLevel
+        );
+        if (run) standing = run.id;
     }
 
     // On that same piece, preferring to enhance a lower copy means the cheaper of the runs, whichever row holds it
@@ -3022,8 +3044,9 @@ function costOf(
     } else if (pin && pinUnavailable) {
         const applies = rows.some((row) => row.id === standing && (allowMirror || pin !== 'mirror'));
         pinNote = applies
-            ? `${lockLabel(pin, lock)} is locked but has no price right now, so Auto is used.`
-            : `${lockLabel(pin, lock)} is locked but doesn't apply to this item, so Auto is used.`;
+            ? `${lockLabel(pin, lock)} is locked but has no price right now.`
+            : `${lockLabel(pin, lock)} is locked but doesn't apply to this item.`;
+        pinNote += ` Counted along ${chosen?.label || 'no route'} meanwhile.`;
     } else if (pin && chosen && lock?.route === 'lower' && chosen.method.from?.level > lock.level && !made) {
         pinNote = `Locked on your +${lock.level}; counted from your +${chosen.method.from.level}.`;
     }
@@ -4719,8 +4742,9 @@ function stepPurchases(target) {
 }
 
 /**
- * How much of each purchase is in hand. The action panel's own count where it can give one (bought and uncollected
- * counted, what the queue holds left out, open orders told apart), else the bag.
+ * How much of each purchase is in hand: the bag, plus what is bought and uncollected, with open orders told apart, as
+ * the action panel counts them. Claims and the queue are not taken off: they are as likely this very craft, and a
+ * queued craft must not read as materials to buy again.
  * @param {Array<Object>} wanted - From {@link stepPurchases}
  * @returns {Array<Object>} Each with `have` and `ordered`
  */
@@ -4744,7 +4768,7 @@ function stepStock(wanted) {
                         (item.itemLocationHrid || BAG_LOCATION) === BAG_LOCATION
                 )
                 .reduce((sum, item) => sum + (item.count ?? 1), 0);
-        const have = row ? row.available : inBag();
+        const have = row ? row.have + row.uncollected : inBag();
         return { ...line, have: Math.min(line.count, have), ordered: row?.onOrder || 0 };
     });
 }
@@ -4854,13 +4878,15 @@ function methodSteps(target) {
             });
         }
         const used = got?.kind.startsWith('owned') ? (got.kind === 'owned' ? got.startLevel : got.targetLevel) : null;
+        // The copy a loadout holds is the one in hand now, before any enhancing
+        const inHand = used === null ? null : got.startLevel;
         steps.push({
             text:
                 used !== null
                     ? `Craft with your ${name(baseHrid, used)}`
                     : `Craft ${nameOf(itemHrid)}${baseHrid ? ` from the ${name(baseHrid, target.upgradeBaseLevel)}` : ''}`,
             done: false,
-            warnings: used === null ? [] : copyWarnings(target, baseHrid, used),
+            warnings: inHand === null ? [] : copyWarnings(target, baseHrid, inHand),
             next: opener(`Next: craft ${nameOf(itemHrid)}`, (button) => {
                 if (!navigateToAction(recipe.actionHrid)) button.textContent = 'Could not open the craft';
             }),

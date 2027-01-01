@@ -1899,11 +1899,28 @@ describe('routes that start from another copy', () => {
             expect(game.enhanceOpens).toHaveLength(1);
         });
 
+        test('a bought base that arrives is the same row, and counts as bought', () => {
+            game.prices[BASE + ':10'] = { ask: 100 * M, bid: 90 * M };
+            row('craft').click();
+            own(BASE, 10);
+            expect(watch()).toMatchObject({ pin: 'craft', inForce: true, upgradeBaseAcquisition: { kind: 'owned' } });
+            expect(watch().routes.filter((route) => route.locked)).toHaveLength(1);
+            expect(watch().routes.filter((route) => route.id.startsWith('locked'))).toEqual([]);
+            expect(steps().textContent).toContain('Craft with your Plain Spear +10');
+        });
+
+        test('a target got beside an untouched base is not a craft made', () => {
+            lockOwn();
+            own(TARGET, 3);
+            expect(watch()).toMatchObject({ craftMade: false, route: 'craft', inForce: true });
+        });
+
         test('the steps open the shopping while short, then the craft, naming a loadout on the copy', () => {
             game.actionOpens = [];
             let held = 0;
             window.Toolasha.Actions.missingMaterialsButton.billShortfall = ({ items }) =>
-                items.map((item) => ({ ...item, available: held, onOrder: 3 }));
+                // A claim or the queue lowers `available`; the step counts the bag and the uncollected
+                items.map((item) => ({ ...item, have: held, uncollected: 0, available: 0, onOrder: 3 }));
             window.Toolasha.Combat = {
                 loadoutSnapshot: {
                     getAllSnapshots: () => [{ name: 'Range', equipment: [{ itemHrid: BASE, enhancementLevel: 10 }] }],
