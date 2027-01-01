@@ -502,8 +502,8 @@ afterEach(() => {
 
 describe('a fold that cleans the gist', () => {
     test.each([
-        ['every device in the record is new enough', '3.110.1', ['right']],
-        ['one is on the last release that puts it back', '3.110.0', ['right', 'wrong']],
+        ['every device in the record is new enough', '3.111.1', ['right']],
+        ['one is on the last release that puts it back', '3.111.0', ['right', 'wrong']],
     ])('a merged push where %s', async (_name, otherBuild, expected) => {
         const { a, b } = await syncedPair();
         await as(b, async () => {
@@ -513,7 +513,7 @@ describe('a fold that cleans the gist', () => {
         const at = (days) => new Date(BASE_MS + days * 86400e3).toISOString();
         gist.state.manifest = {
             ...gist.state.manifest,
-            devices: { a: { build: '3.110.1', seenAt: at(9) }, b: { build: otherBuild, seenAt: at(9) } },
+            devices: { a: { build: '3.111.1', seenAt: at(9) }, b: { build: otherBuild, seenAt: at(9) } },
             devicesSince: at(0),
             devicesBasedOn: gist.state.manifest.basedOn ?? null,
         };

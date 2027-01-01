@@ -42,9 +42,9 @@ export const DEVICE_SEEN_WINDOW_MS = 60 * 24 * 60 * 60 * 1000;
 
 /**
  * The first build whose uploads leave a trade-ledger row out when the gist's own listing log proves it was recorded
- * twice. 3.110.0 uploads the plain union, so it would put back every row a newer build took out
+ * twice. 3.111.0 and older upload the plain union, so they would put back every row a newer build took out
  */
-export const LEDGER_CLEAN_FROM = '3.110.1';
+export const LEDGER_CLEAN_FROM = '3.111.1';
 
 /**
  * How long the record must have run before {@link gistCleanable} answers yes. Short, unlike the layout's window: a

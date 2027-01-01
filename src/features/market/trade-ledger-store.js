@@ -42,7 +42,12 @@
 import dataManager from '../../core/data-manager.js';
 import config from '../../core/config.js';
 import storage from '../../core/storage.js';
-import { registerSyncMerge, registerSyncRetention, onSyncPullApplied } from '../../utils/sync-merge-registry.js';
+import {
+    mergeForKey,
+    registerSyncMerge,
+    registerSyncRetention,
+    onSyncPullApplied,
+} from '../../utils/sync-merge-registry.js';
 import { readScoped } from '../../utils/character-key.js';
 import { timeChunkId, recordKeysFor, registerCharacterScopedPrefix } from '../../utils/chunked-history.js';
 import { detectFills, trimLedger, repairOverRecorded, LEDGER_RECORD_CAP } from '../../utils/trade-ledger.js';
@@ -468,32 +473,121 @@ registerSyncMerge({
 /**
  * What one upload works out about each character's doubled rows, by the upload's own pair of sides: every day record
  * of a character is folded with the same pair, and a listing's fills can span days.
- * @type {WeakMap<Array<Object>, Map<string, Set<string>>>}
+ * @type {WeakMap<Array<Object>, Map<string, {cut: Set<string>, hold: Set<string>}>>}
  */
 const uploadDoubles = new WeakMap();
 
 /**
- * The rows of one character that the gist proves were recorded twice, by {@link fillKey}.
+ * Every fill count some listings have in one or more log, archive and baseline records.
+ * @param {Array<[string, *]>} entries - Storage keys and their values, all of one character
+ * @param {Map<number, *>} wanted - The listings to look for, as its keys
+ * @returns {Map<number, {finals: Set<number>, highest: number}>} Per listing: the counts of rows the game itself
+ *   finished (`filled`, never one an import stamped), and the highest count of any kind
+ */
+function fillCounts(entries, wanted) {
+    const counts = new Map();
+    const note = (id, filled, final) => {
+        const count = Number(filled);
+        if (!wanted.has(id) || !(count > 0)) return;
+        if (!counts.has(id)) counts.set(id, { finals: new Set(), highest: 0 });
+        const entry = counts.get(id);
+        entry.highest = Math.max(entry.highest, count);
+        if (final) entry.finals.add(count);
+    };
+    for (const [key, value] of entries) {
+        if (key.startsWith(`${STATE_BASE}_`)) {
+            for (const [id, entry] of Object.entries(value || {})) note(Number(id), entry?.filledQuantity, false);
+        } else if (Array.isArray(value)) {
+            for (const row of value) {
+                const imported = row?.importedAt !== undefined && row?.importedAt !== null;
+                note(Number(row?.id), row?.filledQuantity, row?.status === TRUSTED_LOG_STATUS && !imported);
+            }
+        }
+    }
+    return counts;
+}
+
+/**
+ * @param {{finals: Set<number>, highest: number}|undefined} counts - From {@link fillCounts}
+ * @returns {number|null} The listing's final count, or null when there is none or the records disagree about it: two
+ *   different finals, or any count above the final
+ */
+function agreedFinal(counts) {
+    if (counts?.finals.size !== 1) return null;
+    const [final] = counts.finals;
+    return counts.highest > final ? null : final;
+}
+
+/**
+ * The units one listing's rows stand for, each fill counted once: a trimmed row and its original, or two trims of it,
+ * are copies of one fill, while two untrimmed rows at one millisecond are two.
+ * @param {Array<Object>} rows - Fill records of one listing
+ * @returns {number} Their units
+ */
+function unitsOnce(rows) {
+    const fills = new Map();
+    for (const row of rows) {
+        const fill = fills.get(row.t) || { whole: 0, trimmed: 0 };
+        const quantity = Number(row.quantity) || 0;
+        if (row.trimmed) fill.trimmed = Math.max(fill.trimmed, quantity);
+        else fill.whole += quantity;
+        fills.set(row.t, fill);
+    }
+    return [...fills.values()].reduce((sum, fill) => sum + Math.max(fill.whole, fill.trimmed), 0);
+}
+
+/**
+ * The rows of one listing that were recorded twice, going by its final count: what the load repair would not keep.
+ *
+ * Only whole rows are named. Where the count falls inside a row the repair makes a new, smaller one; until that very
+ * row is among these, every copy of that fill stays, the original and those other devices trimmed to other sizes.
+ * Nothing is named unless the repair gives the same answer with and without the named rows, and what stays still adds
+ * up to the count (or to all there was).
+ * @param {Array<Object>} unsorted - The listing's rows from both sides
+ * @param {number} final - Its final count
+ * @returns {Array<string>} Their {@link fillKey}s
+ */
+function rowsPastFinal(unsorted, final) {
+    // In time order, as the repair answers when it cuts: when it does not, it answers in the order it was given
+    const rows = [...unsorted].sort((a, b) => a.t - b.t);
+    const caps = new Map([[rows[0].listingId, final]]);
+    const { records, repairedIds } = repairOverRecorded(rows, caps);
+    if (repairedIds.size === 0) return [];
+    const have = new Set(rows.map(fillKey));
+    const kept = new Set(records.map(fillKey));
+    const unmade = new Set(records.filter((row) => !have.has(fillKey(row))).map(trimStamp));
+    const named = new Set(rows.map(fillKey).filter((id) => !kept.has(id)));
+    for (const row of rows) if (unmade.has(trimStamp(row))) named.delete(fillKey(row));
+    const stay = rows.filter((row) => !named.has(fillKey(row)));
+    if (unitsOnce(stay) < Math.min(final, unitsOnce(rows))) return [];
+    const left = repairOverRecorded(stay, caps).records;
+    const same = (a, b) => a.length === b.length && a.every((row, index) => fillKey(row) === fillKey(b[index]));
+    return same(records, left) ? [...named] : [];
+}
+
+/**
+ * The rows of one character an upload leaves out of the gist as recorded twice.
  *
  * The proof is a finished listing's own fill count, and it has to be in the gist: a log or archive row there that the
- * game stamped `filled` (never one an import stamped). A device judging by a count only it holds would take out rows
- * the next device puts back, for ever. The count is raised to the highest one either side holds for the listing,
- * whatever its status, so a stale copy cannot cut a fill another device saw; the log, the archive and the baselines
- * all keep the higher copy on an upload, so that count is in the gist from then on.
+ * game stamped `filled`. A listing whose records disagree about the count, on either side, is never cut.
  *
- * Judged over both sides' days together, and only whole rows are named: the repair's earliest fills up to the count
- * stand, and so does a row the count falls inside. A listing with one row, or at or under its count, names nothing.
- * @param {[Object<string, *>, Object<string, *>]} sides - This device's keys in the store, then the gist's
+ * `hold` is judged by what the gist's own records will say once this upload lands, since the next device judges by
+ * those alone: rows it would cut must not be sent, or the two would upload for ever. Where this device knows a count
+ * that contradicts them and its records cannot carry it, it therefore cuts nothing and, with `cleaning`, adds nothing
+ * either; its next load moves the count into the archive, which does travel.
+ * @param {{sides: [Object, Object], cleanGist?: boolean}} context - The upload's fold context: this device's keys in
+ *   the store, then the gist's
  * @param {string} charId - Whose rows
- * @returns {Set<string>} The rows' keys
+ * @returns {{cut: Set<string>, hold: Set<string>}} Rows that may leave the gist, and rows of this device not to add
+ *   to it, by {@link fillKey}
  */
-function doubledRows(sides, charId) {
-    const dayRecords = `${RECORD_PREFIX}_${charId}_`;
+function doubledRows(context, charId) {
+    const [mine, theirs] = context.sides.map((side) => side || {});
     const byListing = new Map();
     const seen = new Set();
-    for (const side of sides) {
-        for (const [key, value] of Object.entries(side || {})) {
-            if (!key.startsWith(dayRecords) || !Array.isArray(value)) continue;
+    for (const side of [theirs, mine]) {
+        for (const [key, value] of Object.entries(side)) {
+            if (!key.startsWith(`${RECORD_PREFIX}_${charId}_`) || !Array.isArray(value)) continue;
             for (const row of value) {
                 if (!row?.itemHrid || !Number.isFinite(row.listingId) || seen.has(fillKey(row))) continue;
                 seen.add(fillKey(row));
@@ -503,59 +597,49 @@ function doubledRows(sides, charId) {
         }
     }
     for (const [id, rows] of byListing) if (rows.length < 2) byListing.delete(id);
-    const doubled = new Set();
-    if (byListing.size === 0) return doubled;
+    const cut = new Set();
+    const hold = new Set();
+    if (byListing.size === 0) return { cut, hold };
 
-    const proven = new Map();
-    const highest = new Map();
-    const raise = (into, id, filled) => {
-        const count = Number(filled);
-        if (byListing.has(id) && count > 0 && !(into.get(id) >= count)) into.set(id, count);
-    };
-    const logKey = charKey(LISTING_LOG_BASE, charId);
-    const statesKey = charKey(STATE_BASE, charId);
-    const archiveMonths = `${ARCHIVE_PREFIX}_${charId}_`;
-    sides.forEach((side, index) => {
-        for (const [key, value] of Object.entries(side || {})) {
-            if (key === statesKey) {
-                for (const [id, entry] of Object.entries(value || {})) {
-                    raise(highest, Number(id), entry?.filledQuantity);
-                }
-            } else if ((key === logKey || key.startsWith(archiveMonths)) && Array.isArray(value)) {
-                for (const row of value) {
-                    const id = Number(row?.id);
-                    raise(highest, id, row?.filledQuantity);
-                    const imported = row?.importedAt !== undefined && row?.importedAt !== null;
-                    if (index === 1 && row?.status === TRUSTED_LOG_STATUS && !imported) {
-                        raise(proven, id, row.filledQuantity);
-                    }
-                }
-            }
+    const isEvidence = (key) =>
+        key === charKey(LISTING_LOG_BASE, charId) ||
+        key === charKey(STATE_BASE, charId) ||
+        key.startsWith(`${ARCHIVE_PREFIX}_${charId}_`);
+    const evidenceOf = (side) => Object.entries(side).filter(([key]) => isEvidence(key));
+    const landed = evidenceOf(theirs).filter(([key]) => !Object.hasOwn(mine, key));
+    for (const [key, value] of evidenceOf(mine)) {
+        if (!Object.hasOwn(theirs, key)) {
+            landed.push([key, value]);
+            continue;
         }
-    });
-
-    const caps = new Map([...proven.keys()].map((id) => [id, highest.get(id)]));
-    const judged = [...caps.keys()].flatMap((id) => byListing.get(id));
-    const { records, repairedIds } = repairOverRecorded(judged, caps);
-    const kept = new Set(records.map(fillKey));
-    const trimmedAt = new Set(records.filter((row) => row.trimmed).map(trimStamp));
-    const trimmedBefore = new Set(judged.filter((row) => row.trimmed).map(trimStamp));
-    for (const row of judged) {
-        if (!repairedIds.has(row.listingId) || kept.has(fillKey(row))) continue;
-        // The count falls inside this row and no device has cut it yet: a cut row is the load repair's to make
-        if (trimmedAt.has(trimStamp(row)) && !trimmedBefore.has(trimStamp(row))) continue;
-        doubled.add(fillKey(row));
+        const registration = mergeForKey(LEDGER_STORE, key);
+        // No fold to ask: both copies count, and a difference between them leaves the listing alone
+        if (!registration) landed.push([key, value], [key, theirs[key]]);
+        else landed.push([key, registration.merge(value, theirs[key], { ...context, key })]);
     }
-    return doubled;
+    const inGist = fillCounts(evidenceOf(theirs), byListing);
+    const known = fillCounts([...evidenceOf(mine), ...evidenceOf(theirs)], byListing);
+    const after = fillCounts(landed, byListing);
+    for (const [id, rows] of byListing) {
+        const final = agreedFinal(after.get(id));
+        if (final === null || !inGist.get(id)?.finals.size) continue;
+        const agreed = agreedFinal(known.get(id)) === final;
+        if (!agreed && !context.cleanGist) continue;
+        for (const key of rowsPastFinal(rows, final)) {
+            hold.add(key);
+            if (agreed) cut.add(key);
+        }
+    }
+    return { cut, hold };
 }
 
 /**
  * The fold an upload applies to one day record: the union, less rows the gist proves doubled (see {@link doubledRows}).
  *
  * This device's own such rows are never sent. Those the gist already holds leave it only with `context.cleanGist`:
- * 3.110.0 and older upload the plain union and would put them back, and this device would take them out again, for
- * ever. A day only one side holds is not folded at all: it goes up whole, and a later upload judges it. Without the
- * upload's sides (a write-time or legacy fold) it is the plain union.
+ * the releases before `LEDGER_CLEAN_FROM` upload the plain union and would put them back, and this device would take
+ * them out again, for ever. A day only one side holds is not folded at all: it goes up whole, and a later upload
+ * judges it. Without the upload's sides (a write-time or legacy fold) it is the plain union.
  * @param {Array<Object>} base - One copy
  * @param {Array<Object>} fresh - The other
  * @param {{key?: string, sides?: [Object, Object], cleanGist?: boolean}} [context] - The upload's fold context
@@ -568,12 +652,15 @@ function mergeDayForSync(base, fresh, context) {
     try {
         let byChar = uploadDoubles.get(context.sides);
         if (!byChar) uploadDoubles.set(context.sides, (byChar = new Map()));
-        if (!byChar.has(charId)) byChar.set(charId, doubledRows(context.sides, charId));
-        const doubled = byChar.get(charId);
-        if (doubled.size === 0) return union;
-        const inGist = context.sides[1]?.[context.key];
-        const stays = new Set(context.cleanGist || !Array.isArray(inGist) ? [] : inGist.filter(Boolean).map(fillKey));
-        return union.filter((row) => !doubled.has(fillKey(row)) || stays.has(fillKey(row)));
+        if (!byChar.has(charId)) byChar.set(charId, doubledRows(context, charId));
+        const { cut, hold } = byChar.get(charId);
+        if (hold.size === 0) return union;
+        const day = context.sides[1]?.[context.key];
+        const inGist = new Set(Array.isArray(day) ? day.filter(Boolean).map(fillKey) : []);
+        return union.filter((row) => {
+            const id = fillKey(row);
+            return inGist.has(id) ? !(context.cleanGist && cut.has(id)) : !hold.has(id);
+        });
     } catch (error) {
         console.error('[TradeLedger] Could not judge a day for upload; keeping the union:', error);
         return union;

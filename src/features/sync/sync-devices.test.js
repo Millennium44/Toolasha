@@ -139,7 +139,7 @@ describe('compareVersions', () => {
 });
 
 describe('gistCleanable', () => {
-    const NEW = '3.110.1';
+    const NEW = '3.111.1';
     const record = (builds, days = 8, extra = {}) => ({
         devices: Object.fromEntries(builds.map((build, i) => [`d${i}`, { build, seenAt: iso(T0 + days * DAY - i) }])),
         devicesSince: iso(T0),
@@ -147,8 +147,8 @@ describe('gistCleanable', () => {
     });
 
     test.each([
-        ['every device new for a week', record([NEW, '3.111.0', '4.0.0']), true],
-        ['one device on 3.110.0', record([NEW, '3.110.0', NEW]), false],
+        ['every device new for a week', record([NEW, '3.112.0', '4.0.0']), true],
+        ['one device on 3.111.0', record([NEW, '3.111.0', NEW]), false],
         ['a build it cannot read', record([NEW, null]), false],
         ['a record younger than a week', record([NEW, NEW], 6), false],
         ['no record: an older build wrote last', { toolashaSync: 1 }, false],

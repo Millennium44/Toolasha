@@ -651,7 +651,6 @@ function retainedSide(log) {
  *
  * An upload keeps, of an id both sides hold, the copy that is further along, as a pull does: the gist's log is the
  * evidence the trade ledger is cleaned by, so a higher count any device holds must reach it (`trade-ledger-store.js`).
- * A row this device's own window lets go of still goes up while the gist holds that listing, for the same reason.
  * @param {Array<Object>} local - This device's log
  * @param {Array<Object>} incoming - The other side's log
  * @param {{forUpload?: boolean}} [context] - Set when the fold builds an upload
@@ -659,14 +658,37 @@ function retainedSide(log) {
  */
 function mergeListingLogsForSync(local, incoming, context) {
     if (context?.forUpload === true && Array.isArray(local) && Array.isArray(incoming)) {
-        const sent = new Set(retainedSide(local));
-        const inGist = new Set(retainedSide(incoming).map((entry) => entry?.id));
-        return mergeListingLogsForPull(
-            local.filter((entry) => sent.has(entry) || inGist.has(entry?.id)),
-            incoming
-        );
+        return mergeListingLogsForUpload(local, incoming);
     }
     return mergeListingLogs(local, retainedSide(incoming));
+}
+
+/**
+ * The fold an UPLOAD applies to the log: what either side's own window keeps, and of two copies of one listing the
+ * one further along, a tie settled by content. The same answer whichever side is this device's, so two devices
+ * holding different copies cannot trade them through the gist.
+ * @param {Array<Object>} local - One side's log
+ * @param {Array<Object>} incoming - The other's
+ * @returns {Array<Object>} Merged, sorted by id
+ */
+function mergeListingLogsForUpload(local, incoming) {
+    const byId = new Map();
+    for (const entry of [...retainedSide(local), ...retainedSide(incoming)]) {
+        if (!entry || typeof entry.id !== 'number') continue;
+        const other = byId.get(entry.id);
+        if (!other) {
+            byId.set(entry.id, entry);
+            continue;
+        }
+        const ahead =
+            listingRevision(entry) - listingRevision(other) || (JSON.stringify(entry) > JSON.stringify(other) ? 1 : -1);
+        const winner = ahead > 0 ? entry : other;
+        // As on a pull: the later import stamp stands whichever copy won
+        const stamps = [entry.importedAt, other.importedAt].filter(Number.isFinite);
+        const importedAt = stamps.length > 0 ? Math.max(...stamps) : winner.importedAt;
+        byId.set(entry.id, winner.importedAt === importedAt ? winner : { ...winner, importedAt });
+    }
+    return [...byId.values()].sort((a, b) => a.id - b.id);
 }
 
 /**

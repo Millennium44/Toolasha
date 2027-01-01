@@ -71,7 +71,8 @@ vi.mock('../../utils/adoption-consent.js', () => ({
     requestAdoptionConsent: () => Promise.resolve(null),
 }));
 const archive = vi.hoisted(() => ({ rows: [] }));
-vi.mock('../market/listing-archive.js', () => ({
+vi.mock('../market/listing-archive.js', async (importOriginal) => ({
+    ...(await importOriginal()),
     ARCHIVE_PREFIX: 'marketListingArchiveRec',
     default: { read: async () => archive.rows },
 }));
@@ -90,10 +91,18 @@ vi.mock('../../core/config.js', () => ({
     default: { getSetting: () => true, onSettingChange: () => {}, onSettingsLoaded: () => () => {} },
 }));
 
-const { default: tradeLedgerStore, recordKey, bucketOf } = await import('../market/trade-ledger-store.js');
+// Registers the listing log's own fold
+await import('../market/estimated-listing-age.js');
+const {
+    default: tradeLedgerStore,
+    recordKey,
+    bucketOf,
+    mergeRecords,
+} = await import('../market/trade-ledger-store.js');
 const { applyPayload, addsToRemote, exchangeBaseline, mergeForUpload, resetLeftOutLogForTests } =
     await import('./sync-payload.js');
 const { isLivePullSafeKey, isLiveSafeKey, registerSyncMerge } = await import('../../utils/sync-merge-registry.js');
+const { repairOverRecorded } = await import('../../utils/trade-ledger.js');
 const { mergeBoards, boardKey } = await import('../../utils/rank-badge-data.js');
 
 const STORE = 'marketListings';
@@ -732,6 +741,13 @@ describe('an upload and the rows the gist proves doubled', () => {
         ['an expired row', { [LOG]: [{ ...logRow(5, 4), status: 'expired' }] }, {}, all],
         ['proof only this device holds', {}, { [LOG]: [logRow(5, 4)] }, all],
         ['a stale gist count, a higher one here', { [LOG]: [logRow(5, 4)] }, { [LOG]: [logRow(5, 12)] }, all],
+        ['two final counts in the gist', { [LOG]: [logRow(5, 4)], [MONTH]: [logRow(5, 8)] }, {}, all],
+        [
+            'a higher count of an open row here',
+            { [LOG]: [logRow(5, 4)] },
+            { [LOG]: [{ ...active, filledQuantity: 9 }] },
+            all,
+        ],
         ['a higher baseline here', { [LOG]: [logRow(5, 4)] }, { [STATES]: { 5: { filledQuantity: 12 } } }, all],
     ])('%s', (_name, evidence, mineToo, expected) => {
         const days = daysOf([first, again, third]);
@@ -739,6 +755,32 @@ describe('an upload and the rows the gist proves doubled', () => {
         const merged = upload({ ...days, ...mineToo }, { ...days, ...evidence }, { cleanGist: true });
 
         expect(times(merged)).toEqual(expected);
+    });
+
+    describe('where the count falls inside a row other devices trimmed to other sizes', () => {
+        const of = (quantity, t, trimmed) => fill(5, t, { quantity, ...(trimmed ? { trimmed } : {}) });
+        const before = [of(20, T(9)), of(10, T(10))];
+        const whole = of(1000, T(12));
+        const sizes = (rows) => rows.map((row) => row.quantity).sort((a, b) => a - b);
+
+        test.each([
+            ['another trim of it: every copy stays', [whole, of(990, T(12), true)], [10, 20, 990, 1000]],
+            [
+                'the trim the count makes is there: the other copies go',
+                [whole, of(990, T(12), true), of(970, T(12), true)],
+                [10, 20, 970],
+            ],
+        ])('%s', (_name, copies, expected) => {
+            const gist = { ...daysOf([...before, ...copies]), [LOG]: [logRow(5, 1000)] };
+            const mine = daysOf([before[1], copies[1]]);
+            expect(sizes(rowsIn(upload(mine, gist, { cleanGist: true })))).toEqual(expected);
+        });
+
+        test('a device holding both copies sends them while the gate is shut', () => {
+            const gist = { ...daysOf(before), [dayKey(T(12))]: [], [LOG]: [logRow(5, 1000)] };
+            const mine = daysOf([whole, of(990, T(12), true)]);
+            expect(sizes(rowsIn(upload(mine, gist)))).toEqual([10, 20, 990, 1000]);
+        });
     });
 
     test('instant orders without a listing id are never judged, equal or not', () => {
@@ -806,5 +848,74 @@ describe('an upload and the rows the gist proves doubled', () => {
             expect(doubled).toBe(2);
             expect(writes.slice(1)).toEqual(Array(9).fill(0));
         });
+    });
+
+    test('seeded: whatever each device trimmed or lost before, no upload takes a real unit, and uploads stop', () => {
+        let seed = 7;
+        const int = (n) => {
+            seed = (seed + 0x6d2b79f5) | 0;
+            let x = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+            x = (x + Math.imul(x ^ (x >>> 7), 61 | x)) ^ x;
+            return ((x ^ (x >>> 14)) >>> 0) % n;
+        };
+        /** Units with each fill counted once: a trim and its original are one fill */
+        const unitsOf = (rows) => {
+            const fills = new Map();
+            for (const row of rows) {
+                const at = fills.get(row.t) || [0, 0];
+                fills.set(row.t, row.trimmed ? [at[0], Math.max(at[1], row.quantity)] : [at[0] + row.quantity, at[1]]);
+            }
+            return [...fills.values()].reduce((sum, at) => sum + Math.max(...at), 0);
+        };
+        const problems = [];
+        let cuts = 0;
+        for (let round = 0; round < 300; round += 1) {
+            const real = Array.from({ length: 1 + int(4) }, (_, i) =>
+                fill(5, T(10) + i * 9e7 + int(8e7), { quantity: [1, 2, 4, 20, 1000][int(5)] })
+            );
+            const total = unitsOf(real);
+            const again = Array.from({ length: int(4) }, () => ({ ...real[int(real.length)], t: T(14) + int(2e8) }));
+            // One case in four the final count is lower than what filled
+            const final = int(4) ? total : 1 + int(total);
+            const old = int(3) === 0;
+            const devices = Array.from({ length: 2 + int(3) }, () => {
+                let rows = [...real, ...again].filter(() => int(4) > 0);
+                for (let trims = int(3); trims > 0; trims -= 1) {
+                    const count = int(2) ? final : 1 + int(total);
+                    rows = repairOverRecorded(
+                        rows.filter(() => int(4) > 0),
+                        new Map([[5, count]])
+                    ).records;
+                }
+                const log = [[logRow(5, final)], [logRow(5, final)], [{ ...active, filledQuantity: 1 + int(total) }]];
+                return { ...daysOf(rows), [LOG]: log[int(3)] };
+            });
+            let gist = { ...daysOf([...real, ...again].filter(() => int(3) > 0)), [LOG]: [logRow(5, final)] };
+            let late = 0;
+            for (let turn = 0; turn < 8; turn += 1) {
+                for (const [index, mine] of devices.entries()) {
+                    const gone = rowsIn(gist);
+                    if (old && index === 0) {
+                        const next = { ...gist };
+                        for (const [key, rows] of Object.entries(daysOf(rowsIn(mine)))) {
+                            next[key] = mergeRecords(gist[key], rows);
+                        }
+                        late += turn > 3 && rowsIn(next).length > gone.length ? 1 : 0;
+                        gist = next;
+                        continue;
+                    }
+                    const options = { cleanGist: !old };
+                    if (!addsToRemote(everything(mine), everything(gist), options)) continue;
+                    gist = upload(mine, gist, options);
+                    late += turn > 3 ? 1 : 0;
+                    cuts += rowsIn(gist).length < gone.length ? 1 : 0;
+                    const [had, has] = [unitsOf(gone), unitsOf(rowsIn(gist))];
+                    if (has < Math.min(final, had)) problems.push({ round, turn, final, had, has });
+                }
+            }
+            if (late > 0) problems.push({ round, late });
+        }
+        expect(problems).toEqual([]);
+        expect(cuts).toBeGreaterThan(50);
     });
 });
