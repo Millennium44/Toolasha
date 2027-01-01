@@ -5386,9 +5386,24 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
             list.scrollTop = scrolled;
         };
         const within = (node) => button.contains(node) || list.contains(node);
+        // A tick shows and hides parts of the editor, which is centered: kept at its height while the list is open, so
+        // the boxes stay under the pointer for the next press
+        let held = null;
+        const hold = () => {
+            held = button.closest('.toolasha-ct-modal');
+            if (held) held.style.height = getComputedStyle(held).height;
+        };
+        const release = () => {
+            if (held && list.hidden) held.style.height = '';
+        };
+        // Not before the press that closed the list has reached what it was on
+        const releaseLater = () => setTimeout(release, 0);
         const onPress = (e) => {
             // The editor may have gone without the list being closed
-            if (!button.isConnected || !within(e.target)) close();
+            if (button.isConnected && within(e.target)) return;
+            document.addEventListener('pointerup', releaseLater, { capture: true, once: true });
+            document.addEventListener('pointercancel', releaseLater, { capture: true, once: true });
+            close();
         };
         const onKeydown = (e) => {
             if (!button.isConnected) return close();
@@ -5398,13 +5413,16 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
             e.stopPropagation();
             if (list.contains(document.activeElement)) button.focus();
             close();
+            release();
         };
         const onMove = (e) => {
             if (!button.isConnected) close();
             else if (!list.contains(e.target)) place();
         };
         const onFocusOut = (e) => {
-            if (e.relatedTarget && !within(e.relatedTarget)) close();
+            if (list.hidden || !e.relatedTarget || within(e.relatedTarget)) return;
+            close();
+            release();
         };
         const close = () => {
             list.hidden = true;
@@ -5415,7 +5433,12 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
             window.removeEventListener('resize', onMove);
         };
         button.addEventListener('click', () => {
-            if (!list.hidden) return close();
+            if (!list.hidden) {
+                close();
+                release();
+                return;
+            }
+            hold();
             list.hidden = false;
             button.setAttribute('aria-expanded', 'true');
             place();

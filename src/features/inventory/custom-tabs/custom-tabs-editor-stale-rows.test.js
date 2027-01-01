@@ -354,4 +354,25 @@ describe('the Fill with boxes of the editor', () => {
         document.querySelector('.toolasha-ct-editor-name').dispatchEvent(new Event('pointerdown', { bubbles: true }));
         expect([list().hidden, line().getAttribute('aria-expanded')]).toEqual([true, 'false']);
     });
+
+    test('the editor keeps its height while the list is open, and until the press that closes it is done', async () => {
+        setRules('char1', [{ id: 'alchemy', label: 'Alchemy', glyph: '', items: [] }]);
+        await start();
+        ui._openEditor('gear');
+        const modal = document.querySelector('.toolasha-ct-modal');
+        const real = window.getComputedStyle.bind(window);
+        const style = vi
+            .spyOn(window, 'getComputedStyle')
+            .mockImplementation((el) => (el === modal ? { height: '500px' } : real(el)));
+        line().click();
+        press(1);
+        expect(modal.style.height).toBe('500px');
+
+        const name = document.querySelector('.toolasha-ct-editor-name');
+        name.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+        expect([list().hidden, modal.style.height]).toEqual([true, '500px']);
+        name.dispatchEvent(new Event('pointerup', { bubbles: true }));
+        await vi.waitFor(() => expect(modal.style.height).toBe(''));
+        style.mockRestore();
+    });
 });
