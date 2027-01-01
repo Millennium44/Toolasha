@@ -78,6 +78,8 @@ vi.mock('../inventory/custom-tabs/custom-tabs-data.js', () => ({
     findTab: () => null,
     collectTabItems: () => new Set(),
     collectItemsAboveTab: () => new Set(),
+    marksOf: () => [],
+    picksShown: () => true,
 }));
 
 const { default: viewer } = await import('./market-history-viewer.js');

@@ -341,9 +341,15 @@ function listed(tab) {
     if (!picksShown(tab)) refuse(`"${tab.name}" fills by mark`);
 }
 
-/** An item with no stored pick: in a marked tab, only a mark can be showing it */
-function absent(tab) {
-    return refuse(isRuleTab(tab) ? `"${tab.name}" fills by mark` : 'not in that tab');
+/** An item with no stored pick: say so where a mark of the tab is what shows it */
+function absent(tab, { itemHrid, level }) {
+    const names = namesOf(itemHrid).map((name) => storedName(name, level));
+    const marked = marksOf(tab).some((id) =>
+        liveRules()
+            ?.get(id)
+            ?.items.some((key) => names.includes(key))
+    );
+    return refuse(marked ? `"${tab.name}" fills by mark` : 'not in that tab');
 }
 
 /** The one stored name a tab holds an item under, or null */
@@ -459,7 +465,7 @@ const OPERATIONS = {
         listed(tab);
         const item = itemOf(op);
         unbound(tab, item.itemHrid);
-        const stored = heldAs(tab, item) ?? absent(tab);
+        const stored = heldAs(tab, item) ?? absent(tab, item);
         return {
             next: removeItem(scratch, tab.id, stored),
             inverse: [{ op: 'addItem', tabId: tab.id, ...parse(stored), index: tab.items.indexOf(stored) }],
@@ -472,7 +478,7 @@ const OPERATIONS = {
         listed(source);
         listed(target);
         const item = itemOf(op);
-        const stored = heldAs(source, item) ?? absent(source);
+        const stored = heldAs(source, item) ?? absent(source, item);
         const from = source.items.indexOf(stored);
         const back = { op: 'moveItem', fromTabId: target.id, toTabId: source.id, ...parse(stored), index: from };
         if (source === target) {

@@ -182,6 +182,9 @@ describe('the stored field', () => {
         bound.tabs[0].loadoutBindings = { Milking: [X] };
         expect(data.setTabRule(bound, base.tabId, 'flip')).toEqual(bound);
         expect(data.sanitizeImportedConfig(set).tabs[0].rule).toBe('flip');
+        const both = data.setTabFill(set, base.tabId, ['flip', 'alchemy'], true);
+        const imported = data.sanitizeImportedConfig(both, 7).tabs[0];
+        expect([data.marksOf(imported), data.picksShown(imported)]).toEqual([['flip', 'alchemy'], true]);
         for (const value of ['Bad Id', 7, '']) {
             const odd = { tabs: [{ ...set.tabs[0], rule: value }] };
             expect(Object.hasOwn(data.sanitizeImportedConfig(odd).tabs[0], 'rule')).toBe(false);

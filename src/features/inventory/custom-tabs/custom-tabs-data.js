@@ -1911,7 +1911,9 @@ export function setTabFill(config, tabId, markIds, picks) {
     const [first, ...also] = [...new Set(markIds)];
     if (first !== undefined) {
         const bound = Object.keys(result.tab.loadoutBindings ?? {}).length > 0;
-        if (bound || ![first, ...also].every(isRuleId)) return c;
+        // An id already stored is not judged again: one this build cannot read must not refuse the other ticks
+        const held = marksOf(result.tab);
+        if (bound || ![first, ...also].every((id) => held.includes(id) || isRuleId(id))) return c;
         result.tab.rule = first;
     } else {
         if (result.tab.rule === undefined) return c;

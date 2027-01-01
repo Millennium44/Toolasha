@@ -872,7 +872,9 @@ export const PANEL_CSS = `
     flex: 1;
     margin-bottom: 0;
 }
+.toolasha-ct-fill legend { font-size: 12px; color: ${GAME_COLORS.textDim}; }
 .toolasha-ct-fill {
+    min-width: 0;
     margin: 0;
     padding: 4px 8px;
     border: 1px solid ${GAME_COLORS.border};
