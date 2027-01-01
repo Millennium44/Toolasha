@@ -126,7 +126,7 @@ export const IRON_COW_SETTINGS = new Set([
  * in neither set. Moving an id into IRON_COW_SETTINGS changes what an existing Iron Cow player loses, so
  * that is the maintainer's call; the ids below are only what shipped when the flag was introduced (many
  * are marketplace-screen tools that are inert without a marketplace, some are valued trackers that Iron
- * Cow valuations still feed).
+ * Cow valuations still feed). Later ids were unlocked by the maintainer's choice.
  */
 export const IRON_COW_UNLOCKED_PRICED = new Set([
     // Half of it is the belt-scaled line values, which need no price
@@ -275,6 +275,9 @@ function getIronCowDisabledValue(settingId) {
 }
 
 class IronCowMode {
+    /** Unsubscribers of {@link IronCowMode#_dropOnOwnChange} */
+    _offOwnChange = [];
+
     /**
      * Per-character snapshot storage key.
      * @returns {string}
@@ -508,6 +511,7 @@ class IronCowMode {
                 off?.();
                 if (!this._settingsGone(key)) await this._dropReleased(key, from, [id]);
             });
+            if (off) this._offOwnChange.push(off);
         }
     }
 
@@ -520,6 +524,8 @@ class IronCowMode {
      * @returns {Promise<string[]|undefined>} The released settings written back, when any entry was dealt with
      */
     async reconcile() {
+        // Waits from an earlier pass; this one sets its own
+        for (const off of this._offOwnChange.splice(0)) off();
         if (!this.isEnabled()) return;
         const key = this._snapshotKey();
         // tryGet, not getJSON: an unreadable snapshot must not look absent, or it would be

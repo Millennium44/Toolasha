@@ -198,7 +198,7 @@ class GuildTrialTmAbilities {
             this.node = document.createElement('div');
             this.node.className = TM_ABILITIES_CLASS;
         }
-        const signature = JSON.stringify([rows, spriteUrl('abilities')]);
+        const signature = JSON.stringify([rows, spriteUrl('abilities'), cannotBuy()]);
         if (this.drawn !== signature) {
             this.drawn = signature;
             const total = totalText(rows);
