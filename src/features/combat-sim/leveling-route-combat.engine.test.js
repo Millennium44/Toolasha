@@ -20,7 +20,7 @@ vi.mock('../../core/storage.js', () => ({
 }));
 vi.mock('../../core/config.js', () => ({
     default: {
-        getSetting: () => true,
+        getSetting: (id) => id !== 'ironCow_enabled',
         getSettingValue: (_id, value) => value,
         onSettingChange: () => {},
         offSettingChange: () => {},

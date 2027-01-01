@@ -14,7 +14,7 @@
 
 import dataManager from '../../core/data-manager.js';
 import { withinBeltSlots } from '../../utils/talisman-bonuses.js';
-import { isIronCowCharacter } from '../../utils/ironcow-valuation.js';
+import { cannotBuy } from '../../utils/ironcow-valuation.js';
 import {
     COMBAT_TALISMAN_TYPE,
     DEFAULT_CAP_GRADE,
@@ -354,7 +354,7 @@ export async function prepareLabTalismanRows({
                     set: ranked ? ranking.set : null,
                     setWhy: ranked ? undefined : ranking.message,
                     solver,
-                    ironCow: isIronCowCharacter(),
+                    ironCow: cannotBuy(),
                 });
             } else {
                 group.rerolls = await prepareTalismanRerolls({

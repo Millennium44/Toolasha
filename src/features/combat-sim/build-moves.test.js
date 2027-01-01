@@ -3,7 +3,7 @@
  * shapes (equipment keyed by full slot hrid, `characterItems` rows, ability and consumable DTOs) are the game's.
  */
 
-import { describe, test, expect, vi, beforeEach } from 'vitest';
+import { describe, test, expect, vi, beforeEach, it } from 'vitest';
 
 const world = vi.hoisted(() => ({
     inventory: [],
@@ -48,7 +48,9 @@ vi.mock('../settings/custom-price-overrides.js', () => ({
     getCustomPriceVersion: () => 0,
     getCustomPrice: (hrid, level) => world.custom[`${hrid}@${level}`] ?? null,
 }));
-vi.mock('../../utils/ironcow-valuation.js', () => ({ isIronCowCharacter: () => world.ironCow }));
+vi.mock('../../utils/ironcow-valuation.js', () => ({
+    cannotBuy: () => world.ironCow || world.ironCowMode === true,
+}));
 vi.mock('../../utils/inventory-reservations.js', () => ({ reservedElsewhere: () => 0 }));
 vi.mock('../../utils/ability-cost-calculator.js', () => ({
     heldBookCount: () => 0,
@@ -525,6 +527,17 @@ describe('budget mode', () => {
         }
         world.ironCow = true;
         expect(names(run({ mode: 'budget', budget: 5000 }))).not.toContain('ring=ring_b+0');
+    });
+
+    it.each([
+        ['a real Iron Cow', { ironCow: true }, false],
+        ['Iron Cow Mode', { ironCowMode: true }, false],
+        ['neither', {}, true],
+    ])('%s: a budget search buys', (_name, flags, buys) => {
+        world.asks = { [`${item('ring_b')}@0`]: 100 };
+        Object.assign(world, { ironCowMode: false }, flags);
+        expect(names(run({ mode: 'budget', budget: 5000 })).includes('ring=ring_b+0')).toBe(buys);
+        world.ironCowMode = false;
     });
 
     test('an owned copy is spent once: the worn one does not pay for a second slot', () => {

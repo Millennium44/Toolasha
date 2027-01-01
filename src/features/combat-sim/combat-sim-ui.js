@@ -247,7 +247,7 @@ import {
     wearsNoBelt,
 } from './talisman-upgrade-candidates.js';
 import { planNewTalismans } from './talisman-new-talismans.js';
-import { cannotBuy, isIronCowCharacter } from '../../utils/ironcow-valuation.js';
+import { cannotBuy } from '../../utils/ironcow-valuation.js';
 import { makeOrbSolver } from '../talismans/talisman-ranking-view.js';
 import { getBeltSlotCount } from '../../utils/talisman-bonuses.js';
 import {
@@ -9932,7 +9932,7 @@ class CombatSimUI {
                 set: ranked.set,
                 setWhy: ranked.why,
                 solver,
-                ironCow: isIronCowCharacter(),
+                ironCow: cannotBuy(),
             });
         } catch (error) {
             console.error('[CombatSimUI] Working out the new talisman rows failed:', error);

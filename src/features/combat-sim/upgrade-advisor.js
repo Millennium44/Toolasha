@@ -76,7 +76,7 @@ import { deriveSeed, randomSeed } from './engine/rng.js';
 import bundledLabyrinthClearRate from '../combat/labyrinth-clear-rate.js';
 import { labyrinthClearRate, craftingPlanCalculator } from '../../utils/bundle-bridge.js';
 import { outputTaxRate, resolveItemPrice } from '../../utils/profit-helpers.js';
-import { isIronCowCharacter } from '../../utils/ironcow-valuation.js';
+import { cannotBuy } from '../../utils/ironcow-valuation.js';
 import { reservedElsewhere } from '../../utils/inventory-reservations.js';
 import { getCustomPrice } from '../settings/custom-price-overrides.js';
 import { MARKET_TAX } from '../../utils/profit-constants.js';
@@ -5803,7 +5803,7 @@ function sharedRouteInputs(candidate, itemHrid, gameData) {
         sellIds: copies.filter((copy) => copy.taken).map((copy) => copy.id),
         eligibility: action ? actionStartEligibility(action) : { status: 'unknown' },
         // No market: only a base already held, or crafted, can be crafted from
-        canBuyBase: !isIronCowCharacter(),
+        canBuyBase: !cannotBuy(),
         preference: config.getSettingValue('equipmentWatch_routePreference', 'auto'),
         notes: itemHrid.endsWith('_refined')
             ? ['Refined Mirror paths remain in the existing advisor quote; this comparison covers Buy and Craft.']
@@ -5823,7 +5823,7 @@ function sharedRouteInputs(candidate, itemHrid, gameData) {
             // Crafting instead of buying has to save more than the time it takes is worth, as in the crafting plan
             timeCostPerHour: Math.max(0, Number(config.getSetting('actionPanel_craftingPlanGoldPerHour')) || 0),
             // Nothing can be bought: whatever can be started is crafted, whatever it costs
-            craftOnly: isIronCowCharacter(),
+            craftOnly: cannotBuy(),
             accountForQueue: !config.getSetting('actions_missingMaterialsButton_ignoreQueue'),
             baseOf,
         }).map((plan) => {

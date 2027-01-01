@@ -106,6 +106,7 @@ vi.mock('../../utils/action-context.js', () => {
 });
 vi.mock('../../utils/ironcow-valuation.js', () => ({
     isIronCowCharacter: () => false,
+    cannotBuy: () => false,
     getIronCowValuationMode: () => 'market',
 }));
 vi.mock('../settings/custom-price-overrides.js', () => ({

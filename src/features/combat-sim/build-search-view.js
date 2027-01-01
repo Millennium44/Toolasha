@@ -23,7 +23,7 @@ import marketAPI from '../../api/marketplace.js';
 import { loadoutSnapshot } from '../../utils/bundle-bridge.js';
 import { formatRelativeTime } from '../../utils/formatters.js';
 import { GAME_COLORS, styleGameButton } from '../../utils/game-look.js';
-import { isIronCowCharacter } from '../../utils/ironcow-valuation.js';
+import { cannotBuy, isIronCowCharacter } from '../../utils/ironcow-valuation.js';
 import { isMobileMode } from '../../utils/mobile.js';
 import { toSimTalismans } from '../../utils/talisman-bonuses.js';
 import { yieldToBrowser } from '../../utils/yield-to-browser.js';
@@ -1064,7 +1064,10 @@ export class BestBuildSection {
             return `The budget is set to improve ${metric.label}. This searches for Profit/hr or EXP/hr: pick one of them in the Budget section of the Analyze results.`;
         }
         if (mode === 'budget') {
-            if (isIronCowCharacter()) return 'An Iron Cow cannot buy on the market. Pick What I own.';
+            if (cannotBuy()) {
+                const who = isIronCowCharacter() ? 'An Iron Cow cannot' : 'Iron Cow Mode is on, so you do not';
+                return `${who} buy on the market. Pick What I own.`;
+            }
             if (setup.budget === null) {
                 return 'No budget is set. Press Analyze, then enter one in the Budget section, or pick What I own.';
             }
