@@ -1,6 +1,7 @@
 /** Read-only shared-route experiment. It cannot change the advisor's ranking. */
 import {
     chooseCraftAcquisition,
+    countedCost,
     priceAcquisitionRoute,
     selectAcquisitionRoute,
 } from '../../utils/acquisition-route.js';
@@ -22,7 +23,11 @@ export function pickAlternative(options) {
     const pick = Number.isFinite(clear?.real) ? clear : chooseCraftAcquisition(shoppable.length ? shoppable : options);
     const over = options.filter(
         (option) =>
-            option !== pick && marked(option) && Number.isFinite(option.real) && option.real < (pick?.real ?? Infinity)
+            option !== pick &&
+            marked(option) &&
+            Number.isFinite(option.real) &&
+            // Half a coin: a tie kept by the held copy's hair is not "cheaper"
+            countedCost(option) < (pick ? (countedCost(pick) ?? Infinity) : Infinity) - 0.5
     );
     return { pick, over };
 }

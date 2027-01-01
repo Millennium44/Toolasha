@@ -108,22 +108,27 @@ describe('Equipment Watch searchable item list', () => {
         expect(document.activeElement).toBe(list);
     });
 
-    test('arrow, boundary, page, and activation keys choose the explicit HRID and clearing still works', () => {
+    test('arrow, boundary and page keys move the highlight; Enter and Space pick it', () => {
         const { list, onChange } = make({ value: '/items/holy_sword' });
-        key(list, 'ArrowDown');
-        expect(onChange).toHaveBeenLastCalledWith('/items/infernal_sword');
-        key(list, 'ArrowUp');
-        key(list, 'ArrowUp');
-        expect(onChange).toHaveBeenLastCalledWith('/items/cheese_sword');
+        const highlighted = () => document.getElementById(list.getAttribute('aria-activedescendant')).dataset.itemHrid;
+        const steps = [
+            ['ArrowDown', '/items/infernal_sword'],
+            ['ArrowUp', '/items/holy_sword'],
+            ['ArrowUp', '/items/cheese_sword'],
+            ['End', '/items/wooden_shield'],
+            ['Home', ''],
+            ['PageDown', '/items/wooden_shield'],
+            ['PageUp', ''],
+        ];
+        for (const [value, itemHrid] of steps) {
+            key(list, value);
+            expect(highlighted()).toBe(itemHrid);
+        }
+        expect(onChange).not.toHaveBeenCalled();
         key(list, 'End');
+        key(list, 'Enter');
         expect(onChange).toHaveBeenLastCalledWith('/items/wooden_shield');
         key(list, 'Home');
-        expect(onChange).toHaveBeenLastCalledWith('');
-        key(list, 'PageDown');
-        expect(onChange).toHaveBeenLastCalledWith('/items/wooden_shield');
-        key(list, 'PageUp');
-        expect(onChange).toHaveBeenLastCalledWith('');
-        key(list, 'Enter');
         key(list, ' ');
         expect(onChange).toHaveBeenLastCalledWith('');
     });
@@ -138,7 +143,7 @@ describe('Equipment Watch searchable item list', () => {
         expect(search.value).toBe('h');
         key(search, 'ArrowDown');
         expect(document.activeElement).toBe(list);
-        expect(onChange).toHaveBeenLastCalledWith('/items/cheese_sword');
+        expect(onChange).not.toHaveBeenCalled();
         key(list, 'Escape');
         expect(document.activeElement).toBe(search);
         expect(shortcut).not.toHaveBeenCalled();

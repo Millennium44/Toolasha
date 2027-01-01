@@ -1036,7 +1036,7 @@ describe('Equipment Watch picker artwork and search', () => {
         option.querySelector('use').dispatchEvent(new MouseEvent('click', { bubbles: true }));
         expect(text()).toContain('Lowest Ask:');
         expect(equipmentSavingsPanel.panel.querySelector('[data-pick-add]').disabled).toBe(false);
-        expect(document.activeElement).toBe(equipmentSavingsPanel.panel.querySelector('[data-pick-item]'));
+        expect(document.activeElement).toBe(equipmentSavingsPanel.panel.querySelector('[data-pick-level="0"]'));
         sprite.remove();
     });
 
@@ -1046,7 +1046,11 @@ describe('Equipment Watch picker artwork and search', () => {
         search.value = 'holy';
         search.dispatchEvent(new Event('input'));
         search.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+        equipmentSavingsPanel.panel
+            .querySelector('[data-pick-item]')
+            .dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
         equipmentSavingsPanel.panel.querySelector('[data-pick-level="5"]').click();
+        equipmentSavingsPanel.panel.querySelector('[data-pick-change]').click();
         search = equipmentSavingsPanel.panel.querySelector('[data-pick-search]');
         expect(search.value).toBe('holy');
         const options = equipmentSavingsPanel.panel.querySelectorAll('[role="option"]');
@@ -1060,6 +1064,7 @@ describe('Equipment Watch picker artwork and search', () => {
     test('unknown search does not discard the selection, its cost or enhancement', () => {
         openPicker().querySelector('[data-item-hrid="/items/holy_sword"]').click();
         equipmentSavingsPanel.panel.querySelector('[data-pick-level="5"]').click();
+        equipmentSavingsPanel.panel.querySelector('[data-pick-change]').click();
         const search = equipmentSavingsPanel.panel.querySelector('[data-pick-search]');
         search.value = 'nothing matches this';
         search.dispatchEvent(new Event('input'));
@@ -1079,6 +1084,7 @@ describe('Equipment Watch picker artwork and search', () => {
         openPicker().querySelector('[data-item-hrid="/items/unpriced_sword"]').click();
         expect(text()).toContain('Nobody is selling this one, and it cannot be reached at the anvil either.');
         expect(equipmentSavingsPanel.panel.querySelector('[data-pick-add]').disabled).toBe(false);
+        equipmentSavingsPanel.panel.querySelector('[data-pick-change]').click();
         equipmentSavingsPanel.panel.querySelector('[data-item-hrid=""]').click();
         expect(equipmentSavingsPanel.panel.querySelector('[data-pick-add]').disabled).toBe(true);
         expect(equipmentSavingsPanel.panel.querySelector('[aria-selected="true"]').dataset.itemHrid).toBe('');
@@ -5026,5 +5032,71 @@ describe('a refused Watch keeps the form', () => {
         } finally {
             game.unreadable = false;
         }
+    });
+});
+
+describe('Equipment Watch picker, collapsed once picked', () => {
+    const find = (selector) => equipmentSavingsPanel.panel.querySelector(selector);
+    const press = (node, key) =>
+        node.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+    const type = (value) => {
+        const search = find('[data-pick-search]');
+        search.value = value;
+        search.dispatchEvent(new Event('input'));
+        return search;
+    };
+
+    test('a click closes the list, the picked row reopens it and Escape keeps the pick', () => {
+        openPicker().querySelector('[data-item-hrid="/items/holy_sword"]').click();
+        expect(find('[data-pick-item]')).toBeNull();
+        expect(find('[data-pick-search]')).toBeNull();
+        expect(find('[data-pick-change]').textContent).toContain('Holy Sword');
+        expect(document.activeElement).toBe(find('[data-pick-level="0"]'));
+        find('[data-pick-level="5"]').click();
+
+        find('[data-pick-change]').click();
+        expect(document.activeElement).toBe(find('[data-pick-search]'));
+        press(find('[data-pick-search]'), 'ArrowDown');
+        press(find('[data-pick-item]'), 'ArrowDown');
+        expect(find('[data-pick-item]')).not.toBeNull();
+        press(find('[data-pick-item]'), 'Escape');
+        expect(find('[data-pick-item]')).toBeNull();
+        expect(document.activeElement).toBe(find('[data-pick-change]'));
+        expect(find('[data-pick-change]').textContent).toContain('Holy Sword');
+
+        find('[data-pick-change]').click();
+        press(find('[data-pick-search]'), 'Escape');
+        expect(find('[data-pick-item]')).toBeNull();
+
+        find('[data-pick-add]').click();
+        expect(watchedTargets()[0]).toMatchObject({ itemHrid: '/items/holy_sword', enhancementLevel: 5 });
+    });
+
+    test('a redraw keeps the reopened list, its search, highlight, scroll and focus; another slot starts clean', () => {
+        const game = vi.fn();
+        document.addEventListener('keydown', game);
+        openPicker().querySelector('[data-item-hrid="/items/holy_sword"]').click();
+        press(find('[data-pick-level="0"]'), 'w');
+        find('[data-pick-change]').click();
+        type('sword');
+        press(find('[data-pick-search]'), 'ArrowDown');
+        press(find('[data-pick-item]'), 'Home');
+        find('[data-pick-item]').scrollTop = 40;
+        const highlighted = find('[data-pick-item]').getAttribute('aria-activedescendant');
+
+        equipmentSavingsPanel.render();
+
+        expect(find('[data-pick-search]').value).toBe('sword');
+        expect(find('[data-pick-item]').getAttribute('aria-activedescendant')).toBe(highlighted);
+        expect(find('[data-pick-item]').scrollTop).toBe(40);
+        expect(document.activeElement).toBe(find('[data-pick-item]'));
+        expect(game).not.toHaveBeenCalled();
+        document.removeEventListener('keydown', game);
+
+        find('[data-watch-slot="feet"]').click();
+        expect(find('[data-pick-change]')).toBeNull();
+        expect(find('[data-pick-search]').value).toBe('');
+        expect(find('[data-pick-add]').disabled).toBe(true);
+        expect(find('[data-pick-level="3"]').disabled).toBe(true);
     });
 });
