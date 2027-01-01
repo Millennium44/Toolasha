@@ -6,6 +6,11 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Equipment Watch uses the copy you already have
+
+- Crafting no longer asks for a second or higher copy of a piece you hold just because yours would sell for more. The same goes for the Combat Sim's upgrade costs. When another craft is cheaper, the one from your copy is still listed.
+- Adding an item takes less room: the list closes once you pick, leaving the levels and the Watch button in view. The pencil opens it again.
+
 ### Bulk Sell names what an item is kept for
 
 An item held back for a goal or a crafting plan now says which one, such as "Kept for your goal Sinister Cape +10: Gobo Essence", instead of only "claimed elsewhere".
