@@ -53,9 +53,9 @@ class AbilityBookCalculator {
         });
 
         config.onSettingChange('ironCow_enabled', () => {
-            const hidden = cannotBuy();
+            const display = cannotBuy() ? 'none' : '';
             document.querySelectorAll('[data-mwi-market-buy]').forEach((button) => {
-                button.hidden = hidden;
+                button.style.display = display;
             });
         });
 
@@ -475,7 +475,8 @@ class AbilityBookCalculator {
         // Whoever cannot buy keeps only the shop's button
         if (!useTesterShop) {
             buyButton.dataset.mwiMarketBuy = '1';
-            buyButton.hidden = cannotBuy();
+            // Inline, since a page rule setting `display` on buttons beats the hidden attribute
+            if (cannotBuy()) buyButton.style.display = 'none';
         }
         buyButton.addEventListener('click', async () => {
             if (!(currentBooks > 0) || (!useTesterShop && cannotBuy())) return;

@@ -566,7 +566,9 @@ describe('a character that cannot buy', () => {
         const el = panel();
         await abilityBookCalculator.injectCalculator(el, { level: 9, xp: table[9] }, 500, '/items/poke');
 
-        const shown = [...el.querySelectorAll('button')].filter((b) => /buy/i.test(b.textContent) && !b.hidden);
+        const shown = [...el.querySelectorAll('button')].filter(
+            (b) => /buy/i.test(b.textContent) && b.style.display !== 'none'
+        );
         expect(shown).toHaveLength(offered ? 1 : 0);
     });
 });
