@@ -107,6 +107,7 @@ import {
     resolveRuleTabs,
     rulesVersionNow,
 } from './custom-tabs-rules.js';
+import { LOADOUT_RULE_ID } from './custom-tabs-loadout-mark.js';
 import { markToolashaSurface } from '../../../utils/surface-marker.js';
 import { otherBeltHrid, resolveStoredHrid, withBeltAliases } from '../../../utils/talisman-belt-aliases.js';
 
@@ -1353,6 +1354,9 @@ export default class CustomTabsUI {
         });
         this._unregisterHandlers.push(unregisterTileGap);
 
+        // The built-in loadout mark comes and goes with Loadout Snapshot, and once its store is read
+        this._unregisterHandlers.push(config.onSettingChange('loadoutSnapshot', () => this._releaseRules()));
+
         // Re-apply layout when inventory changes.
         // Uses requestAnimationFrame instead of a long debounce — rAF fires at the next frame
         // boundary (~16ms), by which point React has finished swapping tile elements for
@@ -1438,6 +1442,7 @@ export default class CustomTabsUI {
         this._unregisterHandlers.push(() => {
             getLoadoutSnapshot().offUpdate(this._loadoutBindingHandler);
         });
+        this._releaseRulesWhenLoadoutsRead();
     }
 
     cleanup() {
@@ -1731,6 +1736,17 @@ export default class CustomTabsUI {
         if (this._drawn && this._drawn.version !== rulesVersionNow()) this._onRulesChange();
     }
 
+    /** The loadout store fills after start and says nothing when it has: draw its mark then */
+    async _releaseRulesWhenLoadoutsRead() {
+        const ticket = captureOwner(this);
+        try {
+            await getLoadoutSnapshot().whenReady?.();
+            if (stillOurs(ticket)) this._releaseRules();
+        } catch (error) {
+            console.error('[CustomTabs] Waiting for the loadouts failed:', error);
+        }
+    }
+
     /** @param {HTMLElement} invContainer */
     _watchRulesHold(invContainer) {
         if (this._rulesHoldBound === invContainer) return;
@@ -1795,7 +1811,7 @@ export default class CustomTabsUI {
         });
     }
 
-    /** @returns {string[]} What a walk on this tab leaves out: stacks the tab holds only part of */
+    /** @returns {string[]} What a walk on this tab leaves out: shared stacks and loadout copies */
     _splitEntries(tab) {
         return splitEntries(this._config, tab.id, {
             live: liveRules(),
@@ -1810,12 +1826,12 @@ export default class CustomTabsUI {
             const name = dataManager.getInitClientData()?.itemDetailMap?.[base]?.name ?? base.split('/').pop();
             return name + key.slice(base.length).replace('+', ' +');
         });
-        return names.length ? `. Left out, shared with other tabs: ${names.join(', ')}` : '';
+        return names.length ? `. Left out, shared or kept for loadouts: ${names.join(', ')}` : '';
     }
 
-    /** Say on a walk's button that it has nothing but shared stacks, which it does not take */
+    /** Say on a walk's button that it has nothing but what it does not take */
     _sayLeftOut(button, label) {
-        button.textContent = 'Shared with other tabs, left out';
+        button.textContent = 'Shared or in loadouts, left out';
         setTimeout(() => {
             if (button.isConnected) button.textContent = label;
         }, 3000);
@@ -5591,7 +5607,7 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
         for (const id of marksOf(tab)) {
             if (supplied.some((rule) => rule.id === id)) continue;
             // Its label comes with the marks, so until then the id is read as words
-            const words = id.replace(/-+/g, ' ').trim();
+            const words = (id === LOADOUT_RULE_ID ? 'in loadouts' : id).replace(/-+/g, ' ').trim();
             option(id, `${words.charAt(0).toUpperCase()}${words.slice(1)} (no marks yet)`);
         }
         const [picksBox, ...markBoxes] = group.querySelectorAll('input');
@@ -6378,6 +6394,9 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
         // loadouts into the departing character's bindings is the same
         // contamination `_save` refuses, caught one step earlier.
         if (!this._isConfigForCurrentCharacter()) return;
+
+        // What the built-in loadout mark names may have moved with them
+        this._releaseRules();
 
         const loadoutSnapshot = getLoadoutSnapshot();
         const snapshots = loadoutSnapshot.snapshots;

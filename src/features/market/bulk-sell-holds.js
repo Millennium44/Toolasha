@@ -84,3 +84,18 @@ export function collectHeldKeys(providers, onError) {
     const { whole, units } = collectHolds(providers, onError);
     return new Set([...whole, ...units.keys()]);
 }
+
+/**
+ * One saved loadout's gear, both ways a copy of it is told: at the levels it was saved with, and at the levels it
+ * would actually wear ("highest owned" wears the best copy there is now).
+ * @param {Object} store - The loadout snapshot store
+ * @param {Object} snapshot - One of its snapshots
+ * @returns {{saved: Array<Object>, resolved: Array<Object>}} Pieces with `itemHrid` and `enhancementLevel`
+ */
+export function loadoutGear(store, snapshot) {
+    const filled = (pieces) => (pieces || []).filter((piece) => piece?.itemHrid);
+    return {
+        saved: filled(snapshot?.equipment),
+        resolved: filled(store.resolveEquipment ? store.resolveEquipment(snapshot) : snapshot?.equipment),
+    };
+}

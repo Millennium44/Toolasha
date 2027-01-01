@@ -87,7 +87,7 @@ import {
     parseShorthandAmount,
     parseItemCount,
 } from '../../utils/number-parser.js';
-import { holdKey, collectHolds, collectHeldKeys } from './bulk-sell-holds.js';
+import { holdKey, collectHolds, collectHeldKeys, loadoutGear } from './bulk-sell-holds.js';
 import sellChoices from './bulk-sell-choices.js';
 import {
     CanceledUnits,
@@ -556,16 +556,13 @@ export function loadoutHolds() {
         // owned" loadout will wear the best copy owned now (the resolved key),
         // but the copy the snapshot was saved with may still be in the bags —
         // and a hold list that guards the wrong one lets the equipped copy sell
-        for (const piece of snapshot.equipment || []) {
-            if (piece?.itemHrid) add(piece.itemHrid, piece.enhancementLevel);
-        }
+        const gear = loadoutGear(store, snapshot);
+        for (const piece of gear.saved) add(piece.itemHrid, piece.enhancementLevel);
         // Food and drinks the loadout brings into a fight: the next switch to it needs them in the bags
         for (const slot of [...(snapshot.food || []), ...(snapshot.drinks || [])]) {
             if (slot?.itemHrid) add(slot.itemHrid, 0);
         }
-        for (const piece of store.resolveEquipment?.(snapshot) || []) {
-            if (piece?.itemHrid) add(piece.itemHrid, piece.enhancementLevel);
-        }
+        for (const piece of gear.resolved) add(piece.itemHrid, piece.enhancementLevel);
     }
     return holds;
 }

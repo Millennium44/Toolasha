@@ -16,6 +16,15 @@ vi.mock('../../../core/data-manager.js', () => ({
     },
 }));
 vi.mock('../../../utils/adoption-consent.js', () => ({}));
+vi.mock('../../../core/config.js', () => ({ default: { getSetting: (key) => Boolean(world.settings?.[key]) } }));
+vi.mock('../../combat/loadout-snapshot.js', () => ({
+    default: {
+        get snapshotsReady() {
+            return world.unread !== true;
+        },
+        getAllSnapshots: () => world.loadouts || [],
+    },
+}));
 
 const rules = await import('./custom-tabs-rules.js');
 const data = await import('./custom-tabs-data.js');
@@ -462,5 +471,80 @@ describe('a counted mark divides a pile', () => {
         }
         rules.setRules('c1', null);
         stop();
+    });
+});
+
+describe('the built-in loadout mark', () => {
+    const RING = '/items/ring';
+    const stack = (count, itemLocationHrid = '/item_locations/inventory') => ({
+        itemHrid: RING,
+        enhancementLevel: 0,
+        count,
+        itemLocationHrid,
+    });
+    const worn = stack(1, '/item_locations/ring');
+    const loadout = (...equipment) => ({
+        equipment,
+        food: [{ itemHrid: '/items/food' }],
+        drinks: [{ itemHrid: '/items/tea' }],
+    });
+    const ring = { itemHrid: RING, enhancementLevel: 0 };
+    const config = { tabs: [ruled('gear', 'loadouts'), hand('rest', [RING])] };
+    const divided = () => {
+        const view = rules.resolveRuleTabs(config, rules.liveRules(), true);
+        return Object.fromEntries(rules.shareOut(view, rules.bagCounts(), true).get(RING)?.units ?? []);
+    };
+
+    beforeEach(() => {
+        world.settings = { loadoutSnapshot: true };
+        world.unread = false;
+        world.loadouts = [loadout(ring), loadout(ring)];
+        world.inv = [stack(6)];
+    });
+    afterEach(() => {
+        world.settings = {};
+        world.loadouts = [];
+        world.inv = [];
+    });
+
+    test.each([
+        ['two loadouts of one piece need one copy', [], { gear: 1, rest: 5 }],
+        ['a worn copy is the one they need', [worn], {}],
+    ])('%s, with no companion script', (_name, equipped, units) => {
+        world.inv.push(...equipped);
+        expect(rules.liveRules().get('loadouts').items).toEqual([RING]);
+        expect(divided()).toEqual(units);
+    });
+
+    test('only gear, following a loadout edit, and no supplied rule can drop or replace it', () => {
+        const before = rules.rulesVersionNow();
+        rules.setRules('c1', [{ id: 'loadouts', label: 'Mine', glyph: '', items: [X] }]);
+        rules.setRules('c1', null);
+        expect(rules.liveRules().get('loadouts').items).toEqual([RING]);
+        expect(rules.rulesVersionNow()).toBe(before);
+        world.loadouts = [loadout({ itemHrid: RING, enhancementLevel: 5 })];
+        expect(rules.liveRules().get('loadouts').items).toEqual([`${RING}+5`]);
+        expect(rules.rulesVersionNow()).toBeGreaterThan(before);
+    });
+
+    test.each([
+        ['the loadouts are unread', () => (world.unread = true)],
+        ['Loadout Snapshot is off', () => (world.settings = {})],
+    ])('while %s the tab waits rather than reading empty', (_name, make) => {
+        make();
+        expect(rules.liveRules()).toBeNull();
+        expect(rules.resolveRuleTabs(config, rules.liveRules(), true).tabs[0]).toMatchObject({
+            waiting: true,
+            missing: true,
+        });
+    });
+
+    test('its copies are never sold or walked', () => {
+        const options = { live: rules.liveRules(), topTabPriority: true };
+        expect(rules.tabSellSets(config, 'gear', options).tabItems.has(RING)).toBe(false);
+        expect(rules.actableEntries(config, 'gear', options)).toEqual([]);
+        world.inv = [stack(1)];
+        expect(rules.actableEntries(config, 'gear', options)).toEqual([]);
+        expect(rules.splitEntries(config, 'gear', options)).toEqual([RING]);
     });
 });

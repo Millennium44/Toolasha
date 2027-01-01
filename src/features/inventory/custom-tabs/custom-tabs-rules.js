@@ -24,14 +24,18 @@ import {
     shownTabEntries,
     tabClaimPlan,
 } from './custom-tabs-data.js';
+import { LOADOUT_RULE_ID, loadoutRule } from './custom-tabs-loadout-mark.js';
 
 const ITEM_KEY = /^\/items\/[a-z0-9_]+(\+[1-9]\d*)?$/;
 const MAX_LABEL = 40;
 const MAX_GLYPH = 4;
 
-/** `{characterId, raw, byId}`, or null when no rules are supplied */
+/** The supplied rules as `{characterId, raw, byId}`, or null when there are none. The built-in one is not in it */
 let held = null;
 let version = 0;
+/** The built-in loadout rule as last looked at, and the supplied rules with it added */
+let builtin = null;
+let merged = null;
 const listeners = new Set();
 
 const playing = () => {
@@ -43,7 +47,7 @@ const playing = () => {
 function cleanRule(rule) {
     if (!rule || typeof rule !== 'object') return null;
     const { id, label, glyph = '', items } = rule;
-    if (!isRuleId(id) || !Array.isArray(items)) return null;
+    if (!isRuleId(id) || id === LOADOUT_RULE_ID || !Array.isArray(items)) return null;
     if (typeof label !== 'string' || !label.trim() || label.length > MAX_LABEL) return null;
     if (typeof glyph !== 'string' || [...glyph].length > MAX_GLYPH) return null;
     const keys = [...new Set(items.filter((key) => typeof key === 'string' && ITEM_KEY.test(key)))];
@@ -101,13 +105,34 @@ export function setRules(characterId, rules) {
     }
 }
 
-/** @returns {?Map<string, Object>} The rules supplied for the character playing, by id; null when there are none */
-export function liveRules() {
-    return held && held.characterId === playing() ? held.byId : null;
+/** Look at the loadouts again; a change in what they name moves the version */
+function builtinRule() {
+    const now = loadoutRule();
+    if (now !== builtin) {
+        builtin = now;
+        merged = null;
+        version += 1;
+    }
+    return builtin;
 }
 
-/** @returns {number} A count that moves whenever the supplied rules do */
+/**
+ * @returns {?Map<string, Object>} The rules for the character playing, by id: those supplied and the built-in loadout
+ *   one. Null when there are none
+ */
+export function liveRules() {
+    const supplied = held && held.characterId === playing() ? held.byId : null;
+    const gear = builtinRule();
+    if (!gear) return supplied;
+    if (!merged || merged.supplied !== supplied) {
+        merged = { supplied, byId: new Map([...(supplied ?? []), [gear.id, gear]]) };
+    }
+    return merged.byId;
+}
+
+/** @returns {number} A count that moves whenever the rules do */
 export function rulesVersionNow() {
+    builtinRule();
     return version;
 }
 
@@ -231,6 +256,8 @@ export function resolveRuleTabs(config, rules, topTabPriority) {
             const counts = new Map(
                 marked.map((key) => [key, countFor(supplied, key)]).filter(([, count]) => count !== null)
             );
+            const gear = supplied.find((rule) => rule.id === LOADOUT_RULE_ID);
+            const gearKeys = new Set(marked.filter((key) => gear?.items.includes(key)));
             const missing = supplied.length < marks.size;
             return {
                 ...tab,
@@ -238,6 +265,7 @@ export function resolveRuleTabs(config, rules, topTabPriority) {
                 markKeys: new Set(marked),
                 children,
                 ...(counts.size ? { counts } : {}),
+                ...(gearKeys.size ? { gearKeys } : {}),
                 ...(missing ? { missing } : {}),
                 ...(supplied.length === 0 && !picksShown(tab) ? { waiting: true } : {}),
             };
@@ -344,8 +372,8 @@ const subtreeIds = (tab, ids = new Set()) => {
 };
 
 /**
- * The entries a tab's walk may act on under one set of rules, and those left out because a walk acts on a whole stack:
- * a pile the tab holds only part of.
+ * The entries a tab's walk may act on under one set of rules, and those left out: a pile the tab holds only part of
+ * (a walk acts on a whole stack), and copies held for a loadout.
  */
 function tabEntries(config, tabId, rules, topTabPriority, bag) {
     const view = resolveRuleTabs(config, rules, topTabPriority);
@@ -353,7 +381,8 @@ function tabEntries(config, tabId, rules, topTabPriority, bag) {
     if (!tab) return { entries: [], left: [] };
     const shown = shownTabEntries(view, tab, { topTabPriority });
     const shares = shareOut(view, bag, topTabPriority);
-    const entries = shown.filter((key) => !shares.has(key) && !shares.has(otherKey(key)));
+    const gear = (key) => tab.gearKeys?.has(key);
+    const entries = shown.filter((key) => !gear(key) && !shares.has(key) && !shares.has(otherKey(key)));
     const left = [];
     for (const [key, share] of shares) {
         const units = share.units.get(tabId);
@@ -361,7 +390,7 @@ function tabEntries(config, tabId, rules, topTabPriority, bag) {
         const name = [key, otherKey(key)].find((other) => tab.items.includes(other));
         const listed = name ?? (tab.items.includes(getBaseHrid(key)) ? getBaseHrid(key) : null);
         if (!listed) continue;
-        if (units === share.total) entries.push(listed);
+        if (units === share.total && !gear(listed)) entries.push(listed);
         else left.push(listed);
     }
     // In the tab's own order
@@ -384,7 +413,7 @@ export function actableEntries(config, tabId, { drawn, live, topTabPriority }) {
     return now.filter((key) => seen.has(key));
 }
 
-/** @returns {string[]} The entries a walk on this tab leaves out because the tab holds only part of the stack */
+/** @returns {string[]} The entries a walk on this tab leaves out: shared stacks and loadout copies */
 export function splitEntries(config, tabId, { live, topTabPriority }) {
     if (!hasRuleTab(config?.tabs)) return [];
     return tabEntries(config, tabId, live, topTabPriority, bagCounts()).left;
