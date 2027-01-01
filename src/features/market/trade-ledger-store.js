@@ -696,13 +696,14 @@ registerSyncMerge({
     // Nothing beside the key has to be read on a pull; naming none is what asks for `key` and `sides`
     companions: () => [],
     pull: (local, incoming, context) => tradeLedgerStore._foldPulledDay(local, incoming, context),
-    livePullSafe: (key) => tradeLedgerStore._holdsNothingOf(key),
+    livePullSafe: (key) => tradeLedgerStore._takesPull(key),
     label: 'Trade ledger fills (daily)',
 });
 registerSyncMerge({
     store: LEDGER_STORE,
     base: STATE_BASE,
     merge: mergeStates,
+    livePullSafe: (key) => tradeLedgerStore._takesPull(key),
     label: 'Trade ledger baselines',
 });
 
@@ -757,6 +758,13 @@ class TradeLedgerStore {
         this._generation = 0;
         /** What waits while a login's re-read runs, oldest first (see {@link _afterReread}); null when none does */
         this._held = null;
+        /**
+         * A pull that writes this ledger: 'landing' from the moment it asks (see {@link _takesPull}) until it is
+         * announced, then 'landed' until memory has been read again. Until then memory's baselines may be behind
+         * the stored ones, so every live update is read only after a re-read.
+         * @type {'landing'|'landed'|null}
+         */
+        this._pulling = null;
         /**
          * The character id `records` and `states` were loaded for, set where {@link load} marks the ledger loaded and
          * cleared by {@link handleCharacterSwitch}. The data manager moves its current id one macrotask before it
@@ -882,10 +890,61 @@ class TradeLedgerStore {
      * @private
      */
     _holdsNothingOf(key) {
-        const charId = DAY_RECORD_RE.exec(key)?.[1];
+        const charId = this._ownerOfKey(key);
         const current = dataManager.getCurrentCharacterId();
         if (!charId || !current) return false;
         return charId !== String(current) && charId !== String(this._loadedFor);
+    }
+
+    /**
+     * @param {string} key - Storage key of a day record or of a character's baselines
+     * @returns {string|null} Whose it is
+     * @private
+     */
+    _ownerOfKey(key) {
+        const day = DAY_RECORD_RE.exec(key)?.[1];
+        if (day) return day;
+        return key.startsWith(`${STATE_BASE}_`) ? key.slice(STATE_BASE.length + 1) : null;
+    }
+
+    /**
+     * Whether a sync pull may write a day record or the baselines now without a reload.
+     *
+     * Every write here folds (rows by union, baselines furthest along), so the pulled copy is safe; what can go
+     * wrong is a live update compared with a baseline from before the pull, which would record the pulled fill
+     * again. So the question itself, asked before the pull writes and again after, marks the ledger: from there
+     * on a live update waits for a re-read, until one has succeeded after the pull ({@link _rereadAfterPull}).
+     * Refused, which leaves the reload message, while a load or a login's re-read is running (it can have read the
+     * rows before the pull and the baselines after), between two characters, and on a store that is not split.
+     * @param {string} key - Storage key
+     * @returns {boolean} True when the pull may leave the key open
+     * @private
+     */
+    _takesPull(key) {
+        if (this._holdsNothingOf(key)) return true;
+        const current = dataManager.getCurrentCharacterId();
+        if (!current || this._ownerOfKey(key) !== String(current)) return false;
+        // Never switched on: nothing in memory, and switching it on reads what is stored
+        if (!this.isInitialized && !this.isLoaded) return true;
+        if (!this.isLoaded || this._departing() || this._legacy) return false;
+        // One a live update started while this pull lands is followed by another once the pull is announced
+        if (this._held && !this._pulling) return false;
+        // The pull report asks too, long after; only a pull under way has anything to wait for
+        if (storage.isRestoreInProgress?.()) this._pulling = 'landing';
+        return true;
+    }
+
+    /**
+     * Read the ledger again once a pull that wrote it is announced, rows and baselines together. Live updates wait
+     * meanwhile. A read that fails leaves the mark, and the next live update tries again before it is compared.
+     * @returns {Promise<void>}
+     * @private
+     */
+    async _rereadAfterPull() {
+        if (!this._pulling) return;
+        this._pulling = 'landed';
+        // A re-read already under way sees the mark when it ends, and reads once more before anything waiting is read
+        if (!this._held) await this._afterReread(() => {});
     }
 
     /**
@@ -1391,6 +1450,7 @@ class TradeLedgerStore {
         };
         this.updateHandler = (data) => {
             if (this._held) this._held.push(() => this.handleMarketUpdate(data));
+            else if (this._pulling) void this._afterReread(() => this.handleMarketUpdate(data));
             else this.handleMarketUpdate(data);
         };
 
@@ -1422,8 +1482,16 @@ class TradeLedgerStore {
         }
         const held = [readLogin];
         this._held = held;
-        await withTimeout(this.load({ reread: true }), MIGRATION_TIMEOUT_MS, undefined);
-        if (this._held === held) this._readHeld();
+        let landed;
+        let whole;
+        do {
+            landed = this._pulling === 'landed';
+            whole = await withTimeout(this.load({ reread: true }), MIGRATION_TIMEOUT_MS, false);
+            if (this._held !== held) return;
+            // A pull announced during that read may have landed between its rows and its baselines: read again
+        } while (!landed && this._pulling === 'landed');
+        if (landed && whole && this._pulling === 'landed') this._pulling = null;
+        this._readHeld();
     }
 
     /**
@@ -1461,7 +1529,7 @@ class TradeLedgerStore {
      * a single key that has come back from somewhere.
      * @param {{reread?: boolean}} [options] - `reread` for a ledger already in memory: a read that fails then leaves
      *   its answer about what could not be read as it was, since memory still holds what the first load read
-     * @returns {Promise<void>}
+     * @returns {Promise<boolean>} Whether everything stored was read, rows and baselines
      */
     async load({ reread = false } = {}) {
         // The character is captured once, before the first read, and every key
@@ -1478,11 +1546,12 @@ class TradeLedgerStore {
         const current = () => this._generation === started && ledgerCharId() === charId;
         const capsEpoch = this._capsEpoch;
         let unreadable = false;
+        let statesRead = false;
         /** Days that could not be read; one the split met after it was given up on does not reach this load */
         let days = [];
         try {
             const markerProbe = await storage.tryGet(charKey(SPLIT_MARKER_BASE, charId), LEDGER_STORE);
-            if (!current()) return;
+            if (!current()) return false;
             if (markerProbe === null) {
                 unreadable = true;
                 console.warn('[TradeLedger] Records could not be read; keeping the in-memory copy');
@@ -1491,19 +1560,19 @@ class TradeLedgerStore {
                 const buckets = await this._readBuckets(charId);
                 let stored = buckets.records;
                 const legacyProbe = await storage.tryGet(charKey(RECORDS_BASE, charId), LEDGER_STORE);
-                if (!current()) return;
+                if (!current()) return false;
                 unreadable = !buckets.readable || legacyProbe === null;
                 // Only when nothing else is missing do the days say all of it
                 if (legacyProbe !== null) days = buckets.unreadDays;
                 if (legacyProbe?.found && Array.isArray(legacyProbe.value)) {
                     stored = mergeRecords(stored, legacyProbe.value);
                     await withTimeout(this._absorbLegacy(charId, legacyProbe.value), MIGRATION_TIMEOUT_MS, undefined);
-                    if (!current()) return;
+                    if (!current()) return false;
                 }
                 this.records = mergeRecords(stored, this.records);
             } else {
                 const recordsProbe = await storage.tryGet(charKey(RECORDS_BASE, charId), LEDGER_STORE);
-                if (!current()) return;
+                if (!current()) return false;
                 if (recordsProbe === null) {
                     unreadable = true;
                     console.warn('[TradeLedger] Records could not be read; keeping the in-memory copy');
@@ -1511,7 +1580,7 @@ class TradeLedgerStore {
                     const stored = recordsProbe.found
                         ? recordsProbe.value
                         : (await readScoped(RECORDS_BASE, LEDGER_STORE, [])) || [];
-                    if (!current()) return;
+                    if (!current()) return false;
                     // A split that hangs must not hold up the features that
                     // initialize after this one: fall back to the legacy path
                     const unreadDays = [];
@@ -1520,7 +1589,7 @@ class TradeLedgerStore {
                         MIGRATION_TIMEOUT_MS,
                         false
                     );
-                    if (!current()) return;
+                    if (!current()) return false;
                     this._legacy = !split;
                     if (unreadDays.length > 0) {
                         unreadable = true;
@@ -1531,15 +1600,16 @@ class TradeLedgerStore {
             }
 
             const statesProbe = await storage.tryGet(charKey(STATE_BASE, charId), LEDGER_STORE);
-            if (!current()) return;
+            if (!current()) return false;
             if (statesProbe === null) {
                 console.warn('[TradeLedger] Listing baselines could not be read; keeping the in-memory copy');
             } else {
                 const stored = statesProbe.found
                     ? statesProbe.value
                     : (await readScoped(STATE_BASE, LEDGER_STORE, {})) || {};
-                if (!current()) return;
+                if (!current()) return false;
                 this.states = mergeStates(stored, this.states);
+                statesRead = true;
             }
         } catch (error) {
             unreadable = true;
@@ -1548,7 +1618,7 @@ class TradeLedgerStore {
             // Keep whatever is in memory; an empty ledger here would be written
             // back over the stored one by the next fill
         }
-        if (!current()) return;
+        if (!current()) return false;
         // Rows still waiting for storage are part of this ledger however the reads above went
         const unsaved = this._unsavedFills.get(charId);
         if (unsaved) {
@@ -1568,6 +1638,7 @@ class TradeLedgerStore {
         // would otherwise wait for this character's next fill to go
         if (!this._legacy && this.records.length >= LEDGER_RECORD_CAP) this.saveRecords(new Set());
         this._repairOverRecorded(null, capsEpoch);
+        return !unreadable && statesRead;
     }
 
     /**
@@ -2411,6 +2482,7 @@ class TradeLedgerStore {
     async handleCharacterSwitch() {
         this.disable();
         this._generation += 1;
+        this._pulling = null;
         this._statesOwed = false;
         this._writtenDays = new Map();
         this._pullCaps = null;
@@ -2448,6 +2520,9 @@ storage.onBeforeTeardown?.(() => {
 });
 
 // A row written while the pull was running has to be written again now it has landed (see `_writeFills`)
-onSyncPullApplied(() => tradeLedgerStore._retryUnsaved());
+onSyncPullApplied(async () => {
+    await tradeLedgerStore._rereadAfterPull();
+    tradeLedgerStore._retryUnsaved();
+});
 
 export default tradeLedgerStore;

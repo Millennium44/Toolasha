@@ -688,15 +688,17 @@ describe('the download goes to a registration of its own pull fold, and nowhere 
 });
 
 describe("another character's days", () => {
-    test('a pull leaves them unlatched; the shown and the loaded character, and a restore, still latch', () => {
+    test('a pull leaves them unlatched; the character being loaded or left, and a restore, still latch', () => {
         const key = (charId) => recordKey(charId, bucketOf({ t: T(10) }));
         tradeLedgerStore._loadedFor = 'leaving456';
+        tradeLedgerStore.isInitialized = true;
 
         expect(isLivePullSafeKey(STORE, key('other789'))).toBe(true);
         expect(isLivePullSafeKey(STORE, key('market123'))).toBe(false);
         expect(isLivePullSafeKey(STORE, key('leaving456'))).toBe(false);
         expect(isLiveSafeKey(STORE, key('other789'))).toBe(false);
         tradeLedgerStore._loadedFor = null;
+        tradeLedgerStore.isInitialized = false;
     });
 });
 
