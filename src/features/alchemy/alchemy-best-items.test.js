@@ -1435,6 +1435,19 @@ describe('the Buy / Sell pricing dropdowns in the modal header', () => {
         ]);
     });
 
+    test('the dropdowns stay hidden while folded, and are not offered in Iron Cow Mode', () => {
+        const shown = () => [buySelect(), sellSelect()].map((select) => select.style.display);
+        bestItems.minimizeCtl.button.click();
+        writeElsewhere('profitCalc_pricingMode', 'optimistic');
+        expect(shown()).toEqual(['none', 'none']);
+
+        bestItems.minimizeCtl.button.click();
+        expect(shown()).toEqual(['', '']);
+
+        writeElsewhere('ironCow_enabled', true);
+        expect(shown()).toEqual(['none', 'none']);
+    });
+
     test('a choice writes the mode and tick, and re-ranks once', async () => {
         await bestItems.loadRankings('coinify');
         expect(profitCell()).toContain('1.0K');

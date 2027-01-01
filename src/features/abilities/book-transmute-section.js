@@ -408,7 +408,7 @@ export function createTransmuteSection({
         const used = Math.min(held, needCount(e.plan, wanted, e.source.bulkMultiplier));
         return perCopy > 0 ? { discount: used * perCopy, used, held } : { ...none, held, used };
     };
-    /** Market value wording (Iron Cow): no buying framing */
+    /** Value wording (Iron Cow): no buying framing */
     const isValued = () => typeof valued === 'function' && valued() === true;
     /**
      * Where a drop with no press of its own starts, from the caller's own choices (the Lookup: the keep list, its
@@ -1632,7 +1632,7 @@ export function createTransmuteSection({
                 total < 0 ? `earns ~${formatKMB(Math.round(-total))}` : `~${formatKMB(Math.round(total))} coins`;
             // Only an estimate the coin figure reads: the target's own price never enters it
             const estimated = chosen.estimated.some((h) => h !== targetHrid);
-            coins = `<span title="For the count shown: the inputs ${isValued() ? 'at their market value' : 'bought'}, coin fees, catalyst and tea, less what the other outputs sell for after tax (${keptAtBuyPrice ? 'kept ones count at their buy price, ignored ones as nothing' : 'kept ones count as nothing'})">${figure}${chosen.incomplete.length ? ' (catalyst/tea not counted)' : ''}${estimated ? ' (estimated)' : ''}${order.partial ? ' (spares unpriced)' : ''}</span>`;
+            coins = `<span title="For the count shown: the inputs ${isValued() ? 'at their value' : 'bought'}, coin fees, catalyst and tea, less what the other outputs sell for after tax (${keptAtBuyPrice ? 'kept ones count at their buy price, ignored ones as nothing' : 'kept ones count as nothing'})">${figure}${chosen.incomplete.length ? ' (catalyst/tea not counted)' : ''}${estimated ? ' (estimated)' : ''}${order.partial ? ' (spares unpriced)' : ''}</span>`;
         } else {
             const names = (chosen.net?.missing || []).map((m) =>
                 m === 'source' ? chosen.source.name : m === 'target' ? targetName : nameOf(m)
@@ -1706,7 +1706,7 @@ export function createTransmuteSection({
                 m === 'source' ? source.name : m === 'target' ? targetName : nameOf(m)
             );
             return {
-                missing: `<span style="color: #999;">Enter a price for ${esc(names.join(', '))} to compare with ${isValued() ? 'its market value' : 'buying'}.</span>`,
+                missing: `<span style="color: #999;">Enter a price for ${esc(names.join(', '))} to compare with ${isValued() ? 'its value' : 'buying'}.</span>`,
             };
         }
         const wanted = Math.ceil(state.books);
@@ -1714,7 +1714,7 @@ export function createTransmuteSection({
         const total = Math.round(Math.abs(verdict.savingTotal));
         const headline = isValued()
             ? verdict.transmuteBetter
-                ? `Transmuting ${esc(source.name)} is worth <strong>${formatKMB(perBook)}</strong> more ${words.per} than its market value (${formatKMB(total)} total for ${numberFormatter(wanted)})`
+                ? `Transmuting ${esc(source.name)} is worth <strong>${formatKMB(perBook)}</strong> more ${words.per} than its value (${formatKMB(total)} total for ${numberFormatter(wanted)})`
                 : `Its value is higher by <strong>${formatKMB(perBook)}</strong> ${words.per} (${formatKMB(total)} total for ${numberFormatter(wanted)})`
             : verdict.transmuteBetter
               ? `Transmuting ${esc(source.name)} saves <strong>${formatKMB(perBook)}</strong> ${words.per} (${formatKMB(total)} total for ${numberFormatter(wanted)})`

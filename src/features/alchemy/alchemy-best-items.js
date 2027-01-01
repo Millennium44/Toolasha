@@ -800,8 +800,18 @@ class AlchemyBestItems {
         if (!this.modal) return;
         for (const select of this.modal.querySelectorAll('[data-mwi-pricing-side]')) {
             syncPricingSideSelect(select);
-            // Not offered while Iron Cow Mode holds the pricing settings
-            select.style.display = pricingRowsLocked() ? 'none' : '';
+        }
+        this._syncPricingVisibility();
+    }
+
+    /**
+     * Hide the header's dropdowns while the dialog is folded, and while Iron Cow Mode holds the pricing settings.
+     * @param {boolean} [folded] - Whether the dialog is minimized
+     */
+    _syncPricingVisibility(folded = Boolean(this.minimizeCtl?.collapsed)) {
+        const hidden = folded || pricingRowsLocked();
+        for (const select of this.modal?.querySelectorAll('[data-mwi-pricing-side]') ?? []) {
+            select.style.display = hidden ? 'none' : '';
         }
     }
 
@@ -2952,9 +2962,7 @@ class AlchemyBestItems {
                 // A folded card must not keep the dark backdrop or swallow clicks meant for the game, and the
                 // price dropdowns have no room beside the status line
                 foldModalBackdrop(this.modal, content, collapsed);
-                const hidden = collapsed || pricingRowsLocked();
-                buySelect.style.display = hidden ? 'none' : '';
-                sellSelect.style.display = hidden ? 'none' : '';
+                this._syncPricingVisibility(collapsed);
                 if (!collapsed && this.modal) this.renderTable();
             },
         });
