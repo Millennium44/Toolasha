@@ -388,7 +388,7 @@ function perDayText(perDay) {
  */
 export function sourceSupply(itemHrid, unitsPerHour, held, level = 0) {
     try {
-        if (!(unitsPerHour > 0) || !liquidityCapEnabled()) return null;
+        if (!(unitsPerHour > 0) || !liquidityCapEnabled('buying')) return null;
         const owned = held === undefined ? effectiveInventory(itemHrid, level) : Math.max(0, Number(held) || 0);
         if (heldCoversBuy({ unitsPerHour, held: owned })) return null;
         let volume = cachedItemVolume(itemHrid, level);

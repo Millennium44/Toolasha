@@ -163,6 +163,7 @@ export const IRON_COW_UNLOCKED_PRICED = new Set([
     'houseUpgradeCosts',
     'skillingOptimizer',
     'profitCalc_liquidityCap',
+    'profitCalc_liquidityCapBuying',
     'offlineProgressEconomics',
     'networth_goldSources',
     'scrollPlanner',

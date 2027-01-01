@@ -387,6 +387,7 @@ const MARKET_EXTRAS = [
     'market_enhanceProfitPerHour',
     'market_enhanceProfitAllLevels',
     'profitCalc_liquidityCap',
+    'profitCalc_liquidityCapBuying',
     'offlineProgressEconomics',
     'networth_abilityBooksAsInventory',
     'networth_goldSources',

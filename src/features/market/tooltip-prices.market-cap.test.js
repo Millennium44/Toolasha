@@ -23,6 +23,7 @@ vi.mock('../../core/config.js', () => ({
         getSettingValue: (key, fallback) => state.settings[key] ?? fallback,
         isFeatureEnabled: () => false,
         onSettingChange: () => () => {},
+        setSetting: (key, value) => (state.settings[key] = value),
         COLOR_TOOLTIP_INFO: '#abc',
         COLOR_TOOLTIP_LOSS: '#f00',
     },
@@ -99,6 +100,7 @@ const { default: marketLiquidity } = await import('../planner/market-liquidity.j
 const { clearRetransmuteCaches } = await import('../../utils/retransmute-value.js');
 const { formatKMB } = await import('../../utils/formatters.js');
 const { default: selfUseWanted } = await import('./self-use-wanted.js');
+const { installVolumeCapKey, uninstallVolumeCapKey } = await import('../../utils/volume-cap-key.js');
 
 const SWORD = '/items/cheese_sword';
 const CHEESE = '/items/cheese';
@@ -150,6 +152,7 @@ beforeEach(() => {
         itemTooltip_instead: true,
         profitCalc_pricingMode: 'hybrid',
         profitCalc_liquidityCap: true,
+        profitCalc_liquidityCapBuying: true,
         market_pooledHistory: true,
     };
     state.books = {
@@ -355,6 +358,40 @@ describe('the listed alchemy profit and what the market trades', () => {
         const el = tooltip();
         await tooltipPrices.injectMultiActionProfitDisplay(el, EYE, 0);
         await vi.waitFor(() => expect(rowsIn(el).join(' ')).toContain(`Transmute: ≥ ${formatKMB(raw)}/hr`));
+    });
+
+    test('V on the hovered tooltip lifts the buying limit in place, and a quick second press ends on off', async () => {
+        volumes = { [EYE]: 960, [GEM]: 10_000_000, [ESSENCE]: 10_000_000 };
+        const el = document.createElement('div');
+        el.className = 'MuiTooltip-popper';
+        el.innerHTML =
+            '<div class="ItemTooltipText_itemTooltipText__x"><div class="ItemTooltipText_name__x">Eye</div></div>';
+        document.body.appendChild(el);
+        installVolumeCapKey((element) => tooltipPrices.handleTooltip(element));
+        const press = () => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'v', bubbles: true }));
+        const chipText = () => el.querySelector('.mwi-volume-cap-chip')?.textContent;
+
+        await tooltipPrices.handleTooltip(el);
+        expect(rowsIn(el).join(' ')).toContain('(buy-capped)');
+        expect(chipText()).toBe('Volume cap: on (V)');
+
+        press();
+        await vi.waitFor(() => expect(rowsIn(el).join(' ')).toContain('Transmute'));
+        expect(rowsIn(el).join(' ')).not.toContain('capped');
+        expect(chipText()).toBe('Volume cap: selling only (V)');
+
+        press();
+        press();
+        press();
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        expect(chipText()).toBe('Volume cap: selling only (V)');
+        press();
+        await vi.waitFor(() => expect(chipText()).toBe('Volume cap: off (V)'));
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        expect(el.querySelectorAll('.market-multi-action-injected')).toHaveLength(1);
+        expect(el.querySelectorAll('.mwi-volume-cap-chip')).toHaveLength(1);
+        expect(rowsIn(el).join(' ')).not.toContain('capped');
+        uninstallVolumeCapKey();
     });
 
     test('nothing is looked up with the cap off', async () => {

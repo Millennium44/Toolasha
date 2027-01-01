@@ -594,6 +594,7 @@ class AlchemyBestItems {
             config.onSettingChange(VOLUME_CAP_SETTING, () => this.handlePricingChange()),
             // The display-wide cap bounds these rows too, and can be changed behind a folded table
             config.onSettingChange(DISPLAY_CAP_SETTING, () => this.handlePricingChange()),
+            config.onSettingChange('profitCalc_liquidityCapBuying', () => this.handlePricingChange()),
             config.onSettingChange('profitCalc_liquidityShare', () => this.handlePricingChange()),
             config.onSettingChange(RETRANSMUTE_SETTING, () => this.handleRetransmuteSettingChange()),
             config.onSettingChange(GOLD_RATE_SETTING, () => this.handleRetransmuteSettingChange()),
