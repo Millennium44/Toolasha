@@ -20,6 +20,11 @@ When an order was marked expired by mistake, syncing could bring back an older n
 - Duplicates a finished order proves are also removed from the sync copy, once every device you sync with has run this version or newer for a week.
 - In rare cases, tidying the trade history when the game loads could remove a real trade. That is fixed.
 
+### A custom tab can hold several marks and your own picks
+
+- A tab's Fill with list has a tick box for each mark and one for Items I pick, so one tab can show, say, alchemy items, what alchemy made, and items you chose. An item that fits twice shows once.
+- Tabs you already have stay as they are. Update all your devices together: an older version shows only the first mark, and its Bulk Sell does not keep back your picks in such a tab.
+
 <!-- shipped in 3.111.0 -->
 
 ### Craft Planner
