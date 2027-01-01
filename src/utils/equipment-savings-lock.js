@@ -128,12 +128,17 @@ export function writePin(target, route, from, baseHrid) {
  * - Made: arrived AND the base lost (a held one fewer; a bought one seen, then gone). Recorded, and it stays.
  * - Unclear: arrived with the base not lost, or a level gained and the base lost with no more copies. It is said, the
  *   steps stay, and nothing is recorded.
- * `had` follows the copies down when there are fewer in all, so a spare sold earlier does not hide a later craft. That
- * is kept in memory only (copies used as protection would write on every attempt) and saved with the next change.
+ * `had` follows the copies down when there are fewer in all, so a spare sold earlier does not hide a later craft.
  *
- * A lower copy once in hand (`ownCopy`) is followed by what is held against `had`: gone only when no level gained one.
- * Nothing of that is written, so an enhancing run writes nothing.
+ * A lower copy once in hand (`ownCopy`) is followed from one update to the next: its level one short and another one
+ * up is that copy, enhanced or failed; one short with nothing up and none left there is gone.
+ *
+ * Both are kept beside the stored lock, never written: an enhancing run writes nothing.
  */
+/** What has been seen since a lock was read, by the lock object: `had` moved down, and the followed copy */
+const ratchets = new WeakMap();
+const followed = new WeakMap();
+
 const total = (counts) => Object.values(counts).reduce((sum, count) => sum + count, 0);
 
 /** Copies of the target held now against those at the lock */
@@ -141,34 +146,47 @@ function gains(lock, itemHrid) {
     const levels = [];
     let moved = 0;
     const now = levelCounts(itemHrid);
+    const had = ratchets.get(lock) || lock.had || {};
     for (const [level, count] of Object.entries(now)) {
-        const extra = count - (lock.had?.[level] || 0);
+        const extra = count - (had[level] || 0);
         if (extra <= 0) continue;
         moved += extra;
         levels.push(Number(level));
     }
     const claimed = lock.claimed || 0;
-    const more = Math.max(0, total(now) - total(lock.had || {}));
-    return { levels, moved: moved > claimed, arrived: levels.length > 0 && more > claimed, more, now };
+    const more = Math.max(0, total(now) - total(had));
+    return { levels, moved: moved > claimed, arrived: levels.length > 0 && more > claimed, more, now, had };
 }
 
 /** Copies of a craft lock's base, as `lock.base` counts them */
 const baseCount = (lock, baseHrid) => copiesHeld(baseHrid, lock.enhance ? null : lock.level, true);
 
 /**
- * The level now of the lower copy a lock is run on: the one locked, or the one since bought. A level gained as that
- * one lost a copy is the same copy, enhanced or failed.
+ * The level now of the lower copy a lock is run on: the one locked, or the one since bought. Asked on every update, and
+ * asking twice of one inventory answers the same.
  * @param {Object|null} lock - As stored
  * @param {string} itemHrid - The piece
  * @returns {number|null|undefined} Null when it is gone, undefined when none has been in hand
  */
 function ownCopy(lock, itemHrid) {
     if (lock?.route !== 'lower' || !(lock.owned || lock.got !== undefined)) return undefined;
-    const at = lock.got ?? lock.level;
-    const { levels, now } = gains(lock, itemHrid);
-    if (now[at] && now[at] >= (lock.had?.[at] || 0)) return at;
-    if (levels.length) return Math.max(...levels);
-    return now[at] ? at : null;
+    const now = levelCounts(itemHrid);
+    const state = followed.get(lock) || { seen: lock.had || {}, at: lock.got ?? lock.level, gone: false };
+    const { seen, at } = state;
+    const up = Object.keys(now)
+        .map(Number)
+        .filter((level) => now[level] > (seen[level] || 0));
+    if (state.gone) {
+        // Back where it was
+        state.gone = !up.includes(at);
+    } else if ((now[at] || 0) < (seen[at] || 0)) {
+        if (up.length) state.at = Math.max(...up);
+        else state.gone = !now[at];
+    }
+    state.seen = now;
+    followed.set(lock, state);
+    // A copy never seen at all (locked, then lost before this page) is gone too
+    return state.gone || !now[state.at] ? null : state.at;
 }
 
 /** The level a locked craft is seen to have landed on (`made`), or one that is only `unclear` */
@@ -202,6 +220,7 @@ export function observeLocks(targets, baseHridOf) {
     for (const target of locked) {
         const { lock } = target;
         if (lock.route === 'lower') {
+            ownCopy(lock, target.itemHrid);
             // Once, when the copy to buy arrives: from then on it is followed like one locked in hand
             const { arrived, levels, now } = gains(lock, target.itemHrid);
             const bought = levels.filter((level) => level >= lock.level);
@@ -211,10 +230,13 @@ export function observeLocks(targets, baseHridOf) {
             changed = true;
             continue;
         }
-        // Not a change to save by itself; see the rules above
-        const { now, more } = gains(lock, target.itemHrid);
-        if (total(now) < total(lock.had)) lock.had = now;
-        if (lock.claimed > more) lock.claimed = more;
+        const { now, had, more } = gains(lock, target.itemHrid);
+        if (total(now) < total(had)) ratchets.set(lock, now);
+        // A claimed copy that has since gone is no longer counted against the next arrival
+        if (lock.claimed > more) {
+            lock.claimed = more;
+            changed = true;
+        }
     }
     const crafts = locked.filter((target) => target.lock.route === 'craft');
     for (const target of crafts) {
@@ -575,12 +597,35 @@ function copyWarnings(target, baseHrid, level, { targets, key, baseHridOf, nameO
 }
 
 /**
+ * Whether a craft's materials can all be used now: bought and not yet collected does not count
+ * @param {string} actionHrid - The craft
+ * @param {string} itemHrid - What it makes
+ * @param {number} units - How many are wanted
+ * @returns {boolean}
+ */
+function materialsHeld(actionHrid, itemHrid, units) {
+    try {
+        const made = dataManager.getActionDetails(actionHrid)?.outputItems?.find((item) => item.itemHrid === itemHrid);
+        return calculateMaterialRequirements(actionHrid, Math.ceil(units / (made?.count || 1)), false).every(
+            (line) =>
+                line.itemHrid === '/items/coin' ||
+                line.available - (line.enhancementLevel ? 0 : unclaimedBoughtCount?.(line.itemHrid) || 0) >=
+                    line.required
+        );
+    } catch (error) {
+        console.error('[EquipmentSavings] Counting a craft step failed:', error);
+        return false;
+    }
+}
+
+/**
  * The steps of a locked card's method: buy, craft first, enhance, craft, whichever it has.
  * @param {Object} target - A costed target
  * @param {Object} context - `nameOf`, `targets`, `baseHridOf`, `highestHeld(itemHrid, max)`, `matsButton(label)`,
  *   `mirrorButton(label)`
- * @returns {Array<{text: string, done: boolean, warnings?: string[], next: Function|null}>} `next` builds the button
- *   that opens the step, null when nothing here can open it
+ * @returns {Array<{text: string, done: boolean, warnings?: string[], next: Function|null, ready?: boolean,
+ *   waiting?: string}>} `next` builds the button that opens the step, null when nothing here can open it; `ready` can
+ *   be done while a purchase is still on order; `waiting` is what a buy step with no button says
  */
 function methodSteps(target, context) {
     const { itemHrid, enhancementLevel, recipe, route } = target;
@@ -602,7 +647,8 @@ function methodSteps(target, context) {
             if (!navigateToAction(actionHrid)) button.textContent = 'Could not open the craft';
         });
     const steps = [];
-    const step = (text, done, next = null, warnings = []) => steps.push({ text, done, next, warnings });
+    const step = (text, done, next = null, warnings = [], more = {}) =>
+        steps.push({ text, done, next, warnings, ...more });
     // `open` builds the button for the first thing still to buy: none while orders cover what is short
     const buyStep = (rows, open) => {
         if (!rows.length) return;
@@ -616,8 +662,13 @@ function methodSteps(target, context) {
             );
         });
         const short = rows.find((row) => row.tradeable && row.missing > row.open);
-        const done = rows.every((row) => row.missing === 0);
-        step(`Buy: ${text.join(' · ')}`, done, short ? open(short) : null);
+        const left = rows.filter((row) => row.missing > 0);
+        const names = (list) => list.map((row) => name(row.itemHrid, row.level)).join(', ');
+        const unsold = left.filter((row) => row.missing > row.open);
+        const waiting = unsold.length
+            ? `Not sold on the market: ${names(unsold)}`
+            : `Waiting for your orders: ${names(left)}`;
+        step(`Buy: ${text.join(' · ')}`, !left.length, short ? open(short) : null, [], { waiting });
     };
     const single = (hrid, level, fresh) =>
         buyStep(purchases([ownLine(hrid, level, 1, fresh)]), () => market(hrid, level));
@@ -665,19 +716,21 @@ function methodSteps(target, context) {
             const first = lines.find((line) => line.craftSteps?.length)?.craftSteps || [];
             for (const { itemHrid: hrid, count } of first) {
                 if (!crafts[hrid] || !(count > 0)) continue;
-                step(
-                    `Craft ${formatWithSeparator(Math.ceil(count))} × ${nameOf(hrid)} first`,
-                    false,
-                    craftAction(crafts[hrid], nameOf(hrid))
-                );
+                const what = `${formatWithSeparator(Math.ceil(count))} × ${nameOf(hrid)}`;
+                step(`Craft ${what} first`, false, craftAction(crafts[hrid], what), [], {
+                    ready: materialsHeld(crafts[hrid], hrid, count),
+                });
             }
         }
         if (got?.kind.endsWith('-enhance') && highestHeld(baseHrid, got.targetLevel) !== got.targetLevel) {
             const level = highestHeld(baseHrid, got.targetLevel);
+            const stocked = lines?.every((line) => !line.enhancementRequired || line.missing === 0);
             step(
                 `Enhance ${nameOf(baseHrid)} to +${got.targetLevel}`,
                 false,
-                level === null ? null : enhancing(baseHrid, level)
+                level === null ? null : enhancing(baseHrid, level),
+                [],
+                { ready: Boolean(stocked) }
             );
         }
         const owned = got?.kind.startsWith('owned');
@@ -742,6 +795,12 @@ export function stepsBlock(target, context) {
     // A method only the player's hand can follow gets no button: one would open another method's shopping
     if (target.byHand) line(`By hand: ${target.byHand}`, ROW_COLORS.accent);
     else if (current?.next) wrap.appendChild(current.next());
+    else if (current?.waiting) {
+        // What can be done meanwhile, else why there is no button
+        const meanwhile = steps.find((step) => !step.done && step.ready && step.next);
+        if (meanwhile) wrap.appendChild(meanwhile.next());
+        else line(current.waiting, ROW_COLORS.accent);
+    }
     return wrap;
 }
 

@@ -2364,6 +2364,34 @@ describe('routes that start from another copy', () => {
             says('Reached');
         });
 
+        test('a run protected by +0 copies of the piece is followed to the end', () => {
+            own(TARGET, 0, { count: 3 });
+            lockLower(true);
+            const spare = () => game.inventory.find((item) => item.itemHrid === TARGET && item.count > 1);
+            attempt(4, 5);
+            const atFive = watch().cost;
+            spare().count = 2;
+            attempt(5, 4);
+            says('Enhance your +4 to +7');
+            game.inventory = game.inventory.filter((item) => item.itemHrid !== TARGET || item.enhancementLevel !== 4);
+            spare().count = 3;
+            changed();
+            equipmentSavingsPanel.render();
+            says('Enhance your +0 to +7');
+            neverSays('no longer');
+            expect(watch().cost).toBeGreaterThan(atFive);
+        });
+
+        test('a spare enhanced after the locked copy is sold does not stand in for it', () => {
+            own(TARGET, 1);
+            lockLower(true);
+            lose(4);
+            changed();
+            attempt(1, 2);
+            says('which you no longer have');
+            neverSays('Enhance your +2');
+        });
+
         test('a followed copy that leaves with no level gained is gone', () => {
             own(TARGET, 1);
             lockLower(true);
@@ -2385,6 +2413,62 @@ describe('routes that start from another copy', () => {
             changed();
             made();
             says('Enhance your +2 to +7', 'Next: enhance your +2');
+        });
+
+        const crafting = (raw) => {
+            game.prices[BASE + ':10'] = { ask: 100 * M, bid: 90 * M };
+            game.prices[RAW + ':0'] = { ask: 100_000, bid: 100_000 };
+            game.skills.find((skill) => skill.skillHrid === '/skills/crafting').level = 100;
+            row('craft').click();
+            if (raw) own(RAW, 0, { count: raw });
+            // Everything else short is on order
+            game.listings = [
+                [RAW, 0, 40 - raw],
+                [BASE, 10, 1],
+            ]
+                .filter(([, , quantity]) => quantity > 0)
+                .map(([itemHrid, enhancementLevel, quantity]) => ({
+                    isSell: false,
+                    itemHrid,
+                    enhancementLevel,
+                    orderQuantity: quantity,
+                    filledQuantity: 0,
+                    status: '/market_listing_status/active',
+                }));
+        };
+
+        test.each([
+            [
+                'a craft route with the craft-first materials held opens that craft',
+                () => crafting(40),
+                'Next: craft 20 \u00d7 Shard',
+            ],
+            [
+                'a craft route with nothing to do waits by name',
+                () => crafting(0),
+                'Waiting for your orders: Plain Spear +10, Audit raw shard',
+            ],
+            [
+                'a buy route waits by name',
+                () => {
+                    setRoutePin(TARGET, 7, 'buy');
+                    order(TARGET, 7, 0);
+                },
+                'Waiting for your orders: Refined Spear +7',
+            ],
+            [
+                'a lower-copy route waits by name',
+                () => {
+                    lockLower(false);
+                    order(TARGET, 4, 0);
+                },
+                'Waiting for your orders: Refined Spear +4',
+            ],
+        ])('with everything on order, %s', (_label, start, shown) => {
+            start();
+            equipmentSavingsPanel.render();
+            neverSays('Next: buy');
+            expect(steps().textContent).toContain(shown);
         });
 
         test('a route row keeps the keyboard across a redraw, and the answered lock is a copy', () => {
