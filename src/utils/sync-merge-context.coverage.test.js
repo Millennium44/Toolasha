@@ -198,6 +198,12 @@ const enhancementSession = (n, at) => ({
     [`session_${at}`]: { id: `session_${at}`, startTime: at, lastUpdateTime: at + HOUR, totalAttempts: 10 * n },
 });
 const FIXTURES = {
+    'Market prices': {
+        store: 'marketListings',
+        key: 'mooketPrices',
+        a: { '/items/cheese:0': { ask: 100, bid: 90, askQty: 5, bidQty: 3, at: EARLIER, rise: 0 } },
+        b: { '/items/milk:0': { ask: 5, bid: 4, askQty: 0, bidQty: 0, at: LATER, rise: 0 } },
+    },
     'Roadmap inputs': {
         store: 'settings',
         key: `roadmapInputs_${CHAR}`,

@@ -304,34 +304,42 @@ class TradeLedgerView {
     }
 
     /**
-     * Draw the open modal once more when the ledger has been read, or has failed to be. The ledger loads beside
-     * the features after it, so the tab and the command are there before the fills are. Nothing the player has
-     * set is touched: the filter box, the fold and the scroll stay as they are.
+     * Draw the open modal once more when the ledger has been read, or has failed to be, and again after each sync
+     * pull it takes in. The ledger loads beside the features after it, so the tab and the command are there before
+     * the fills are.
      */
     redrawWhenLoaded() {
         this.stopWaiting();
+        this.offPulled = tradeLedgerStore.onPulled(() => this.redrawKeepingPlace());
         if (tradeLedgerStore.isReady()) return;
         this.offLedgerLoaded = tradeLedgerStore.onceLoaded(() => {
             this.offLedgerLoaded = null;
-            if (!this.modal) return;
-            const scrolls = ['.mwi-trade-ledger-content', '.mwi-trade-ledger-table-container'].map((selector) => {
-                const element = this.modal.querySelector(selector);
-                return { element, top: element?.scrollTop, left: element?.scrollLeft };
-            });
-            this.readLedger();
-            this.renderContent();
-            this.minimizeCtl?.refreshSummary();
-            for (const { element, top, left } of scrolls) {
-                if (element) Object.assign(element, { scrollTop: top, scrollLeft: left });
-            }
-            this.loadFillTimes();
+            this.redrawKeepingPlace();
         });
     }
 
-    /** Stop waiting for the ledger to be read */
+    /** Draw the open modal from the ledger again. The filter box, the fold and the scroll stay as they are */
+    redrawKeepingPlace() {
+        if (!this.modal) return;
+        const scrolls = ['.mwi-trade-ledger-content', '.mwi-trade-ledger-table-container'].map((selector) => {
+            const element = this.modal.querySelector(selector);
+            return { element, top: element?.scrollTop, left: element?.scrollLeft };
+        });
+        this.readLedger();
+        this.renderContent();
+        this.minimizeCtl?.refreshSummary();
+        for (const { element, top, left } of scrolls) {
+            if (element) Object.assign(element, { scrollTop: top, scrollLeft: left });
+        }
+        this.loadFillTimes();
+    }
+
+    /** Stop waiting for the ledger to be read, or to take in a pull */
     stopWaiting() {
         this.offLedgerLoaded?.();
         this.offLedgerLoaded = null;
+        this.offPulled?.();
+        this.offPulled = null;
     }
 
     /**

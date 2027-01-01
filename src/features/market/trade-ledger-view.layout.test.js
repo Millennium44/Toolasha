@@ -15,7 +15,7 @@ import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest';
 import { resetSpriteSheetCache } from '../../utils/overlay-format.js';
 
 const artwork = vi.hoisted(() => ({ navigate: vi.fn(), csv: vi.fn() }));
-const world = vi.hoisted(() => ({ weeks: [] }));
+const world = vi.hoisted(() => ({ weeks: [], pulled: new Set() }));
 vi.mock('../../utils/marketplace-tabs.js', () => ({
     visibleTabsContainer: () => null,
     insertTabInOrder: () => {},
@@ -44,7 +44,16 @@ vi.mock('../../utils/panel-geometry.js', () => ({
     savedSize: async () => null,
 }));
 vi.mock('./trade-ledger-store.js', () => ({
-    default: { getRecords: () => [], isReady: () => true, unreadText: () => null, onceLoaded: () => () => {} },
+    default: {
+        getRecords: () => [],
+        isReady: () => true,
+        unreadText: () => null,
+        onceLoaded: () => () => {},
+        onPulled: (callback) => {
+            world.pulled.add(callback);
+            return () => world.pulled.delete(callback);
+        },
+    },
 }));
 vi.mock('./estimated-listing-age.js', () => ({
     default: { personalListings: async () => [], cachedTopOfBook: () => null },
@@ -103,6 +112,26 @@ describe('the ledger dialog fits a phone-width screen', () => {
         const header = content.firstElementChild;
         expect(header.querySelector('h2').textContent).toBe('Trade Ledger');
         expect(header.style.flexWrap).toBe('wrap');
+    });
+
+    test('a pull redraws the open dialog once, keeps the filter and scroll, and closing stops listening', () => {
+        const content = open();
+        open();
+        tradeLedgerView.filterText = 'holy';
+        content.scrollTop = 40;
+        world.weeks = [{ weekStart: Date.UTC(2026, 8, 21), soldCoinsNet: 7, boughtCoins: 0, realizedProfit: null }];
+        const draws = vi.spyOn(tradeLedgerView, 'renderContent');
+
+        for (const callback of world.pulled) callback();
+
+        expect(draws).toHaveBeenCalledTimes(1);
+        expect(content.querySelector('.mwi-trade-ledger-weeks').textContent).toContain('7');
+        expect(tradeLedgerView.filterText).toBe('holy');
+        expect(content.scrollTop).toBe(40);
+        tradeLedgerView.closeModal();
+        expect(world.pulled.size).toBe(0);
+        draws.mockRestore();
+        world.weeks = [];
     });
 
     test('the item table scrolls sideways inside its own box', () => {

@@ -6,6 +6,14 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Sync no longer asks for a reload after most pulls
+
+Trades, market orders, guild XP and reserved items from your other device now appear while the game stays open. A few records, such as the dungeon tracker of the character you are playing, can still ask.
+
+### Orders wrongly marked expired keep their fills
+
+When an order was marked expired by mistake, syncing could bring back an older number filled. The higher number now stays.
+
 ### Sync clears out trades recorded twice
 
 - Some trades sat in the sync copy twice, so a pull could ask for a reload again and again. Pulling another character's trades no longer asks for one.
