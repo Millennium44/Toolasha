@@ -753,6 +753,16 @@ describe('getKeyUnitCost', () => {
         expect(settings.keyPricingMode).toBe('ask');
     });
 
+    // Essence sells to a vendor for 5, so a crafted chest key takes five of them at that
+    test.each([
+        ['crafted from vendor values', CHEST_KEY, 25],
+        ['no recipe, no quote: unpriced, not free', SINISTER_KEY, null],
+    ])('a real Iron Cow on vendor values, %s', (_name, keyHrid, cost) => {
+        Object.assign(ironCow, { real: true, mode: 'vendor' });
+        game.itemDetails[ESSENCE].sellPrice = 5;
+        expect(getKeyUnitCost(keyHrid)).toBe(cost);
+    });
+
     test('is the craft cost on the craft basis', () => {
         settings.keyPricingMode = 'craft';
         expect(getKeyUnitCost(CHEST_KEY)).toBe(5000);

@@ -2976,7 +2976,7 @@ export const settingsGroups = {
                 help:
                     'How a dungeon key is priced; Iron Cows always use crafting cost. Ask and Bid use that market price. ' +
                     '"What it costs you to craft one" falls back to market price if you cannot craft it or a material ' +
-                    'is unpriced. "Same as the profit pricing mode" follows its buy side and patient tick.',
+                    'is unpriced. The profit pricing option follows its buy side and patient tick.',
             },
             profitCalc_liquidityCap: {
                 id: 'profitCalc_liquidityCap',
