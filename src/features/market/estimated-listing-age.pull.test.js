@@ -10,7 +10,7 @@
  * These tests drive `applyPayload` itself, with a baseline saying exactly that.
  */
 
-import { describe, test, expect, beforeEach, vi } from 'vitest';
+import { describe, test, it, expect, beforeEach, vi } from 'vitest';
 
 const storeState = vi.hoisted(() => ({ stores: {} }));
 const imported = vi.hoisted(() => []);
@@ -73,7 +73,12 @@ vi.mock('../../api/marketplace.js', () => ({ default: { updatePrice: vi.fn(), up
 await import('./estimated-listing-age.js');
 const { mergeForKey } = await import('../../utils/sync-merge-registry.js');
 const { applyPayload, wholeKeyHashes } = await import('../sync/sync-payload.js');
-const { mergeListingLogsForPull, LISTING_RETENTION_MS } = await import('./estimated-listing-age.js');
+const {
+    default: age,
+    mergeListingLogsForPull,
+    mergeListingLogsForSync,
+    LISTING_RETENTION_MS,
+} = await import('./estimated-listing-age.js');
 
 const KEY = 'marketListingTimestamps_c1';
 const DAY = 24 * 60 * 60 * 1000;
@@ -159,5 +164,39 @@ describe('a pull in the orientation where only this device moved', () => {
         const merged = mergeListingLogsForPull([ahead], [behind])[0];
         expect(merged.status).toBe('filled');
         expect(merged.importedAt).toBe(NEWEST + 2 * DAY);
+    });
+});
+
+describe('which of two copies of a listing stands', () => {
+    const copy = (status, filledQuantity) => ({
+        id: 1,
+        itemHrid: '/items/cheese',
+        timestamp: 1,
+        status,
+        filledQuantity,
+        orderQuantity: 100,
+    });
+    it.each([
+        [['expired', 5], ['unknown', 60], 'unknown'],
+        [['expired', 5], ['active', 60], 'active'],
+        [['expired', 60], ['unknown', 60], 'expired'],
+        [['expired', 60], ['active', 5], 'expired'],
+        [['active', 5], ['unknown', 60], 'unknown'],
+        [['filled', 5], ['unknown', 60], 'filled'],
+        [['canceled', 5], ['expired', 60], 'canceled'],
+    ])('%j against %j keeps the %s copy, whichever side it comes from', (left, right, winner) => {
+        const a = [copy(...left)];
+        const b = [copy(...right)];
+        const upload = { forUpload: true };
+        for (const merged of [
+            mergeListingLogsForPull(a, b),
+            mergeListingLogsForPull(b, a),
+            mergeListingLogsForSync(a, b, upload),
+            mergeListingLogsForSync(b, a, upload),
+            age._mergeListings(a, b),
+            age._mergeListings(b, a),
+        ]) {
+            expect(merged.map((row) => row.status)).toEqual([winner]);
+        }
     });
 });

@@ -1406,7 +1406,7 @@ describe('a fill with the baseline record latched', () => {
     });
 
     test.each([0, 120])(
-        'a latch on the day alone: the write stays one key, and the baseline takes its usual road (read delay %i ms)',
+        'a latch on the day alone: the row and its baseline are one write, and the debounced save follows (read delay %i ms)',
         async (readDelay) => {
             await openBook();
             storage.finishRestore(new Map([[STORE, [dayKey(today)]]]));
@@ -1428,7 +1428,7 @@ describe('a fill with the baseline record latched', () => {
                 expect(storage.pendingWrites.get(`${STORE}:${STATE_KEY}`)?.value?.[100]?.filledQuantity).toBe(3)
             );
 
-            expect(batches[0]).toEqual([dayKey(today)]);
+            expect(batches[0]).toEqual([dayKey(today), STATE_KEY]);
             await storage.flushAll();
             await store._statesChain;
             expect(diskBaseline(100)).toBe(3);

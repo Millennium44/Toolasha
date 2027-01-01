@@ -4312,6 +4312,7 @@ class TooltipPrices {
             level: currentLevel,
             xp: currentXp,
             xpToNext,
+            booksToNext: xpPerBook > 0 ? Math.ceil(xpToNext / xpPerBook) : null,
             percentToNext,
             abilityName: abilityDetails.name,
             loadouts,
@@ -4379,7 +4380,9 @@ class TooltipPrices {
                 html += `<div style="color: ${config.COLOR_TOOLTIP_INFO};">Max Level Reached</div>`;
             } else if (abilityStatus.percentToNext !== undefined) {
                 html += `<div>Progress: ${formatPercentage(abilityStatus.percentToNext)}</div>`;
-                html += `<div style="opacity: 0.7;">XP to Next: ${numberFormatter(abilityStatus.xpToNext)}</div>`;
+                const books = abilityStatus.booksToNext;
+                const booksNote = books > 0 ? ` (${numberFormatter(books)} ${books === 1 ? 'book' : 'books'})` : '';
+                html += `<div style="opacity: 0.7;">XP to Next: ${numberFormatter(abilityStatus.xpToNext)}${booksNote}</div>`;
             }
 
             html += heldLine;

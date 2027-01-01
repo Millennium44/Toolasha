@@ -116,6 +116,8 @@ vi.mock('../inventory/custom-tabs/custom-tabs-data.js', () => ({
     findTab: () => null,
     collectTabItems: () => new Set(),
     collectItemsAboveTab: () => new Set(),
+    marksOf: () => [],
+    picksShown: () => true,
 }));
 vi.mock('../combat/loadout-snapshot.js', () => ({
     default: { getAllSnapshots: () => [], whenReady: async () => true },

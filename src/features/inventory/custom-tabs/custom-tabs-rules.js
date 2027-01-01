@@ -2,8 +2,8 @@
  * Custom tabs that fill by mark ("rule tabs").
  *
  * A companion script supplies the marks through `Toolasha.Market.inventoryTabs.setRules`. A tab stores only the id of
- * the rule that fills it (`tab.rule`); what the rule names is held here, in memory, for one character, and never
- * reaches storage, sync or `tab.items`.
+ * the rules that fill it (`marksOf`: `tab.rule` and any beside it) and whether the player's picks are in it too; what a
+ * rule names is held here, in memory, for one character, and never reaches storage, sync or `tab.items`.
  *
  * Market bundle only: the walks, which are in the actions bundle, are handed a predicate instead of importing this.
  */
@@ -18,6 +18,9 @@ import {
     getAssignedItemSet,
     getBaseHrid,
     isRuleId,
+    LINEBREAK_HRID,
+    marksOf,
+    picksShown,
     shownTabEntries,
 } from './custom-tabs-data.js';
 
@@ -115,18 +118,39 @@ dataManager.on?.('character_switching', () => {
     version += 1;
 });
 
-/**
- * @returns {boolean} Whether a tab fills by mark. Any non-empty id counts, so one this build cannot read leaves the
- *   tab waiting rather than acting on its stored items
- */
-export const isRuleTab = (tab) => typeof tab?.rule === 'string' && tab.rule !== '';
+export { marksOf, picksShown };
 
-/** @returns {Set<string>} Every key the rule tabs of a resolved view hold */
+/**
+ * @returns {boolean} Whether a tab fills by mark, alone or beside picks. Any non-empty id counts, so one this build
+ *   cannot read leaves the tab waiting rather than acting on its stored items
+ */
+export const isRuleTab = (tab) => marksOf(tab).length > 0;
+
+/** @returns {boolean} Whether a drawn tab holds this key by a mark, which names one exact level */
+export const isMarkKey = (tab, key) => isRuleTab(tab) && (tab.markKeys ? tab.markKeys.has(key) : !picksShown(tab));
+
+/** @returns {?string} A text that changes when what a tab fills with does; null for a tab of picks alone */
+export const fillKey = (tab) => (isRuleTab(tab) ? JSON.stringify([marksOf(tab).sort(), picksShown(tab)]) : null);
+
+/** What the supplied rules name for a tab's marks, each once, in the order the rules are listed */
+function markedBy(tab, rules) {
+    const marks = new Set(marksOf(tab));
+    const supplied = [...(rules ?? [])].filter(([id]) => marks.has(id)).map(([, rule]) => rule);
+    return { marks, supplied, keys: [...new Set(supplied.flatMap((rule) => rule.items))] };
+}
+
+/** @returns {string[]} Every entry a tab would hold were none taken above it: picks first, then marks */
+export function wantedKeys(tab, rules) {
+    const picks = picksShown(tab) ? tab.items.filter((key) => key !== LINEBREAK_HRID) : [];
+    return [...new Set([...picks, ...markedBy(tab, rules).keys])];
+}
+
+/** @returns {Set<string>} Every key the tabs of a resolved view hold by a mark */
 export function markedKeys(view) {
     const keys = new Set();
     const walk = (tabs) => {
         for (const tab of tabs || []) {
-            if (isRuleTab(tab)) for (const key of tab.items) keys.add(key);
+            if (isRuleTab(tab)) for (const key of tab.markKeys ?? tab.items) keys.add(key);
             walk(tab.children);
         }
     };
@@ -138,10 +162,12 @@ export function markedKeys(view) {
 export const hasRuleTab = (tabs) => (tabs || []).some((tab) => isRuleTab(tab) || hasRuleTab(tab.children));
 
 /**
- * The layout as it is drawn and acted on: each rule tab holding the keys its rule names (none while the rule is not
- * supplied, marked `waiting`), in place of its stored items. A rule key is one exact level; a tab above claims it by
+ * The layout as it is drawn and acted on: each marked tab holding its picks (if they are in it) and then the keys its
+ * supplied rules name, also listed in `markKeys`. It is marked `missing` while a mark of it is not supplied, and
+ * `waiting` when it then has nothing at all to fill from. A rule key is one exact level; a tab above claims it by
  * `claimedBeforeTab`, and one thing that cannot see: a hand tab's bare hrid takes every level no hand tab names, so
- * `X+5` is dropped from a rule tab below a hand tab holding `X`, as its tile is.
+ * `X+5` is dropped from a rule tab below a hand tab holding `X`, as its tile is. A key that is also a pick stays a
+ * pick.
  *
  * The stored config is never changed. With no rule tab it is returned as it is.
  * @param {Object} config
@@ -152,7 +178,7 @@ export const hasRuleTab = (tabs) => (tabs || []).some((tab) => isRuleTab(tab) ||
 export function resolveRuleTabs(config, rules, topTabPriority) {
     if (!hasRuleTab(config?.tabs)) return config;
     const emptied = (tabs) =>
-        tabs.map((tab) => ({ ...tab, items: isRuleTab(tab) ? [] : tab.items, children: emptied(tab.children) }));
+        tabs.map((tab) => ({ ...tab, items: picksShown(tab) ? tab.items : [], children: emptied(tab.children) }));
     const hand = { ...config, tabs: emptied(config.tabs) };
     const named = getAssignedItemSet(hand);
 
@@ -168,11 +194,26 @@ export function resolveRuleTabs(config, rules, topTabPriority) {
         tabs.map((tab) => {
             const children = filled(tab.children);
             if (!isRuleTab(tab)) return { ...tab, children };
-            const rule = rules?.get(tab.rule);
+            const { marks, supplied, keys } = markedBy(tab, rules);
             // Null under a collapsed tab, which draws nothing: every tab above counts then
             const above = claimedBeforeTab(hand, tab.id, topTabPriority) ?? collectItemsAboveTab(hand, tab.id);
-            const items = rule ? rule.items.filter((key) => !takenAbove(key, above)) : [];
-            return { ...tab, items, children, ...(rule ? {} : { waiting: true }) };
+            const picks = picksShown(tab) ? tab.items : [];
+            const picked = new Set(picks);
+            const isPick = (key) => {
+                const base = getBaseHrid(key);
+                const level = key.slice(base.length);
+                return [base, otherBeltHrid(base)].some((name) => name && picked.has(name + level));
+            };
+            const marked = keys.filter((key) => !takenAbove(key, above) && !isPick(key));
+            const missing = supplied.length < marks.size;
+            return {
+                ...tab,
+                items: [...picks, ...marked],
+                markKeys: new Set(marked),
+                children,
+                ...(missing ? { missing } : {}),
+                ...(supplied.length === 0 && !picksShown(tab) ? { waiting: true } : {}),
+            };
         });
     return { ...config, tabs: filled(config.tabs) };
 }
@@ -198,7 +239,7 @@ export function actableEntries(config, tabId, { drawn, live, topTabPriority }) {
 
 /**
  * What a bulk sell of a tab takes: the tab's items (child tabs included) and, kept back, those of every tab above.
- * A rule tab whose rule is not supplied sells nothing, its child tabs included.
+ * A tab with nothing to fill from (`waiting`) sells nothing, its child tabs included.
  * @param {Object} config - The stored config
  * @param {string} tabId
  * @param {{drawn?: ?Map, live: ?Map, topTabPriority: boolean}} options - As for {@link actableEntries}

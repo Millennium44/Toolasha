@@ -31,6 +31,7 @@ import {
     learnExternalKeyPrefixes,
     ownershipSnapshot,
 } from './sync-ownership.js';
+import './pull-unheld-keys.js';
 import { ensureExternalKeysLoaded, ensureExternalKeysSaved, KEY_EXTERNAL_KEYS } from './sync-external-keys.js';
 import { countRows } from './pull-summary.js';
 import { importEverything, stripExcludedKeys, tombstoneCompanionKey } from '../../utils/full-backup.js';
@@ -170,6 +171,9 @@ export const LOCAL_ONLY_KEY_PREFIXES = [
     // The last talisman line ranking per character and type: a measurement of this device's own gear and
     // prices at one moment, so another device's copy would suggest lines for a build that is not this one
     'talismanLineRanking_',
+    // Which setting ids this device's stored map held at its last load, to notice another script rewriting it.
+    // Restamped on every load, so another device's copy was news to every pull and could raise a false warning
+    'toolasha_settingsFingerprint_',
     // Which characters this device's Queue Monitor and Account panel hide: a choice about this screen
     'hiddenCharacters',
     'panelGeometry',

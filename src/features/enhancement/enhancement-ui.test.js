@@ -15,6 +15,7 @@ import { describe, test, expect, afterEach, vi } from 'vitest';
 const game = vi.hoisted(() => ({ sessions: {} }));
 const settings = vi.hoisted(() => ({}));
 const prices = vi.hoisted(() => ({}));
+const openFlags = vi.hoisted(() => ({}));
 
 vi.mock('./enhancement-tracker.js', () => ({
     default: {
@@ -57,6 +58,10 @@ vi.mock('../../utils/panel-geometry.js', () => ({
     restoreGeometry: () => Promise.resolve(),
     saveGeometry: () => {},
     markPanelInteracted: () => {},
+    saveOpenState: async (key, open) => {
+        openFlags[key] = open;
+    },
+    wasOpen: async (key) => Boolean(openFlags[key]),
 }));
 
 /** What the mocked profit-Sell lookup answers, per `hrid::level`: `{ sell: {price, estimated}, ... }` by pricing mode */
@@ -409,6 +414,32 @@ describe('header close button', () => {
         screen.querySelector('#toolashaEnhTrackerToggle').click();
         expect(panel.style.display).toBe('flex');
         expect(enhancementUI.manualHidden).toBe(false);
+        delete settings.enhancementTracker;
+    });
+
+    test('stays closed over a reload until it is opened again', async () => {
+        settings.enhancementTracker = true;
+        const reload = async () => {
+            enhancementUI.cleanup();
+            enhancementUI.initialize();
+            const first = enhancementUI.floatingUI.style.display;
+            await new Promise((resolve) => setTimeout(resolve, 0));
+            return [first, enhancementUI.floatingUI.style.display];
+        };
+
+        expect(await reload()).toEqual(['none', 'flex']);
+        closeButton(enhancementUI.floatingUI).click();
+        expect(await reload()).toEqual(['none', 'none']);
+
+        // A press while the record is still being read wins
+        enhancementUI.cleanup();
+        enhancementUI.initialize();
+        enhancementUI.toggle();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(enhancementUI.floatingUI.style.display).toBe('flex');
+        expect(await reload()).toEqual(['none', 'flex']);
+
+        enhancementUI.cleanup();
         delete settings.enhancementTracker;
     });
 });

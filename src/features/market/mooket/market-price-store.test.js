@@ -52,6 +52,7 @@ vi.mock('../../../utils/adoption-consent.js', () => ({
 }));
 
 const { default: marketPriceStore, mergePrices } = await import('./market-price-store.js');
+const { mergeForKey } = await import('../../../utils/sync-merge-registry.js');
 
 beforeEach(async () => {
     vi.useFakeTimers();
@@ -584,6 +585,33 @@ describe('depthHistoryFor', () => {
         for (let i = 1; i < saved.length; i++) {
             expect(saved[i].depthAt - (saved[i - 1].bucketAt ?? saved[i - 1].depthAt)).toBeGreaterThanOrEqual(10 * MIN);
         }
+    });
+});
+
+describe('the sync fold of the price cache', () => {
+    const NOW = Date.UTC(2026, 10, 3);
+    const DAY = 24 * 60 * 60 * 1000;
+    const row = (ask, at, rise = 0) => ({ ask, bid: 1, askQty: 0, bidQty: 0, at, rise });
+
+    // [this device, the gist, ask a pull leaves here, ask an upload sends]
+    test.each([
+        ['newer here', row(1, NOW - 10), row(2, NOW - 20), 1, 1],
+        ['newer there', row(1, NOW - 20), row(2, NOW - 10), 2, 2],
+        ['here only', row(1, NOW - 10), undefined, 1, 1],
+        ['there only', undefined, row(2, NOW - 10), 2, 2],
+        ['one moment, both sides', row(3, NOW - 10, 0.1), row(4, NOW - 10, 0.2), 3, 4],
+        ['a fast clock there', row(1, NOW - 10), row(2, NOW + DAY), 1, 2],
+        ['past the age cap', row(1, NOW - 31 * DAY), row(2, NOW - 32 * DAY), undefined, undefined],
+    ])('%s', (_name, mine, theirs, pulled, uploaded) => {
+        vi.setSystemTime(NOW);
+        const { merge, foldPull } = mergeForKey('marketListings', 'mooketPrices');
+        const side = (entry) => (entry ? { k: entry } : {});
+
+        expect(foldPull(side(mine), side(theirs), {}).k?.ask).toBe(pulled);
+        const up = merge(side(theirs), side(mine));
+        expect(up.k?.ask).toBe(uploaded);
+        // The other device builds the same upload, so the two stop uploading to each other
+        expect(merge(side(mine), side(theirs))).toEqual(up);
     });
 });
 

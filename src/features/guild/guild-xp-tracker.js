@@ -16,7 +16,7 @@ import webSocketHook from '../../core/websocket.js';
 import storage from '../../core/storage.js';
 import config from '../../core/config.js';
 import performanceMonitor from '../../utils/performance-monitor.js';
-import { registerSyncMerge } from '../../utils/sync-merge-registry.js';
+import { onSyncPullApplied, registerSyncMerge } from '../../utils/sync-merge-registry.js';
 import { foldXPSeriesForPull } from '../../utils/xp-series-sync.js';
 import { runInBackground } from '../../utils/background-work.js';
 import { createRevisionGate } from '../../utils/leaderboard-revision.js';
@@ -574,6 +574,7 @@ registerSyncMerge({
     prefix: 'guildXP_',
     merge: mergeXPHistoriesForSync,
     pull: pullXPHistories,
+    livePullSafe: (key) => guildXPTracker.takesPull(key),
     label: 'Guild XP history',
 });
 registerSyncMerge({
@@ -581,6 +582,7 @@ registerSyncMerge({
     prefix: 'memberXP_',
     merge: mergeXPHistoriesForSync,
     pull: pullMemberXPHistories,
+    livePullSafe: (key) => guildXPTracker.takesPull(key),
     label: 'Guild member XP',
 });
 registerSyncMerge({
@@ -588,6 +590,7 @@ registerSyncMerge({
     key: LEADERBOARD_KEY,
     merge: mergeXPHistoriesForSync,
     pull: pullXPHistories,
+    livePullSafe: (key) => guildXPTracker.takesPull(key),
     label: 'Guild leaderboard XP',
 });
 
@@ -623,6 +626,8 @@ class GuildXPTracker {
         this.metaListeners = new Set();
         /** One save chain per storage key, so read-merge-writes never interleave */
         this._saveChains = new Map();
+        /** Keys with a write as-is asked for and not yet landed, by how many; see {@link takesPull} */
+        this._overwriting = new Map();
         /** The newest leaderboard revision seen per board; the game drops an older one, so the tracker does too */
         this.revisionGate = createRevisionGate();
         /** History loads still in flight; see `_trackLoad` */
@@ -717,7 +722,61 @@ class GuildXPTracker {
         };
         const chain = (this._saveChains.get(key) || Promise.resolve()).then(run, run);
         this._saveChains.set(key, chain);
+        if (overwrite) {
+            this._overwriting.set(key, (this._overwriting.get(key) || 0) + 1);
+            void this._overwriteSettled(key, chain);
+        }
         return chain;
+    }
+
+    /**
+     * Count one write as-is out again once it has landed or failed.
+     * @param {string} key - Storage key
+     * @param {Promise<boolean>} write - The write, which never rejects
+     * @returns {Promise<void>}
+     */
+    async _overwriteSettled(key, write) {
+        await write;
+        const left = (this._overwriting.get(key) || 1) - 1;
+        if (left > 0) this._overwriting.set(key, left);
+        else this._overwriting.delete(key);
+    }
+
+    /**
+     * Whether a sync pull may write a history now without a reload. Saves fold what is stored, so a pulled copy
+     * survives them; the exceptions are the writes as-is after a login and a reset, and a login still reading,
+     * which makes one from what it read.
+     * @param {string} key - Storage key
+     * @returns {boolean} True when nothing here can write over the pulled copy
+     */
+    takesPull(key) {
+        return this._loadsPending === 0 && !this._overwriting.has(key);
+    }
+
+    /**
+     * Fold the histories a sync pull stored under the ones in memory, and redraw.
+     * @param {Record<string, Array<string>>} written - The keys the pull wrote, by store
+     * @returns {Promise<void>}
+     */
+    async _adoptPulled(written) {
+        const keys = written?.[STORE_NAME] || [];
+        const epoch = this._epoch;
+        const held = [
+            [`guildXP_${this.ownGuildName}`, this.ownGuildName ? this.guildXPHistory : null],
+            [`memberXP_${this.ownGuildID}`, this.ownGuildID ? this.memberXPHistory : null],
+            [LEADERBOARD_KEY, this.leaderboardXPHistory],
+        ];
+        let changed = false;
+        for (const [key, map] of held) {
+            if (!map || !keys.includes(key)) continue;
+            const probe = await storage.tryGet(key, STORE_NAME);
+            if (epoch !== this._epoch) return;
+            if (!probe?.found || !probe.value || typeof probe.value !== 'object') continue;
+            // Into the map itself: after a guild change it is no longer the one on screen, and harms nothing
+            Object.assign(map, mergeXPHistories(probe.value, map));
+            changed = true;
+        }
+        if (changed) this._notifyMetaChanged();
     }
 
     /** @returns {boolean} Whether XP history is being recorded (the `guildXPTracker` setting) */
@@ -1822,6 +1881,11 @@ class GuildXPTracker {
 }
 
 const guildXPTracker = new GuildXPTracker();
+
+onSyncPullApplied((written) => {
+    if (guildXPTracker.initialized) return guildXPTracker._adoptPulled(written);
+    return undefined;
+});
 
 export default {
     name: 'Guild XP Tracker',

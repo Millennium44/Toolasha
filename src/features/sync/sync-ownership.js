@@ -111,6 +111,9 @@ export const DEVICE_ONLY_STORES = ['actionProgress'];
  *   (`features/combat/labyrinth-torch-warning.js`).
  * - `marketListings` `mooketDepth`: the order-book levels this device last saw per item, beside the
  *   synced `mooketPrices` rather than inside it (`features/market/mooket/market-price-store.js`).
+ * - `marketListings` `marketOrderBooksCache`: the order books this device was last sent, which the listing age and
+ *   top-order columns are read from (`features/market/estimated-listing-age.js`). A pull wrote another device's whole
+ *   cache over it, older books over newer ones.
  * - `networthHistory` `networthMovers`: the per-item value maps behind the
  *   chart's "what moved" view, and their index. Large, and only useful beside
  *   the readings this device took (`features/networth/networth-movers.js`).
@@ -155,7 +158,11 @@ export const DEVICE_ONLY_STORE_KEY_PREFIXES = {
     // `mooketDepth`: the order-book levels this device last saw per item (features/market/mooket/market-price-store.js).
     // One device's look at a book, rebuilt by browsing it, and kept out of the synced `mooketPrices` entries so
     // their shape is the one every build reads.
-    marketListings: ['mooketDepth'],
+    // `marketOrderBooksCache`: this device's last look at each item's book (estimated-listing-age.js). Rebuilt by
+    // browsing; another device's copy written whole replaced newer books with older ones. A build from before this
+    // still uploads it and this one takes it out of the gist, so while both sync automatically each can owe the
+    // other an upload until the old one updates (as for `consumableTracker` before it).
+    marketListings: ['mooketDepth', 'marketOrderBooksCache'],
     // `queueSeen_<id>`: when this device last saw a character's queue, rewritten every minute while the
     // character is played (features/queue-monitor/queue-snapshot.js). The synced `queueSnapshot_<id>` is
     // rewritten only when the queue changes, so the minute-level "updated" age lives here instead.

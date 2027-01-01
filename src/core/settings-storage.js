@@ -159,6 +159,8 @@ const PINNED_PREVIOUS_DEFAULTS = [
     // The split sync layout: on for new players only (2026-12-05). Untouched, it only picks the layout of a new
     // gist (a write follows the gist's own), and an existing player's new gist stays readable to older builds
     { batch: 'p6', id: 'sync_splitGist', previous: false },
+    // The Enhancement Tracker (itself off by default) only on the Enhancing screen: for new players only (2026-12-31)
+    { batch: 'p7', id: 'enhancementTracker_showOnlyOnEnhancingScreen', previous: false },
 ];
 
 /**

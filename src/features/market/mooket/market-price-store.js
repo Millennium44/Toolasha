@@ -22,6 +22,7 @@
 
 import dataManager from '../../../core/data-manager.js';
 import { createPersistedRecord } from '../../../utils/persisted-record.js';
+import { registerSyncMerge } from '../../../utils/sync-merge-registry.js';
 import {
     entryFromBook,
     foldPrice,
@@ -98,6 +99,31 @@ export function mergePrices(stored, memory, now = Date.now()) {
     return pruneStale(merged, now - PRICE_MAX_AGE_MS);
 }
 
+/** What two entries taken at one moment are ordered by, so that either device picks the same one */
+const tieRank = (entry) =>
+    JSON.stringify([entry.ask, entry.bid, entry.askQty, entry.bidQty, entry.rise ?? 0, entry.riseSpanMs ?? 0]);
+
+/**
+ * The fold the sync builds an upload with: per item the later `at` wins, a tie goes by content, and anything past
+ * its age goes. The choice between two entries is the same in either order on every device; the age cut reads the
+ * folding device's clock, so one running behind can put back an entry that has just aged out. The future-stamp rule of {@link mergePrices}
+ * is left out on purpose: it depends on the folding device's clock, and two devices whose clocks differ would each
+ * upload their own choice for ever. A pull applies the rule instead (the registration's `pull`), and so do the
+ * page's own load and flush.
+ * @param {Object} local - key → entry
+ * @param {Object} incoming - key → entry
+ * @returns {Object} The merged cache
+ */
+function mergePricesForSync(local, incoming) {
+    const merged = { ...(local && typeof local === 'object' ? local : {}) };
+    for (const [key, entry] of Object.entries(incoming && typeof incoming === 'object' ? incoming : {})) {
+        const held = merged[key];
+        const later = !held || entry?.at > held.at || (entry?.at === held.at && tieRank(entry) > tieRank(held));
+        if (later) merged[key] = entry;
+    }
+    return pruneStale(merged, Date.now() - PRICE_MAX_AGE_MS);
+}
+
 /**
  * Fold a stored depth map under the one in memory (newer depthAt wins; old or
  * unusable records go).
@@ -130,6 +156,7 @@ class MarketPriceStore {
             empty: () => ({}),
             merge: mergePrices,
             label: 'MooketPrices',
+            onPulled: () => this.adoptPulled(),
         });
         this.depthRecord = createPersistedRecord({
             base: DEPTH_KEY,
@@ -225,6 +252,18 @@ class MarketPriceStore {
         // Batched rather than written per book: opening an item pushes twenty
         // enhancement levels at once, and a write each would be twenty writes
         this.saveTimer = setInterval(() => this.flush(), SAVE_INTERVAL_MS);
+    }
+
+    /**
+     * Take in the prices a sync pull has written under the running page, and tell the listeners which moved.
+     * @returns {Promise<void>}
+     */
+    async adoptPulled() {
+        const generation = this.generation;
+        const before = { ...this.entries };
+        if (!(await this.record.load()) || generation !== this.generation) return;
+        const changed = Object.keys(this.entries).filter((key) => this.entries[key] !== before[key]);
+        if (changed.length) this.notify(changed);
     }
 
     cleanup() {
@@ -472,6 +511,19 @@ class MarketPriceStore {
         }
     }
 }
+
+/*
+ * A sync pull combines this cache instead of replacing it, and needs no reload: every save folds what is stored
+ * under memory, and `adoptPulled` reads what the pull brought. A pull keeps this device's reading on a tie.
+ */
+registerSyncMerge({
+    store: 'marketListings',
+    key: STORAGE_KEY,
+    merge: mergePricesForSync,
+    pull: (local, incoming) => mergePrices(incoming, local),
+    label: 'Market prices',
+    liveSafe: true,
+});
 
 const marketPriceStore = new MarketPriceStore();
 export default marketPriceStore;

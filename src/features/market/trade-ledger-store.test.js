@@ -69,7 +69,9 @@ const storageMock = vi.hoisted(() => {
             const map = storeFor(store);
             for (const [key, value] of Object.entries(entries)) {
                 const fold = options?.folds?.[key];
-                map.set(key, structuredClone(fold ? (fold(map.get(key), value) ?? value) : value));
+                const folded = fold ? (fold(map.get(key), value) ?? value) : value;
+                if (folded === storageMock.FOLD_DELETE) map.delete(key);
+                else map.set(key, structuredClone(folded));
             }
             return Object.keys(entries).length;
         }),
@@ -2204,7 +2206,7 @@ describe('a fill is not held up by the archive read, and its baseline never land
         tradeLedgerStore.disable();
     });
 
-    test('a baseline waits for the write of its fill: held up across a switch, the row lands and it does not', async () => {
+    test('a baseline lands with the write of its fill: held up across a switch, both land or neither', async () => {
         LEDGER().set(STATE_KEY, baseline3());
         memory([], baseline3());
         let release;
@@ -2226,9 +2228,9 @@ describe('a fill is not held up by the archive read, and its baseline never land
         await settle();
         await awaitSaves();
 
-        // The row went to the character it belongs to; the baseline behind it costs a duplicate at worst
+        // Both went to the character they belong to
         expect(storedRows(3).map((r) => r.quantity)).toEqual([4]);
-        expect(storedBaseline(3)).toBe(0);
+        expect(storedBaseline(3)).toBe(4);
         tradeLedgerStore.disable();
     });
 
