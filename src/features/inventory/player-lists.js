@@ -16,6 +16,7 @@
  */
 
 import config from '../../core/config.js';
+import { cleanLock, lockOf } from '../../utils/equipment-savings-lock.js';
 import dataManager from '../../core/data-manager.js';
 import { maxEnhancementLevel } from '../../utils/game-maximums.js';
 import { sameItemHrid } from '../../utils/talisman-belt-aliases.js';
@@ -35,8 +36,8 @@ import {
 import { unwatchItem, watchItem, watchlistEntries, watchlistLoadedFor, watchlistPanel } from './watchlist.js';
 
 const NOT_LOADED = 'not loaded';
-/** The routes a target can be pinned to; null is Auto */
-const ROUTES = [null, ...PINNABLE_ROUTES];
+/** The routes a target can be pinned to; null is Auto. `enhance` is answered for a lock on the Enhance row */
+const ROUTES = [null, ...PINNABLE_ROUTES, 'enhance'];
 
 const no = (why) => ({ ok: false, why });
 
@@ -75,7 +76,13 @@ const watchRow = (itemHrid, level) =>
     watchlistEntries().find((entry) => sameItemHrid(entry.hrid, itemHrid) && levelOf(entry) === level) || null;
 const pinOf = (itemHrid, level) =>
     watchedPriceTargets().find((pin) => pin.itemHrid === itemHrid && pin.enhancementLevel === level) || null;
-const routeOf = (itemHrid, level) => ({ route: routePin(itemHrid, level), ladder: isLaddering(itemHrid, level) });
+function routeOf(itemHrid, level) {
+    const stored = savingsTargets().find(
+        (target) => target.itemHrid === itemHrid && (target.enhancementLevel || 0) === level
+    );
+    const lock = lockOf(stored);
+    return { route: routePin(itemHrid, level), ladder: isLaddering(itemHrid, level), ...(lock ? { lock } : {}) };
+}
 
 /** Why the price targets cannot be used, or null */
 function pinsRefusal(characterId) {
@@ -193,16 +200,19 @@ function removePriceTarget(characterId, itemHrid, level, unpin = false) {
  * @param {string} characterId - Whose list
  * @param {string} itemHrid - The target
  * @param {number} level - Its enhancement level
- * @param {string|null} route - `buy`, `craft`, `mirror`, `lower` (enhance a lower copy), or null for Auto
+ * @param {string|null} route - `buy`, `craft`, `mirror`, `lower` (enhance a lower copy), `enhance`, or null for Auto
  * @param {boolean} [ladder] - Whether enhancing is costed along the ladder
- * @returns {Object} `{ok, was, now}`, each `{route, ladder}`
+ * @param {Object|null} [lock] - A `lock` answered earlier, to put back with its route
+ * @returns {Object} `{ok, was, now}`, each `{route, ladder}` and, on a route locked to a starting copy, `lock`
  */
-function setSavingsRoute(characterId, itemHrid, level, route, ladder = false) {
+function setSavingsRoute(characterId, itemHrid, level, route, ladder = false, lock = null) {
     if (!isCurrent(characterId) || !savingsLoadedFor(characterId)) return no(NOT_LOADED);
     if (!ROUTES.includes(route) || typeof ladder !== 'boolean') return no('no such route');
+    const kept = cleanLock(lock);
+    if (lock !== null && kept?.route !== route) return no('no such route');
     if (!isTargeted(itemHrid, level)) return no('not on the list');
     const was = routeOf(itemHrid, level);
-    if (was.route !== route) setRoutePin(itemHrid, level, route);
+    if (was.route !== route || kept) setRoutePin(itemHrid, level, route, kept);
     if (was.ladder !== ladder) setLadder(itemHrid, level, ladder);
     if (equipmentSavingsPanel.panel) equipmentSavingsPanel.render();
     return { ok: true, was, now: routeOf(itemHrid, level) };

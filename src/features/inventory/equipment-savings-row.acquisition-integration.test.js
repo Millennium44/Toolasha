@@ -65,6 +65,7 @@ vi.mock('../../core/data-manager.js', () => ({
         getEquipment: () => game.equipment,
         getItemDetails: (hrid) => game.details[hrid],
         getActionDetails: (hrid) => game.actions[hrid],
+        getMarketListings: () => game.listings || [],
         getLearnedAbilities: () => game.abilities,
         getHouseRooms: () => game.houseRooms,
         // The picker builds its list from the whole item map, which is the same
@@ -250,6 +251,9 @@ const {
     setRoutePin,
     setNoSell,
     resetEquipmentSavings,
+    savingsTargets,
+    savingsLoadedFor,
+    unwatchTarget,
 } = await import('./equipment-savings-row.js');
 
 beforeEach(() => {
@@ -370,6 +374,10 @@ vi.mock('../combat-sim/combat-sim-runner.js', () => ({
 }));
 vi.mock('../../utils/item-navigation.js', async (importOriginal) => ({
     ...(await importOriginal()),
+    navigateToAction: (actionHrid) => {
+        game.actionOpens?.push(actionHrid);
+        return true;
+    },
     navigateToEnhanceItem: (hash) => {
         game.enhanceOpens.push(hash);
         return true;
@@ -507,7 +515,7 @@ async function clickBill() {
     equipmentSavingsPanel.show();
     expect(text()).not.toContain(FAILED);
     [...equipmentSavingsPanel.panel.querySelectorAll('button')]
-        .find((el) => el.textContent === 'Missing Mats Marketplace')
+        .find((el) => /^(Missing Mats Marketplace|Next: buy )/.test(el.textContent))
         .click();
     await vi.waitFor(() => expect(game.bills).toHaveLength(1));
     return game.bills[0];
@@ -1671,18 +1679,19 @@ describe('routes that start from another copy', () => {
         ]);
     });
 
-    test('the chip steps through the new route and the setting prefers it', () => {
+    test('the chip and the rows lock the new route, and the setting prefers it', () => {
         game.prices[TARGET + ':4'] = { ask: 60 * M, bid: 50 * M };
         game.enhanceStep = 90 * M;
         game.routePreference = 'enhance';
         expect(watch()).toMatchObject({ route: 'lower', pin: null });
         game.routePreference = 'auto';
         press('Auto: Buy');
-        press('Pinned: Buy');
-        // Too low for a Mirror build, so the lower copy is next
-        press('Pinned: Mirror');
+        expect(watch()).toMatchObject({ pin: 'buy' });
+        press('Locked: Buy');
+        expect(watch().pin).toBeNull();
+        card().querySelector('[data-route-row="lower"]').click();
         expect(watch()).toMatchObject({ route: 'lower', pin: 'lower' });
-        press('Pinned: Enhance a lower copy');
+        press('Locked: Buy +4, enhance');
         expect(watch().pin).toBeNull();
     });
 
@@ -1828,5 +1837,807 @@ describe('routes that start from another copy', () => {
         delete window.Toolasha.Sim;
         expect(watch().route).toBe('buy');
         expect(Object.keys(rows(watch()))).toEqual(['buy', 'mirror']);
+    });
+
+    test.each([
+        // An older build changes `route`/`craft` and leaves `lock` as it was
+        ['re-pinned to Buy', { route: 'buy' }, 'buy'],
+        ['unpinned', {}, null],
+        ['left on the locked route', { route: 'craft', craft: 'locked' }, 'craft'],
+        ['left and put back by an older build', { route: 'craft', craft: true }, 'craft'],
+    ])('a stored lock read back %s counts only with its own pin', async (_label, pins, pin) => {
+        own(BASE, 10);
+        game.prices[BASE + ':10'] = { ask: 60 * M, bid: 26 * M };
+        const lock = { route: 'craft', owned: true, level: 10, had: {}, base: 1 };
+        resetEquipmentSavings();
+        game.stored = { targets: { [`${TARGET}::6`]: { itemHrid: TARGET, enhancementLevel: 6, ...pins, lock } } };
+        for (const handler of game.gameListeners.character_initialized) handler();
+        const read = () => watchedTargets().find((target) => target.enhancementLevel === 6);
+        await vi.waitFor(() => expect(read()).toBeTruthy());
+        expect(read()).toMatchObject({ pin, lock: pins.craft === 'locked' ? lock : null });
+    });
+
+    describe('locking a method', () => {
+        const chip = () => card().querySelector('[data-target-route]');
+        const row = (id) => card().querySelector(`[data-route-row="${id}"]`);
+        const steps = () => card().querySelector('[data-route-steps]');
+        const next = () => [...steps().querySelectorAll('button')].find((el) => el.textContent.startsWith('Next:'));
+        const stored = () => savingsTargets()[0];
+        const drop = (itemHrid) => (game.inventory = game.inventory.filter((item) => item.itemHrid !== itemHrid));
+        // A bought +8 wins; the held +10 is listed beside it
+        const ownAndBought = () => {
+            own(BASE, 10);
+            game.prices[BASE + ':10'] = { ask: 60 * M, bid: 26 * M };
+            game.prices[BASE + ':8'] = { ask: M, bid: M };
+        };
+        const lockOwn = () => {
+            ownAndBought();
+            row('ownCraft').click();
+        };
+        const changed = () => {
+            for (const handler of game.gameListeners.items_updated) handler();
+        };
+        const order = (itemHrid, enhancementLevel, filled) =>
+            (game.listings = [
+                {
+                    isSell: false,
+                    itemHrid,
+                    enhancementLevel,
+                    orderQuantity: 1,
+                    filledQuantity: filled,
+                    unclaimedItemCount: filled,
+                    status: `/market_listing_status/${filled ? 'filled' : 'active'}`,
+                },
+            ]);
+
+        // The record has to have been read back before anything is recorded on it
+        beforeEach(async () => {
+            game.listings = [];
+            for (const handler of game.gameListeners.character_initialized) handler();
+            await vi.waitFor(() => expect(savingsLoadedFor('char1')).toBe(true));
+            // Cards an earlier test left in the record
+            for (const target of savingsTargets()) {
+                if (target.enhancementLevel !== 7) unwatchTarget(target.itemHrid, target.enhancementLevel);
+            }
+        });
+
+        test('pressing a row locks that copy, and pressing it again goes back to Auto', () => {
+            lockOwn();
+            expect(stored()).toMatchObject({
+                route: 'craft',
+                craft: 'locked',
+                lock: { route: 'craft', owned: true, level: 10, had: {}, base: 1 },
+            });
+            expect(watch()).toMatchObject({ route: 'craft', cost: 20 * M, upgradeBaseLevel: 10 });
+            expect(chip().textContent).toBe('Locked: Craft from your +10');
+            expect(row('ownCraft').getAttribute('aria-pressed')).toBe('true');
+
+            row('ownCraft').click();
+            expect(stored().lock).toBeUndefined();
+            expect(stored().route).toBeUndefined();
+            expect(chip().textContent).toBe('Auto: Craft');
+        });
+
+        test('a bought copy stays at the locked level when another gets cheaper', () => {
+            ownAndBought();
+            row('craft').click();
+            game.prices[BASE + ':8'] = { ask: 500 * M, bid: M };
+            game.prices[BASE + ':9'] = { ask: M, bid: M };
+            expect(watch()).toMatchObject({ pin: 'craft', inForce: true, upgradeBaseLevel: 8 });
+        });
+
+        test('a held copy that is gone is said, and the lock stays', () => {
+            lockOwn();
+            drop(BASE);
+            expect(watch()).toMatchObject({ pin: 'craft', inForce: false });
+            expect(card().textContent).toContain('needs your Plain Spear +10, which you no longer have');
+            expect(chip().textContent).toBe('Locked: Craft from your +10');
+            expect(steps()).toBeNull();
+            expect(stored().lock).toMatchObject({ level: 10 });
+        });
+
+        test('once the craft is made the card moves to enhancing what landed', () => {
+            lockOwn();
+            drop(BASE);
+            own(TARGET, 2);
+            expect(watch()).toMatchObject({ craftMade: true, route: 'lower' });
+            expect(steps().textContent).toContain('Craft: made');
+            next().click();
+            expect(game.enhanceOpens).toHaveLength(1);
+        });
+
+        test('a bought base that arrives is the same row, and counts as bought', () => {
+            game.prices[BASE + ':10'] = { ask: 100 * M, bid: 90 * M };
+            row('craft').click();
+            own(BASE, 10);
+            expect(watch()).toMatchObject({ pin: 'craft', inForce: true, upgradeBaseAcquisition: { kind: 'owned' } });
+            expect(watch().routes.filter((route) => route.locked)).toHaveLength(1);
+            expect(watch().routes.filter((route) => route.id.startsWith('locked'))).toEqual([]);
+            expect(steps().textContent).toContain('Craft with your Plain Spear +10');
+        });
+
+        test('a target got beside an untouched base is not a craft made', () => {
+            lockOwn();
+            own(TARGET, 3);
+            expect(watch()).toMatchObject({ craftMade: false, route: 'craft', inForce: true });
+        });
+
+        test('the steps open the shopping while short, then the craft, naming a loadout on the copy', () => {
+            game.actionOpens = [];
+            window.Toolasha.Combat = {
+                loadoutSnapshot: {
+                    getAllSnapshots: () => [{ name: 'Range', equipment: [{ itemHrid: BASE, enhancementLevel: 10 }] }],
+                },
+            };
+            lockOwn();
+            expect(steps().textContent).toContain('Shard 0/20');
+            next().click();
+            expect(game.bills.at(-1)[2].upgradeBaseAcquisition).toMatchObject({ kind: 'owned', startLevel: 10 });
+            expect(game.actionOpens).toEqual([]);
+
+            own(SHARD, 0, { count: 20 });
+            equipmentSavingsPanel.render();
+            expect(steps().textContent).toContain('Used by your Range loadout.');
+            next().click();
+            expect(game.actionOpens).toEqual(['/actions/refine']);
+        });
+
+        test('pressing Missing Mats on an Auto card locks what it was showing', async () => {
+            game.prices[BASE + ':10'] = { ask: 100 * M, bid: 90 * M };
+            await clickBill();
+            expect(stored().lock).toMatchObject({ route: 'craft', owned: false, level: 10 });
+            expect(equipmentSavingsPanel.panel.querySelector('[data-target-route]').textContent).toBe(
+                'Locked: Craft from a +10'
+            );
+            chip().click();
+            expect(stored().lock).toBeUndefined();
+        });
+
+        const lockLower = (owned) => {
+            game.prices[TARGET + ':4'] = { ask: 60 * M, bid: 50 * M };
+            if (owned) own(TARGET, 4);
+            setRoutePin(TARGET, 7, 'lower', { owned, level: 4 });
+            // A press is seen at once
+            changed();
+        };
+        const lose = (level) =>
+            (game.inventory = game.inventory.filter(
+                (item) => !(item.itemHrid === TARGET && item.enhancementLevel === level)
+            ));
+        const notMade = () => expect(watch()).toMatchObject({ craftMade: false });
+        const made = () => expect(watch()).toMatchObject({ craftMade: true });
+        const says = (...texts) => {
+            for (const text of texts) expect(card().textContent).toContain(text);
+        };
+        const neverSays = (...texts) => {
+            for (const text of texts) expect(card().textContent).not.toContain(text);
+        };
+
+        test.each([
+            [
+                'a +1 appearing does not take over a bought +4 lock',
+                () => {
+                    lockLower(false);
+                    own(TARGET, 1);
+                    says('Buy: Refined Spear +4 0/1');
+                    neverSays('enhance your +1', 'Enhance your +1');
+                },
+            ],
+            [
+                'a sold +4 is not replaced by a +1',
+                () => {
+                    own(TARGET, 1);
+                    lockLower(true);
+                    lose(4);
+                    says('that copy is gone (sold or listed)');
+                    expect(steps()).toBeNull();
+                },
+            ],
+            [
+                'a +4 enhanced to +5 is followed and said',
+                () => {
+                    lockLower(true);
+                    lose(4);
+                    own(TARGET, 5);
+                    says('Locked on your +4; counted from your +5.', 'Enhance your +5 to +7');
+                },
+            ],
+            [
+                'a material the plan crafts is a craft step, not a purchase',
+                () => {
+                    game.prices[BASE + ':10'] = { ask: 100 * M, bid: 90 * M };
+                    game.prices[RAW + ':0'] = { ask: 100_000, bid: 100_000 };
+                    game.skills.find((skill) => skill.skillHrid === '/skills/crafting').level = 100;
+                    row('craft').click();
+                    says('Audit raw shard 0/40', 'Craft 20 \u00d7 Shard first');
+                    neverSays('Shard 0/20');
+                },
+            ],
+            [
+                'an item that is input and base is one line',
+                () => {
+                    game.actions['/actions/refine'].inputItems.push({ itemHrid: BASE, count: 1 });
+                    game.prices[BASE + ':0'] = { ask: 60 * M, bid: 50 * M };
+                    own(BASE, 0);
+                    row('craft').click();
+                    says('Plain Spear 1/2');
+                    expect(steps().textContent.match(/Plain Spear \d/g)).toHaveLength(1);
+                },
+            ],
+            [
+                'made stays made when another base is got',
+                () => {
+                    lockOwn();
+                    drop(BASE);
+                    own(TARGET, 2);
+                    changed();
+                    own(BASE, 10);
+                    made();
+                    says('Enhance your +2 to +7');
+                    neverSays('Craft with your');
+                },
+            ],
+            [
+                'a bought base seen and then used is a craft made',
+                () => {
+                    game.prices[BASE + ':10'] = { ask: 100 * M, bid: 90 * M };
+                    row('craft').click();
+                    own(BASE, 10);
+                    changed();
+                    drop(BASE);
+                    own(TARGET, 2);
+                    made();
+                },
+            ],
+            [
+                'a target beside an untouched base is unclear and asks for no base',
+                () => {
+                    lockOwn();
+                    own(TARGET, 3);
+                    notMade();
+                    says('Not clear it is this craft', 'Craft with your Plain Spear +10', 'Next: buy Shard');
+                },
+            ],
+            [
+                'canceling a listing of a target is not a craft',
+                () => {
+                    own(TARGET, 3, { itemLocationHrid: '/item_locations/market_listing' });
+                    lockOwn();
+                    drop(BASE);
+                    lose(3);
+                    lose(3);
+                    game.inventory.push({ itemHrid: TARGET, enhancementLevel: 3, count: 1, itemLocationHrid: BAG });
+                    notMade();
+                },
+            ],
+            [
+                'a spare sold beside the craft does not hide it',
+                () => {
+                    own(TARGET, 3);
+                    lockOwn();
+                    lose(3);
+                    changed();
+                    drop(BASE);
+                    own(TARGET, 2);
+                    made();
+                },
+            ],
+            [
+                'one craft is claimed by one of two cards',
+                () => {
+                    watchTarget(TARGET, 6);
+                    own(BASE, 10, { count: 2 });
+                    for (const level of [6, 7]) setRoutePin(TARGET, level, 'craft', { owned: true, level: 10 });
+                    drop(BASE);
+                    own(BASE, 10);
+                    own(TARGET, 2);
+                    const claimed = () => watchedTargets().filter((target) => target.craftMade);
+                    expect(claimed()).toHaveLength(1);
+                    for (const level of [3, 0]) {
+                        game.inventory.find((item) => item.itemHrid === TARGET).enhancementLevel = level;
+                        changed();
+                        expect(claimed()).toHaveLength(1);
+                    }
+                },
+            ],
+            [
+                'a bought +4 lock keeps buying with a +5 already held',
+                () => {
+                    own(TARGET, 5);
+                    lockLower(false);
+                    says('Buy: Refined Spear +4 0/1');
+                    neverSays('Enhance your +5');
+                },
+            ],
+            [
+                'a bought +4 lock does not take the +4 already held',
+                () => {
+                    own(TARGET, 4);
+                    lockLower(false);
+                    says('Buy: Refined Spear +4 0/1');
+                    neverSays('Enhance your +4');
+                },
+            ],
+            [
+                'a bought +4 lock does not take a locked +4 either',
+                () => {
+                    own(TARGET, 4);
+                    game.locked = new Set([`${TARGET}:4`]);
+                    lockLower(false);
+                    says('Buy: Refined Spear +4 0/1');
+                    neverSays('Enhance your +4');
+                    game.locked = null;
+                },
+            ],
+            [
+                'a spare enhanced is not a craft, even once the base is sold',
+                () => {
+                    own(TARGET, 2);
+                    lockOwn();
+                    game.inventory.find((item) => item.itemHrid === TARGET).enhancementLevel = 3;
+                    changed();
+                    neverSays('Not clear');
+                    says('Craft with your Plain Spear +10');
+                    drop(BASE);
+                    notMade();
+                    says('Not clear it is this craft');
+                },
+            ],
+            [
+                'a second card on a base still to buy does not see one by itself',
+                () => {
+                    game.prices[BASE + ':10'] = { ask: 100 * M, bid: 90 * M };
+                    watchTarget(TARGET, 6);
+                    for (const level of [6, 7]) setRoutePin(TARGET, level, 'craft', { owned: false, level: 10 });
+                    own(BASE, 10);
+                    changed();
+                    drop(BASE);
+                    own(TARGET, 2);
+                    changed();
+                    changed();
+                    const locks = savingsTargets().map((target) => target.lock);
+                    expect(locks.map((lock) => [lock.base, Boolean(lock.seen)]).sort()).toEqual([
+                        [0, false],
+                        [0, true],
+                    ]);
+                },
+            ],
+            [
+                'made, then the copy listed, names no copy it does not hold',
+                () => {
+                    lockOwn();
+                    drop(BASE);
+                    own(TARGET, 2);
+                    changed();
+                    game.inventory.find((item) => item.itemHrid === TARGET).itemLocationHrid =
+                        '/item_locations/market_listing';
+                    made();
+                    says('that copy is gone', 'Counted along Craft');
+                    neverSays('Enhance your +', '+0 or better');
+                },
+            ],
+            [
+                'made, with a higher locked copy in the bag, enhances the usable one',
+                () => {
+                    lockOwn();
+                    drop(BASE);
+                    own(TARGET, 2);
+                    changed();
+                    own(TARGET, 5);
+                    game.locked = new Set([`${TARGET}:5`]);
+                    says('Enhance your +2 to +7');
+                    neverSays('Unlock to start again');
+                    game.locked = null;
+                },
+            ],
+            [
+                'a crafted input held prints no negative zero',
+                () => {
+                    game.prices[BASE + ':10'] = { ask: 100 * M, bid: 90 * M };
+                    game.prices[RAW + ':0'] = { ask: 100_000, bid: 100_000 };
+                    game.skills.find((skill) => skill.skillHrid === '/skills/crafting').level = 100;
+                    row('craft').click();
+                    own(SHARD, 0, { count: 20 });
+                    own(BASE, 10);
+                    equipmentSavingsPanel.render();
+                    neverSays('-0');
+                },
+            ],
+            [
+                'a crafted input already held leaves the final craft next',
+                () => {
+                    game.prices[BASE + ':10'] = { ask: 100 * M, bid: 90 * M };
+                    game.prices[RAW + ':0'] = { ask: 100_000, bid: 100_000 };
+                    game.skills.find((skill) => skill.skillHrid === '/skills/crafting').level = 100;
+                    row('craft').click();
+                    own(SHARD, 0, { count: 20 });
+                    own(BASE, 10);
+                    equipmentSavingsPanel.render();
+                    neverSays('Craft 20 \u00d7 Shard first', 'Craft 0 \u00d7');
+                    says('Next: craft Refined Spear');
+                },
+            ],
+            [
+                'the finished piece reads as done, not as a lost copy',
+                () => {
+                    lockOwn();
+                    drop(BASE);
+                    own(TARGET, 2);
+                    changed();
+                    game.inventory.find((item) => item.itemHrid === TARGET).enhancementLevel = 7;
+                    changed();
+                    equipmentSavingsPanel.render();
+                    neverSays('no longer have', 'Unlock to start again', 'Next:');
+                },
+            ],
+            [
+                'the finished lower copy reads as done',
+                () => {
+                    lockLower(true);
+                    game.inventory.find((item) => item.itemHrid === TARGET).enhancementLevel = 7;
+                    changed();
+                    equipmentSavingsPanel.render();
+                    neverSays('no longer have', 'Unlock to start again', 'Next:');
+                },
+            ],
+            [
+                'a material promised to the queue says so',
+                () => {
+                    game.actions['/actions/other'] = {
+                        ...game.actions['/actions/refine'],
+                        hrid: '/actions/other',
+                        upgradeItemHrid: '',
+                        inputItems: [{ itemHrid: SHARD, count: 20 }],
+                        outputItems: [{ itemHrid: RAW, count: 1 }],
+                    };
+                    own(SHARD, 0, { count: 20 });
+                    game.queue = [{ actionHrid: '/actions/other', hasMaxCount: true, maxCount: 1, currentCount: 0 }];
+                    lockOwn();
+                    says('(20 reserved)');
+                },
+            ],
+            [
+                'a bought copy not yet collected is not bought again',
+                () => {
+                    lockLower(false);
+                    order(TARGET, 4, 1);
+                    neverSays('Next: buy');
+                    says('Buy: Refined Spear +4 1/1');
+                },
+            ],
+            [
+                'an ordered copy is not ordered again',
+                () => {
+                    setRoutePin(TARGET, 7, 'buy');
+                    order(TARGET, 7, 0);
+                    says('Refined Spear +7 0/1 (1 ordered)');
+                    neverSays('Next: buy');
+                },
+            ],
+        ])('%s', (_label, run) => run());
+
+        // One attempt: the copy leaves its level and turns up at another, in one update
+        const attempt = (from, to) => {
+            game.inventory = game.inventory.filter(
+                (item) => !(item.itemHrid === TARGET && item.enhancementLevel === from)
+            );
+            if (to !== null) own(TARGET, to);
+            changed();
+            equipmentSavingsPanel.render();
+        };
+        const saved = () => game.writes.filter((write) => String(write.key).startsWith('equipmentSavings')).length;
+
+        test.each([
+            ['a copy locked in hand', () => lockLower(true), 0],
+            [
+                'a copy bought for the lock',
+                () => {
+                    lockLower(false);
+                    own(TARGET, 4);
+                    changed();
+                },
+                0,
+            ],
+            [
+                'the copy a locked craft made',
+                () => {
+                    lockOwn();
+                    drop(BASE);
+                    own(TARGET, 4);
+                    changed();
+                },
+                0,
+            ],
+        ])('%s is followed up and down the run', async (_label, start, writes) => {
+            start();
+            await new Promise((resolve) => setTimeout(resolve, 0));
+            const before = saved();
+            expect(before).toBeGreaterThan(0);
+            let at = 4;
+            for (const level of [5, 4, 3, 0, 1, 2, 3, 4, 5, 6, 0]) {
+                attempt(at, level);
+                at = level;
+                expect(card().textContent).toContain(`Enhance your +${level} to +7`);
+                neverSays('no longer', 'Next: buy', 'Not clear');
+            }
+            await new Promise((resolve) => setTimeout(resolve, 0));
+            expect(saved() - before).toBe(writes);
+            attempt(at, 7);
+            says('Reached');
+        });
+
+        test('a run protected by +0 copies of the piece is followed to the end', () => {
+            own(TARGET, 0, { count: 3 });
+            lockLower(true);
+            const spare = () => game.inventory.find((item) => item.itemHrid === TARGET && item.count > 1);
+            attempt(4, 5);
+            const atFive = watch().cost;
+            spare().count = 2;
+            attempt(5, 4);
+            says('Enhance your +4 to +7');
+            game.inventory = game.inventory.filter((item) => item.itemHrid !== TARGET || item.enhancementLevel !== 4);
+            spare().count = 3;
+            changed();
+            equipmentSavingsPanel.render();
+            says('Enhance your +0 to +7');
+            neverSays('no longer');
+            expect(watch().cost).toBeGreaterThan(atFive);
+        });
+
+        test('a spare enhanced after the locked copy is sold does not stand in for it', () => {
+            own(TARGET, 1);
+            lockLower(true);
+            lose(4);
+            changed();
+            attempt(1, 2);
+            says('that copy is gone');
+            neverSays('Enhance your +2');
+        });
+
+        test('a followed copy that leaves with no level gained is gone', () => {
+            own(TARGET, 1);
+            lockLower(true);
+            attempt(4, 3);
+            attempt(3, null);
+            says('that copy is gone');
+        });
+
+        test('a base enhanced first still records the craft and goes on to enhance', () => {
+            game.prices[BASE + ':8'] = { ask: 30 * M, bid: 26 * M };
+            own(BASE, 8);
+            setRoutePin(TARGET, 7, 'craft', { owned: true, level: 8, enhance: true });
+            drop(BASE);
+            own(BASE, 10);
+            changed();
+            notMade();
+            drop(BASE);
+            own(TARGET, 2);
+            changed();
+            made();
+            says('Enhance your +2 to +7', 'Next: enhance your +2');
+        });
+
+        const crafting = (raw) => {
+            game.prices[BASE + ':10'] = { ask: 100 * M, bid: 90 * M };
+            game.prices[RAW + ':0'] = { ask: 100_000, bid: 100_000 };
+            game.skills.find((skill) => skill.skillHrid === '/skills/crafting').level = 100;
+            row('craft').click();
+            if (raw) own(RAW, 0, { count: raw });
+            // Everything else short is on order
+            game.listings = [
+                [RAW, 0, 40 - raw],
+                [BASE, 10, 1],
+            ]
+                .filter(([, , quantity]) => quantity > 0)
+                .map(([itemHrid, enhancementLevel, quantity]) => ({
+                    isSell: false,
+                    itemHrid,
+                    enhancementLevel,
+                    orderQuantity: quantity,
+                    filledQuantity: 0,
+                    status: '/market_listing_status/active',
+                }));
+        };
+
+        test.each([
+            [
+                'a craft route with the craft-first materials held opens that craft',
+                () => crafting(40),
+                'Next: craft 20 \u00d7 Shard',
+            ],
+            [
+                'a craft route with nothing to do waits by name',
+                () => crafting(0),
+                'Waiting for your orders: Plain Spear +10, Audit raw shard',
+            ],
+            [
+                'a buy route waits by name',
+                () => {
+                    setRoutePin(TARGET, 7, 'buy');
+                    order(TARGET, 7, 0);
+                },
+                'Waiting for your orders: Refined Spear +7',
+            ],
+            [
+                'a lower-copy route waits by name',
+                () => {
+                    lockLower(false);
+                    order(TARGET, 4, 0);
+                },
+                'Waiting for your orders: Refined Spear +4',
+            ],
+        ])('with everything on order, %s', (_label, start, shown) => {
+            start();
+            equipmentSavingsPanel.render();
+            neverSays('Next: buy');
+            expect(steps().textContent).toContain(shown);
+        });
+
+        // A reload reads the record into new lock objects, so nothing followed is left
+        const reload = () => {
+            const lock = stored().lock;
+            setRoutePin(TARGET, 7, stored().route, structuredClone(lock));
+            equipmentSavingsPanel.render();
+        };
+
+        test.each([
+            [
+                'a spare enhanced up to the bought level has arrived, whatever else was used',
+                () => {
+                    own(TARGET, 3);
+                    own(TARGET, 2);
+                    lockLower(false);
+                    lose(2);
+                    lose(3);
+                    own(TARGET, 4);
+                    changed();
+                    equipmentSavingsPanel.render();
+                    says('Enhance your +4 to +7');
+                    neverSays('Next: buy');
+                },
+            ],
+            [
+                'the enhance button stays at +5 and above',
+                () => {
+                    lockLower(true);
+                    for (const [from, to] of [
+                        [4, 5],
+                        [5, 6],
+                    ]) {
+                        attempt(from, to);
+                        says(`Next: enhance your +${to}`);
+                    }
+                },
+            ],
+            [
+                'a reload that cannot tell the copy neither buys again nor calls it gone',
+                () => {
+                    own(TARGET, 0, { count: 3 });
+                    lockLower(true);
+                    game.inventory = game.inventory.filter(
+                        (item) => item.itemHrid !== TARGET || item.enhancementLevel !== 4
+                    );
+                    reload();
+                    says('Enhance your copy to +7', 'Not clear which copy is yours after the reload');
+                    neverSays('gone', 'Next: buy', 'Buy +4 0/1');
+                    const spare = game.inventory.find((item) => item.itemHrid === TARGET);
+                    spare.count = 2;
+                    attempt(-1, 1);
+                    says('Enhance your +1 to +7');
+                },
+            ],
+            [
+                'a followed copy listed beside a better one is not replaced by it',
+                () => {
+                    own(TARGET, 6);
+                    lockLower(true);
+                    game.inventory.find(
+                        (item) => item.itemHrid === TARGET && item.enhancementLevel === 4
+                    ).itemLocationHrid = '/item_locations/market_listing';
+                    changed();
+                    equipmentSavingsPanel.render();
+                    says('that copy is gone', 'Unlock');
+                    neverSays('Enhance your +6', 'Your +6, enhance is locked');
+                    expect(watch().inForce).toBe(false);
+                },
+            ],
+            [
+                'a followed copy sold beside a better one is not replaced by it',
+                () => {
+                    own(TARGET, 6);
+                    lockLower(true);
+                    attempt(4, null);
+                    says('that copy is gone');
+                    neverSays('Enhance your +6');
+                },
+            ],
+            [
+                'a made craft follows the copy that landed, not a better one held before',
+                () => {
+                    own(TARGET, 5);
+                    lockOwn();
+                    drop(BASE);
+                    own(TARGET, 2);
+                    changed();
+                    equipmentSavingsPanel.render();
+                    says('Enhance your +2 to +7');
+                    attempt(2, 1);
+                    says('Enhance your +1 to +7');
+                    neverSays('Enhance your +5');
+                },
+            ],
+        ])('%s', (_label, run) => run());
+
+        test.each([
+            [
+                'made',
+                () => {
+                    own(TARGET, 5);
+                    lockOwn();
+                    drop(BASE);
+                    own(TARGET, 2);
+                    changed();
+                },
+            ],
+            [
+                'bought',
+                () => {
+                    own(TARGET, 5);
+                    lockLower(false);
+                    own(TARGET, 4);
+                    changed();
+                    attempt(4, 2);
+                },
+            ],
+        ])('a %s copy is what the card is counted along at every level, beside a better one', (_label, start) => {
+            start();
+            let at = 2;
+            for (const level of [1, 0, 1]) {
+                attempt(at, level);
+                at = level;
+                says(`Enhance your +${level} to +7`);
+                expect(watch()).toMatchObject({ inForce: true });
+                neverSays('meanwhile', 'cannot be priced');
+            }
+        });
+
+        test.each([
+            ['listed at the locked level', true],
+            ['with nobody selling that level', false],
+        ])('an untold copy is costed as enhancing only, %s', (_label, priced) => {
+            own(TARGET, 0, { count: 3 });
+            lockLower(true);
+            if (!priced) delete game.prices[TARGET + ':4'];
+            game.inventory = game.inventory.filter((item) => item.itemHrid !== TARGET || item.enhancementLevel !== 4);
+            game.actionOpens = [];
+            reload();
+            expect(watch()).toMatchObject({ inForce: true });
+            expect(watch().cost).toBeLessThan(60 * M);
+            neverSays('meanwhile');
+            next().click();
+            expect(game.actionOpens).toEqual(['/actions/enhancing/enhance']);
+        });
+
+        test('after a reload a copy held before the craft is not taken for the made one', () => {
+            own(TARGET, 2);
+            lockOwn();
+            drop(BASE);
+            game.inventory.find((item) => item.itemHrid === TARGET).count = 2;
+            changed();
+            const spare = game.inventory.find((item) => item.itemHrid === TARGET);
+            spare.count = 1;
+            own(TARGET, 3);
+            reload();
+            says('Enhance your +3 to +7');
+        });
+
+        test('a route row keeps the keyboard across a redraw, and the answered lock is a copy', () => {
+            lockOwn();
+            row('ownCraft').focus();
+            equipmentSavingsPanel.render();
+            expect(document.activeElement.dataset.routeRow).toBe('ownCraft');
+            savingsTargets()[0].lock.level = 1;
+            expect(stored().lock.level).toBe(10);
+        });
     });
 });

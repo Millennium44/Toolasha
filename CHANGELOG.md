@@ -6,6 +6,11 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Equipment Watch: lock a method and follow its steps
+
+- Press a route on a card, such as "Craft from your +10", to lock it with the copy it starts from. Press it again to unlock. A card on Auto locks itself when you press its buy, Missing Mats or Next button.
+- A locked card lists what to buy, craft and enhance. Next opens the step you are on; it never buys or queues anything.
+
 ### V switches the volume cap on item tooltips
 
 - Press V on an item tooltip to drop the buying cap from profit rates, press again to drop the selling cap too, and once more for both back. It stays as you left it, like P.

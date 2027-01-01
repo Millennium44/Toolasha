@@ -70,6 +70,8 @@ vi.mock('../../core/data-manager.js', () => ({
         getActionDrinkSlots: () => game.drinks,
         getEquipment: () => game.equipment,
         getItemDetails: (hrid) => game.details[hrid],
+        getActionDetails: (hrid) => game.actions[hrid],
+        getCurrentActions: () => [],
         getLearnedAbilities: () => game.abilities,
         getHouseRooms: () => game.houseRooms,
         // The picker builds its list from the whole item map, which is the same
@@ -218,7 +220,10 @@ vi.mock('../../utils/market-data.js', () => ({
 }));
 // The real one resolves a loadout and parses teas; what this file cares about
 // is that the saving reaches the recipe, whatever produced it
-vi.mock('../../utils/material-calculator.js', () => ({ calculateArtisanBonus: () => game.artisan }));
+vi.mock('../../utils/material-calculator.js', async (importOriginal) => ({
+    ...(await importOriginal()),
+    calculateArtisanBonus: () => game.artisan,
+}));
 
 // The card resolves its bench through the shared resolver now, rather than reaching for
 // `getAutoDetectedParams` itself. This suite is about the card's arithmetic and its rendering,
@@ -269,7 +274,6 @@ const {
     setRoutePin,
     setLadder,
     routePin,
-    cycleRoutePin,
     resetEquipmentSavings,
     setLocked,
     watchAbility,
@@ -316,7 +320,7 @@ beforeEach(() => {
             isTradable: true,
             equipmentDetail: { type: '/equipment_types/main_hand' },
         },
-        '/items/shard': { name: 'Shard' },
+        '/items/shard': { name: 'Shard', isTradable: true },
         '/items/cheese_sword': { name: 'Cheese Sword', equipmentDetail: { type: '/equipment_types/main_hand' } },
         '/items/holy_sword': { name: 'Holy Sword', equipmentDetail: { type: '/equipment_types/main_hand' } },
         '/items/rough_boots': { name: 'Rough Boots', equipmentDetail: { type: '/equipment_types/feet' } },
@@ -1527,7 +1531,7 @@ describe('crafting rather than buying', () => {
         toggleCrafting('/items/refined_spear');
         equipmentSavingsPanel.show();
 
-        expect(text()).toContain('Missing Mats Marketplace');
+        expect(text()).toContain('Next: buy Shard');
     });
 
     test('an unpriced ingredient leaves the craft unpriced rather than cheap', () => {
@@ -2950,8 +2954,8 @@ describe('the marketplace a watched enhancement opens', () => {
     });
 
     const clickMissingMats = () => {
-        const button = Array.from(equipmentSavingsPanel.panel.querySelectorAll('button')).find(
-            (element) => element.textContent === 'Missing Mats Marketplace'
+        const button = Array.from(equipmentSavingsPanel.panel.querySelectorAll('button')).find((element) =>
+            /^(Missing Mats Marketplace|Next: buy )/.test(element.textContent)
         );
         expect(button).toBeTruthy();
         button.click();
@@ -3178,8 +3182,8 @@ describe('a retaining craft compares both base routes by real cost', () => {
     test('the selected base level reaches the Missing Mats marketplace', async () => {
         equipmentSavingsPanel.show();
         expect(text()).not.toContain(FAILED);
-        const button = Array.from(equipmentSavingsPanel.panel.querySelectorAll('button')).find(
-            (element) => element.textContent === 'Missing Mats Marketplace'
+        const button = Array.from(equipmentSavingsPanel.panel.querySelectorAll('button')).find((element) =>
+            /^(Missing Mats Marketplace|Next: buy )/.test(element.textContent)
         );
         expect(button).toBeTruthy();
         button.click();
@@ -4181,22 +4185,19 @@ describe("the Philosopher's Mirror build as a route", () => {
 
             equipmentSavingsPanel.show();
             expect(equipmentSavingsPanel.panel.querySelector('[data-route-note]')).toBeTruthy();
-            expect(equipmentSavingsPanel.panel.querySelector('[data-target-route]').textContent).toBe('Pinned: Craft');
+            expect(equipmentSavingsPanel.panel.querySelector('[data-target-route]').textContent).toBe('Locked: Craft');
             expect(text()).not.toContain(FAILED);
         });
 
-        test('the chip steps through Auto and the listed routes', () => {
+        test('the chip locks the route in force and goes back to Auto', () => {
             addRefine();
             watchTarget(REFINED, 13);
-            const offered = only().routes.map((route) => route.id);
-            expect(offered).toEqual(['buy', 'craft', 'mirror']);
+            equipmentSavingsPanel.show();
+            const chip = () => equipmentSavingsPanel.panel.querySelector('[data-target-route]');
 
-            cycleRoutePin(REFINED, 13, offered);
-            expect(routePin(REFINED, 13)).toBe('buy');
-            cycleRoutePin(REFINED, 13, offered);
-            cycleRoutePin(REFINED, 13, offered);
+            chip().click();
             expect(routePin(REFINED, 13)).toBe('mirror');
-            cycleRoutePin(REFINED, 13, offered);
+            chip().click();
             expect(routePin(REFINED, 13)).toBeNull();
         });
 
@@ -4278,8 +4279,8 @@ describe("the Philosopher's Mirror build as a route", () => {
             setRoutePin(REFINED, 13, 'craft');
             equipmentSavingsPanel.show();
 
-            const button = Array.from(equipmentSavingsPanel.panel.querySelectorAll('button')).find(
-                (element) => element.textContent === 'Missing Mats Marketplace'
+            const button = Array.from(equipmentSavingsPanel.panel.querySelectorAll('button')).find((element) =>
+                /^(Missing Mats Marketplace|Next: buy )/.test(element.textContent)
             );
             button.click();
             await Promise.resolve();
@@ -4359,7 +4360,7 @@ describe("the Philosopher's Mirror build as a route", () => {
 
             equipmentSavingsPanel.show();
             const chip = () => equipmentSavingsPanel.panel.querySelector('[data-target-route]');
-            expect(chip().textContent).toBe('Pinned: Craft');
+            expect(chip().textContent).toBe('Locked: Craft');
             chip().click();
             expect(routePin(PLAIN, 1)).toBeNull();
             expect(chip().textContent).toBe('Auto: Buy');
