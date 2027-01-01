@@ -6,7 +6,7 @@
  */
 
 import { describe, test, expect, vi, afterEach } from 'vitest';
-import { buildCharacterPanel, buildNewInventory, el, tile } from './custom-tabs-inventory.fixture.js';
+import { buildCharacterPanel, buildNewInventory, el, stackTile, tile } from './custom-tabs-inventory.fixture.js';
 
 const cfg = vi.hoisted(() => ({ settings: {} }));
 const sort = vi.hoisted(() => ({ onModeChange: () => () => {}, currentMode: 'none' }));
@@ -286,5 +286,94 @@ describe('the header of a tab that fills by mark', () => {
         expect(tiles[0].dataset.toolashaTabId).toBe('r');
         hover.mockRestore();
         cfg.inv = undefined;
+    });
+});
+
+describe('a divided stack', () => {
+    const RING = '/items/sword';
+    const copies = (count) => [
+        { itemHrid: RING, count, enhancementLevel: 0, itemLocationHrid: '/item_locations/inventory' },
+    ];
+    const tab = (id, extra) => ({ id, name: id, open: true, items: [], children: [], ...extra });
+    const config = {
+        tabs: [tab('Flips', { rule: 'flips' }), tab('Loadouts', { items: [RING] })],
+    };
+    const mark = (n) =>
+        setRules('char', [{ id: 'flips', label: 'to resell', glyph: '', items: [RING], counts: { [RING]: n } }]);
+
+    afterEach(() => {
+        setRules('char', null);
+        cfg.inv = [];
+        vi.useRealTimers();
+    });
+
+    async function draw() {
+        cfg.settings = { invCategoryTotals: true, inventoryTabs_topTabPriority: true };
+        cfg.inv = copies(6);
+        const { inv, tiles } = inventory([]);
+        const real = stackTile('sword', 6);
+        real.dataset.askValue = '600';
+        inv.querySelector('[class*="Inventory_itemGrid"]').appendChild(real);
+        tiles.push(real);
+        mark(5);
+        const ui = open(structuredClone(config));
+        await ui._applyLayout();
+        return { inv, real, ui };
+    }
+    const part = (inv) => inv.querySelector('.toolasha-ct-share');
+    const count = (node) => node.querySelector('[class*="Item_count"]');
+    const totals = (inv) => [...inv.querySelectorAll('.toolasha-ct-section-value')].map((v) => v.textContent);
+
+    test('each tab shows and totals its part, and no reader counts the pile twice', async () => {
+        const { inv, real, ui } = await draw();
+        expect(count(part(inv)).textContent).toBe('5');
+        expect(part(inv).dataset.tabId).toBe('Flips');
+        expect(part(inv).title).toBe('5 of 6: to resell; the rest is in Loadouts');
+        expect(real.dataset.toolashaTabId).toBe('Loadouts');
+        expect(count(real).textContent).toBe('6');
+        expect(count(real).dataset.toolashaCtCount).toBe('1');
+        expect(inv.querySelectorAll('[class*="Item_itemContainer"]')).toHaveLength(1);
+        expect(totals(inv)).toEqual(['500', '100']);
+        ui._clearLayout();
+        expect(part(inv)).toBeNull();
+        expect(count(real).dataset.toolashaCtCount).toBeUndefined();
+    });
+
+    test('a press on the drawn part presses the game tile once, on the next task', async () => {
+        vi.useFakeTimers();
+        const { inv, real } = await draw();
+        const pressed = vi.fn();
+        real.querySelector('[class*="Item_item__"]').addEventListener('click', pressed);
+        part(inv).click();
+        expect(pressed).not.toHaveBeenCalled();
+        vi.runAllTimers();
+        expect(pressed).toHaveBeenCalledTimes(1);
+    });
+
+    test('the parts follow the count, the bag and the marks, and go with them', async () => {
+        const { inv, real, ui } = await draw();
+        // React writes the count again on its own node: the cover stays and the next pass moves it
+        count(real).textContent = '8';
+        cfg.inv = copies(8);
+        await ui._applyLayout({ ifUnchanged: true });
+        expect(count(real).textContent).toBe('8');
+        expect(count(real).dataset.toolashaCtCount).toBe('3');
+        mark(2);
+        await ui._applyLayout({ ifUnchanged: true });
+        expect(count(part(inv)).textContent).toBe('2');
+        expect(inv.querySelectorAll('.toolasha-ct-share')).toHaveLength(1);
+        setRules('char', null);
+        await ui._applyLayout({ ifUnchanged: true });
+        expect(part(inv)).toBeNull();
+        expect(count(real).dataset.toolashaCtCount).toBeUndefined();
+    });
+
+    test('a collapsed mark tab draws nothing and the other still shows only the rest', async () => {
+        const { inv, real, ui } = await draw();
+        ui._config.tabs[0].open = false;
+        await ui._applyLayout();
+        expect(part(inv)).toBeNull();
+        expect(count(real).dataset.toolashaCtCount).toBe('1');
+        expect(totals(inv)).toEqual(['500', '100']);
     });
 });

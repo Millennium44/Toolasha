@@ -42,7 +42,7 @@ import { itemHridFromIcon } from '../../../utils/item-icon.js';
 function getLoadoutSnapshot() {
     return loadoutSnapshot() || loadoutSnapshotLocal;
 }
-import { formatKMB } from '../../../utils/formatters.js';
+import { formatKMB, gameShortNumber } from '../../../utils/formatters.js';
 import { PANEL_Z_CAP } from '../../../utils/panel-z-index.js';
 import { GAME_COLORS, BUTTON_LOOK } from '../../../utils/game-look.js';
 import { captureOwner, stillOurs, noteTeardown } from '../../../utils/init-ownership.js';
@@ -92,6 +92,9 @@ import {
 } from './custom-tabs-data.js';
 import {
     actableEntries,
+    bagCounts,
+    shareOut,
+    splitEntries,
     hasRuleTab,
     isMarkKey,
     isRuleTab,
@@ -397,6 +400,24 @@ export const PANEL_CSS = `
 /* Tiles we explicitly want visible get this class */
 .toolasha-ct-active [class*="Item_itemContainer"].toolasha-ct-visible {
     display: flex !important;
+}
+
+/* A divided stack: the game's own text stays as it is and this tab's share is drawn over it */
+.toolasha-ct-active [data-toolasha-ct-count] {
+    visibility: hidden;
+}
+.toolasha-ct-active [data-toolasha-ct-count]::after {
+    visibility: visible;
+    content: attr(data-toolasha-ct-count);
+    position: absolute;
+    top: 0;
+    right: 0;
+    white-space: nowrap;
+}
+.toolasha-ct-share {
+    position: relative;
+    display: flex;
+    cursor: pointer;
 }
 
 /* ---------- Top bar (injected into Inventory_items, Toollennium tab only) ---------- */
@@ -1048,7 +1069,7 @@ function walkHeaderButton(ui, tab, { field, walk: getWalk, has, className, label
         if (tab[field] !== true) return null;
         const walk = getWalk();
         // Kept while its own walk runs, though the stacks it has finished are gone
-        if (!walk || !(walk.isRunningFor?.(tab.id) || has(entries()))) return null;
+        if (!walk || !(walk.isRunningFor?.(tab.id) || has([...entries(), ...ui._splitEntries(tab)]))) return null;
     } catch (error) {
         console.error(`[CustomTabs] ${label} check failed:`, error);
         return null;
@@ -1058,13 +1079,17 @@ function walkHeaderButton(ui, tab, { field, walk: getWalk, has, className, label
     button.className = className;
     button.textContent = label;
     button.dataset.tabId = tab.id;
-    button.title = title;
+    button.title = title + ui._leftOutNote(tab);
     button.draggable = false;
     // The press may open a chest: a held Enter is one press
     blockHeldKey(button);
     button.addEventListener('click', (event) => {
         // The header's own click opens and closes the tab; the game's popups close on a press outside them
         event.stopPropagation();
+        if (!has(entries()) && has(ui._splitEntries(tab))) {
+            ui._sayLeftOut(button, label);
+            return;
+        }
         const result = getWalk()?.start({
             tabId: tab.id,
             anchor: button,
@@ -1177,6 +1202,14 @@ export default class CustomTabsUI {
         this._hiddenPanelObserver = null;
         this._observedContainer = null; // Container currently being observed by _tileObserver
         this._dragBoundTiles = new WeakSet();
+        // Divided stacks, as the last pass drew them
+        this._shares = new Map();
+        this._tileShares = new WeakMap();
+        this._shareTiles = new Map();
+        this._shareEls = new Map();
+        this._shareOrigin = new WeakMap();
+        this._shareParts = new WeakMap();
+        this._usedShareEls = null;
         this._placedTiles = null; // Tiles the running layout pass has shown (Set), null outside one
         this._headerTotals = []; // What each injected header's total is summed from, see _drawHeaderTotal
         this._headerTotalsState = null; // The tiles and values those totals were drawn from
@@ -1760,6 +1793,32 @@ export default class CustomTabsUI {
             live: liveRules(),
             topTabPriority,
         });
+    }
+
+    /** @returns {string[]} What a walk on this tab leaves out: stacks the tab holds only part of */
+    _splitEntries(tab) {
+        return splitEntries(this._config, tab.id, {
+            live: liveRules(),
+            topTabPriority: config.getSetting('inventoryTabs_topTabPriority'),
+        });
+    }
+
+    /** @returns {string} A walk button's hover line about what it leaves out, or nothing */
+    _leftOutNote(tab) {
+        const names = this._splitEntries(tab).map((key) => {
+            const base = getBaseHrid(key);
+            const name = dataManager.getInitClientData()?.itemDetailMap?.[base]?.name ?? base.split('/').pop();
+            return name + key.slice(base.length).replace('+', ' +');
+        });
+        return names.length ? `. Left out, shared with other tabs: ${names.join(', ')}` : '';
+    }
+
+    /** Say on a walk's button that it has nothing but shared stacks, which it does not take */
+    _sayLeftOut(button, label) {
+        button.textContent = 'Shared with other tabs, left out';
+        setTimeout(() => {
+            if (button.isConnected) button.textContent = label;
+        }, 3000);
     }
 
     /**
@@ -2803,7 +2862,8 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
             const bag = bagKeys();
             plan.push(
                 this._drawn?.version,
-                [...markedKeys(view)].filter((key) => bag.has(key))
+                [...markedKeys(view)].filter((key) => bag.has(key)),
+                [...this._sharesOf(view)].map(([key, s]) => [key, s.total, s.real, ...s.units])
             );
         }
         return JSON.stringify(plan);
@@ -2862,6 +2922,7 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
         // exists in the inventory. A rule tab's claims are exact and reserve nothing
         this._assignedHrids = getAssignedItemSet(resolveRuleTabs(this._config, null, true));
         this._markedKeys = markedKeys(view);
+        this._shares = this._sharesOf(view);
 
         if (needsFullRebuild) {
             this._removeInjectedEls();
@@ -2869,6 +2930,8 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
 
         // Build tile map from all tiles currently in invContainer
         const tileMap = this._buildTileMap(invContainer);
+        this._indexShares(invContainer);
+        this._usedShareEls = new Set();
 
         // The game removes every tile in a collapsed native category from the DOM. If one of
         // those omitted tiles is owned, ask the game's own category controls to reveal it and
@@ -2955,6 +3018,12 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
 
         for (const tile of allTiles) this._clearTile(tile, this._placedTiles.has(tile));
         this._placedTiles = null;
+        for (const [id, el] of this._shareEls) {
+            if (this._usedShareEls.has(el)) continue;
+            el.remove();
+            this._shareEls.delete(id);
+        }
+        this._paintShares();
 
         this._observeTiles(invContainer);
         this._recordLayout(invContainer, [...allTiles]);
@@ -3049,8 +3118,8 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
             }
             return tiles.every((tile, i) => {
                 if (i === 0) return true;
-                const before = parseFloat(tiles[i - 1].dataset[valueKey]) || 0;
-                const value = parseFloat(tile.dataset[valueKey]) || 0;
+                const before = parseFloat(this._valued(tiles[i - 1]).dataset[valueKey]) || 0;
+                const value = parseFloat(this._valued(tile).dataset[valueKey]) || 0;
                 return before > value || (before === value && claimed.get(tiles[i - 1]) < claimed.get(tile));
             });
         });
@@ -3090,6 +3159,11 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
      * @param {string} [tabId] - Tab id to stamp on the tile (empty string for Unorganized)
      */
     _placeTile(tile, order, tabId) {
+        // A drawn share is ours: it takes its place and nothing else
+        if (tile.classList.contains('toolasha-ct-share')) {
+            if (tile.style.order !== String(order)) tile.style.order = String(order);
+            return;
+        }
         this._placedTiles?.add(tile);
         if (!tile.classList.contains('toolasha-ct-visible')) tile.classList.add('toolasha-ct-visible');
         const wanted = String(order);
@@ -3316,8 +3390,10 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
             return;
         }
         this._headerTotalsState = now;
+        this._paintShares();
         for (const entry of this._headerTotals) {
-            if (now.side !== drawn.side || entry.tiles.some((tile) => changed.has(tile))) this._drawHeaderTotal(entry);
+            const moved = (tile) => changed.has(this._shareOrigin?.get(tile) ?? tile);
+            if (now.side !== drawn.side || entry.tiles.some(moved)) this._drawHeaderTotal(entry);
         }
         if (!this._sortOrderHolds()) this._applyLayout();
     }
@@ -3331,7 +3407,12 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
      */
     _drawHeaderTotal({ host, tiles, rollup = false, alignRight = false }) {
         const valueKey = this._sectionTotalKey();
-        const { total, unpriced } = valueKey ? summarizeTileValues(tiles, valueKey) : { total: 0 };
+        const { total, unpriced } = valueKey
+            ? summarizeTileValues(
+                  tiles.map((tile) => this._valued(tile)),
+                  valueKey
+              )
+            : { total: 0 };
         let badge = host.querySelector(':scope > .toolasha-ct-section-value');
         if (!(total > 0)) {
             badge?.remove();
@@ -3482,6 +3563,10 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
 
         this._nativeAllTabClicks = 0;
 
+        this._shares = new Map();
+        this._tileShares = new WeakMap();
+        this._paintShares();
+
         if (this._invContainer) {
             this._invContainer.classList.remove('toolasha-ct-active');
             this._invContainer.style.gap = '';
@@ -3516,6 +3601,7 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
         }
         this._injectedEls = [];
         this._headerTotals = [];
+        this._removeShareEls();
         this._layoutSnapshot = null;
     }
     /**
@@ -3996,7 +4082,17 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
      * @returns {HTMLElement[]}
      */
     _claimForTab(tab, key, tileMap) {
-        if (!isMarkKey(tab, key) || /\+\d+$/.test(key)) return this._claimTilesForHrid(key, tileMap);
+        const divided = (tile) => this._tileShares?.get(tile)?.share;
+        if (isMarkKey(tab, key)) {
+            const share = this._shares?.get(resolveStoredHrid(key, (other) => this._shares?.has(other)));
+            // The game's tile is another tab's: this one draws its own part, if it has one
+            if (share && share.real !== tab.id) {
+                const drawn = this._drawShare(tab, key, share);
+                return drawn ? [drawn] : [];
+            }
+        }
+        const others = (tiles) => tiles.filter((tile) => !divided(tile) || divided(tile).real === tab.id);
+        if (!isMarkKey(tab, key) || /\+\d+$/.test(key)) return others(this._claimTilesForHrid(key, tileMap));
         const hrid = resolveStoredHrid(key, (other) => tileMap.has(other));
         const claimed = exactTiles(hrid, tileMap);
         if (claimed.length === 0) return claimed;
@@ -4005,6 +4101,197 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
         if (remaining.length > 0) tileMap.set(hrid, remaining);
         else tileMap.delete(hrid);
         return claimed;
+    }
+
+    // -----------------------------------------------------------------------
+    // Divided stacks: a counted mark draws its part, the game's tile shows the rest
+    // -----------------------------------------------------------------------
+
+    /** @returns {Map} How the drawn view divides each pile, empty with no counted mark */
+    _sharesOf(view) {
+        if (!hasRuleTab(this._config?.tabs)) return new Map();
+        return shareOut(view, bagCounts(), config.getSetting('inventoryTabs_topTabPriority'));
+    }
+
+    /** Note which of the game's tiles show a divided pile */
+    _indexShares(invContainer) {
+        this._tileShares = new WeakMap();
+        this._shareTiles = new Map();
+        if (!this._shares.size) return;
+        for (const tile of invContainer.querySelectorAll('[class*="Item_itemContainer"]')) {
+            const key = this._getHridFromTile(tile);
+            const share = this._shares?.get(key);
+            if (!share) continue;
+            this._tileShares.set(tile, { key, share });
+            this._shareTiles.set(key, tile);
+        }
+    }
+
+    /** @returns {number} The copies the game's own tile stands for */
+    _realUnits(share) {
+        return share.real === '' ? share.rest : (share.units.get(share.real) ?? share.total);
+    }
+
+    /** @returns {HTMLElement|{dataset: Object}} A tile as a total counts it: a divided stack at its part's value */
+    _valued(tile) {
+        const held = this._tileShares?.get(tile);
+        if (!held) return tile;
+        const part = this._realUnits(held.share) / held.share.total;
+        return { dataset: this._scaled(tile.dataset, part) };
+    }
+
+    /** @returns {Object} A tile's data with its stack values cut to a part */
+    _scaled(dataset, part) {
+        const scaled = { ...dataset };
+        for (const key of ['askValue', 'bidValue']) {
+            if (scaled[key] !== undefined) scaled[key] = String((parseFloat(scaled[key]) || 0) * part);
+        }
+        return scaled;
+    }
+
+    /** A collapsed header's tiles, each divided pile at what the tabs under it hold */
+    _rollup(tab, tileMap) {
+        const tiles = rollupTiles(tab, tileMap).filter((tile) => !this._tileShares?.has(tile));
+        const ids = new Set();
+        const collect = (node) => {
+            ids.add(node.id);
+            node.children.forEach(collect);
+        };
+        collect(tab);
+        for (const [key, share] of this._shares ?? []) {
+            const real = this._shareTiles.get(key);
+            let units = 0;
+            for (const [id, count] of share.units) if (ids.has(id)) units += count;
+            if (!real || !units) continue;
+            const part = { dataset: this._scaled(real.dataset, units / share.total) };
+            this._shareOrigin?.set(part, real);
+            tiles.push(part);
+        }
+        return tiles;
+    }
+
+    /**
+     * This tab's drawn part of a divided pile, made from the game's tile. Not an `Item_itemContainer`, so nothing
+     * that reads the bag's tiles counts it.
+     * @returns {HTMLElement|null}
+     */
+    _drawShare(tab, key, share) {
+        const units = share.units.get(tab.id);
+        const bagKey = resolveStoredHrid(key, (other) => this._shares?.has(other));
+        const real = this._shareTiles.get(bagKey);
+        if (!units || !real || !this._invContainer || !tab.open) return null;
+        const id = `${tab.id}|${bagKey}`;
+        let el = this._shareEls.get(id);
+        if (!el) {
+            el = document.createElement('div');
+            el.className = 'toolasha-ct-share';
+            el.addEventListener('click', (event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                // After this press has finished, so the game does not close what the next one opens
+                setTimeout(() => this._pressRealTile(el.dataset.key), 0);
+            });
+            this._invContainer.appendChild(el);
+            this._shareEls.set(id, el);
+        }
+        el.dataset.key = bagKey;
+        el.dataset.tabId = tab.id;
+        el.title = this._shareTitle(tab, key, units, share);
+        this._shareOrigin.set(el, real);
+        this._shareParts.set(el, { units, total: share.total });
+        this._usedShareEls?.add(el);
+        this._fillShare(el);
+        return el;
+    }
+
+    /** Copy the game's tile into a drawn part, when what it shows has changed */
+    _fillShare(el) {
+        const real = this._shareOrigin.get(el);
+        const { units, total } = this._shareParts.get(el);
+        const scaled = this._scaled(real.dataset, units / total);
+        for (const key of ['askValue', 'bidValue']) {
+            if (scaled[key] !== undefined && el.dataset[key] !== scaled[key]) el.dataset[key] = scaled[key];
+        }
+        const worth = parseFloat(scaled[`${inventorySort.currentMode}Value`]);
+        const signature = [real.innerHTML.length, this._tileKey(real), units, worth, real.textContent].join('|');
+        if (el.dataset.signature === signature) return;
+        el.dataset.signature = signature;
+        const copy = (real.querySelector('[class*="Item_item__"]') || real.firstElementChild || real).cloneNode(true);
+        for (const node of [copy, ...copy.querySelectorAll('*')]) {
+            const ours = node.getAttribute('class')?.match(/(^|\s)(mwi-|toolasha-)/);
+            if (ours && !node.matches('.mwi-stack-price, .mwi-badge-price-ask, .mwi-badge-price-bid')) {
+                node.remove();
+                continue;
+            }
+            for (const { name } of [...node.attributes]) {
+                if (name === 'id' || name === 'draggable' || name.startsWith('data-')) node.removeAttribute(name);
+            }
+            for (const name of [...node.classList]) {
+                if (name.startsWith('Item_selected') || name.startsWith('Item_itemContainer')) {
+                    node.classList.remove(name);
+                }
+            }
+        }
+        const count = copy.querySelector('[class*="Item_count"]');
+        if (count) count.textContent = gameShortNumber(units);
+        const price = copy.querySelector('.mwi-stack-price');
+        if (price && worth >= 0) price.textContent = formatKMB(Math.round(worth), 0);
+        el.replaceChildren(copy);
+    }
+
+    /** @returns {string} What a drawn part's hover says */
+    _shareTitle(tab, key, units, share) {
+        const rules = this._drawnRules() ?? liveRules();
+        const labels = marksOf(tab)
+            .map((id) => rules?.get(id))
+            .filter((rule) => rule?.items.includes(key))
+            .map((rule) => rule.label);
+        const view = this._view();
+        const others = [...share.units.keys()].filter((id) => id !== tab.id).map((id) => findTab(view, id)?.tab.name);
+        if (share.rest > 0) others.push('Unorganized');
+        const rest = others.length ? `; the rest is in ${[...new Set(others)].join(', ')}` : '';
+        return `${units} of ${share.total}: ${labels.join(', ')}${rest}`;
+    }
+
+    /** Press the game's own tile for a drawn part, which opens the game's menu for the stack */
+    _pressRealTile(key) {
+        const tiles = this._invContainer?.querySelectorAll('[class*="Item_itemContainer"]') || [];
+        const tile = [...tiles].find((each) => this._getHridFromTile(each) === key);
+        if (!tile) return;
+        (tile.querySelector('[class*="Item_item__"]') || tile).dispatchEvent(
+            new MouseEvent('click', { bubbles: true, cancelable: true })
+        );
+    }
+
+    /**
+     * Cover the count and stack value of each divided pile's tile with this tile's part, and take the cover off any
+     * other. The text underneath is the game's and stays whole. Brings the drawn parts up to the tiles' badges.
+     */
+    _paintShares() {
+        const wanted = new Map();
+        for (const [key, tile] of this._shareTiles ?? []) {
+            const share = this._shares?.get(key);
+            if (!share) continue;
+            const units = this._realUnits(share);
+            if (units === share.total) continue;
+            const count = tile.querySelector('[class*="Item_count"]');
+            if (count) wanted.set(count, gameShortNumber(units));
+            const price = tile.querySelector('.mwi-stack-price');
+            const value = parseFloat(tile.dataset[`${inventorySort.currentMode}Value`]);
+            if (price && value >= 0) wanted.set(price, formatKMB(Math.round((value * units) / share.total), 0));
+        }
+        for (const el of this._invContainer?.querySelectorAll('[data-toolasha-ct-count]') || []) {
+            if (!wanted.has(el)) delete el.dataset.toolashaCtCount;
+        }
+        for (const [el, text] of wanted) {
+            if (el.dataset.toolashaCtCount !== text) el.dataset.toolashaCtCount = text;
+        }
+        for (const el of this._shareEls?.values() ?? []) this._fillShare(el);
+    }
+
+    _removeShareEls() {
+        for (const el of this._shareEls?.values() ?? []) el.remove();
+        this._shareEls?.clear();
     }
 
     /**
@@ -4127,7 +4414,8 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
     _transmuteButton(tab) {
         try {
             if (tab.transmuteButton !== true) return null;
-            if (!transmuteQueueWalk() || !hasTransmutableEntry(this._walkEntries(tab))) return null;
+            const offered = [...this._walkEntries(tab), ...this._splitEntries(tab)];
+            if (!transmuteQueueWalk() || !hasTransmutableEntry(offered)) return null;
         } catch (error) {
             console.error('[CustomTabs] Transmute check failed:', error);
             return null;
@@ -4136,13 +4424,19 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
         button.type = 'button';
         button.className = 'toolasha-ct-transmute-btn';
         button.textContent = 'Queue alchemy';
-        button.title = "Walk this tab's items through the best Alchemy action for each, one Add Queue press each";
+        button.title =
+            "Walk this tab's items through the best Alchemy action for each, one Add Queue press each" +
+            this._leftOutNote(tab);
         button.draggable = false;
         button.addEventListener('click', (event) => {
             // The header's own click opens and closes the tab
             event.stopPropagation();
             const walk = transmuteQueueWalk();
             const entries = this._walkEntries(tab);
+            if (!hasTransmutableEntry(entries) && hasTransmutableEntry(this._splitEntries(tab))) {
+                this._sayLeftOut(button, 'Queue alchemy');
+                return;
+            }
             const elsewhere = this._walkElsewhere(tab);
             const result = walk?.start({
                 tabName: tab.name,
@@ -4364,9 +4658,12 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
         const bag = isRuleTab(tab) ? bagKeys() : null;
         const picked = picksShown(tab) ? tab.items.filter((h) => h !== LINEBREAK_HRID && !tab.markKeys?.has(h)) : [];
         const pickedSet = new Set(picked);
-        const markedHeld = [...(tab.markKeys ?? [])].filter(
-            (key) => !pickedSet.has(getBaseHrid(key)) && bag.has(resolveStoredHrid(key, (other) => bag.has(other)))
-        );
+        const markedHeld = [...(tab.markKeys ?? [])].filter((key) => {
+            if (pickedSet.has(getBaseHrid(key))) return false;
+            const held = resolveStoredHrid(key, (other) => bag.has(other));
+            const share = this._shares?.get(held);
+            return bag.has(held) && (!share || share.units.has(tab.id));
+        });
         const configuredItemCount = picked.length + markedHeld.length;
         const marksOnly = Boolean(bag) && !picksShown(tab);
         if (marksOnly ? !tab.waiting : configuredItemCount > 0) {
@@ -4536,7 +4833,7 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
 
             // Show rolled-up value on the collapsed header (own items + all descendants)
             // Must be read BEFORE claiming tiles so they are still in the map.
-            this._addHeaderTotal({ host: rightGroup, tiles: rollupTiles(tab, tileMap), rollup: true });
+            this._addHeaderTotal({ host: rightGroup, tiles: this._rollup(tab, tileMap), rollup: true });
 
             // Consume own items so lower tabs cannot claim them (topmost-tab-wins priority)
             const plan = tabClaimPlan(tab, config.getSetting('inventoryTabs_topTabPriority'));
@@ -4562,7 +4859,8 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
      */
     _removeTilesFromMapForChildren(tabs, tileMap) {
         for (const tab of tabs) {
-            for (const hrid of tab.items) this._claimForTab(tab, hrid, tileMap);
+            // Closed with its parent, whatever its own state: nothing is drawn for it
+            for (const hrid of tab.items) this._claimForTab({ ...tab, open: false }, hrid, tileMap);
             if (tab.children.length > 0) this._removeTilesFromMapForChildren(tab.children, tileMap);
         }
     }
@@ -4618,7 +4916,8 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
     _orderSection(tiles, valueKey, byAlchemy) {
         const ordered = [...tiles];
         if (valueKey) {
-            ordered.sort((a, b) => (parseFloat(b.dataset[valueKey]) || 0) - (parseFloat(a.dataset[valueKey]) || 0));
+            const worth = (tile) => parseFloat(this._valued(tile).dataset[valueKey]) || 0;
+            ordered.sort((a, b) => worth(b) - worth(a));
         }
         return byAlchemy ? this._alchemyPicks.order(ordered, (tile) => this._getHridFromTile(tile)) : ordered;
     }
@@ -4770,7 +5069,8 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
     _collectUnassignedTileEntries(tileMap) {
         const assignedSet = getAssignedItemSet(resolveRuleTabs(this._config, null, true));
         // Set by the layout pass
-        const marked = this._markedKeys ?? new Set();
+        const untaken = [...(this._shares ?? [])].filter(([, share]) => share.real === '').map(([key]) => key);
+        const marked = new Set([...(this._markedKeys ?? [])].filter((key) => !untaken.includes(key)));
         const remainingEntries = [];
         const seenTiles = new Set();
         for (const [hrid, tiles] of tileMap) {

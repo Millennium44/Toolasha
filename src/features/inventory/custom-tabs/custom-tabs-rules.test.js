@@ -2,7 +2,7 @@
  * Rule tabs: what a rule claims against the other tabs, the `setRules` contract, and the stored field.
  */
 
-import { describe, test, expect, vi, beforeEach } from 'vitest';
+import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest';
 
 const world = vi.hoisted(() => ({ characterId: 'c1', switching: false, listeners: {} }));
 
@@ -12,6 +12,7 @@ vi.mock('../../../core/data-manager.js', () => ({
         getCurrentCharacterId: () => world.characterId,
         getIsCharacterSwitching: () => world.switching,
         on: (event, listener) => (world.listeners[event] ||= []).push(listener),
+        getInventory: () => world.inv || [],
     },
 }));
 vi.mock('../../../utils/adoption-consent.js', () => ({}));
@@ -376,5 +377,90 @@ describe('a tab filled by several marks, and by picks beside them', () => {
             expect([data.marksOf(out), data.picksShown(out), out.items]).toEqual([['a', 'c'], true, [P]]);
         }
         vi.useRealTimers();
+    });
+});
+
+describe('a counted mark divides a pile', () => {
+    const bag = (count, key = X) => {
+        const [itemHrid, level = 0] = key.split('+');
+        world.inv = [
+            { itemHrid, enhancementLevel: Number(level), count, itemLocationHrid: '/item_locations/inventory' },
+        ];
+    };
+    const counted = (marks) =>
+        new Map(Object.entries(marks).map(([id, n]) => [id, { items: [X], counts: { [X]: n } }]));
+    const flips = ruled('f', 'a');
+    const load = hand('lo', [X]);
+    const closed = hand('lo', [X], { open: false });
+
+    afterEach(() => (world.inv = []));
+
+    test.each([
+        ['no copies', [flips, load], { a: 0 }, {}, null],
+        ['fewer than the pile', [flips, load], { a: 5 }, { f: 5, lo: 1 }, 'lo'],
+        ['all of the pile', [flips, load], { a: 6 }, { f: 6 }, 'f'],
+        ['more than the pile', [flips, load], { a: 9 }, { f: 6 }, 'f'],
+        ['no other tab', [flips], { a: 5 }, { f: 5 }, ''],
+        ['no other tab and no copies', [flips], { a: 0 }, {}, null],
+        ['the other tab closed', [flips, closed], { a: 5 }, { f: 5, lo: 1 }, 'lo'],
+        ['two marks and a pick', [flips, ruled('s', 'b'), load], { a: 2, b: 3 }, { f: 2, s: 3, lo: 1 }, 'lo'],
+        ['three sharers, some left over', [flips, ruled('s', 'b')], { a: 2, b: 3 }, { f: 2, s: 3 }, ''],
+        ['marks take everything', [flips, ruled('s', 'b')], { a: 4, b: 4 }, { f: 4, s: 2 }, 's'],
+        ['a pick above the mark', [load, flips], { a: 5 }, {}, null],
+    ])('%s', (_name, tabs, marks, units, real) => {
+        for (const priority of [true, false]) {
+            bag(6);
+            const view = rules.resolveRuleTabs({ tabs }, counted(marks), priority);
+            const share = rules.shareOut(view, rules.bagCounts(), priority).get(X);
+            expect(Object.fromEntries(share?.units ?? [])).toEqual(units);
+            expect(share?.real ?? null).toBe(real);
+        }
+    });
+
+    test('a level is its own pile', () => {
+        bag(3, `${X}+5`);
+        const key = `${X}+5`;
+        const marks = new Map([['a', { items: [key], counts: { [key]: 2 } }]]);
+        const view = rules.resolveRuleTabs({ tabs: [flips, hand('h', [X])] }, marks, true);
+        expect(Object.fromEntries(rules.shareOut(view, rules.bagCounts(), true).get(key).units)).toEqual({
+            f: 2,
+            h: 1,
+        });
+    });
+
+    test('each tab may sell only its part, and a walk leaves the stack out', () => {
+        bag(6);
+        const config = { tabs: [flips, load] };
+        const options = { live: counted({ a: 5 }), topTabPriority: true };
+        for (const [tab, kept] of [
+            ['f', 1],
+            ['lo', 5],
+        ]) {
+            const sets = rules.tabSellSets(config, tab, options);
+            expect([sets.tabItems.has(X), sets.aboveItems.has(X), sets.keep.get(X)]).toEqual([true, false, kept]);
+            expect(rules.actableEntries(config, tab, options)).toEqual([]);
+            expect(rules.splitEntries(config, tab, options)).toEqual([X]);
+        }
+        // Nothing of the pile is the tab's: it sells none
+        expect(rules.tabSellSets(config, 'lo', { live: counted({ a: 6 }), topTabPriority: true }).tabItems.has(X)).toBe(
+            false
+        );
+        expect(rules.actableEntries(config, 'f', { live: counted({ a: 6 }), topTabPriority: true })).toEqual([X]);
+    });
+
+    test('counts are validated, never stored, and a change of counts alone is a change', () => {
+        const rule = (counts) => [{ id: 'flips', label: 'Flips', glyph: '', items: [X], ...(counts && { counts }) }];
+        const heard = vi.fn();
+        const stop = rules.onRulesChange(heard);
+        rules.setRules('c1', rule({ [X]: 5, [Y]: 2, constructor: 1 }));
+        expect(rules.liveRules().get('flips').counts).toEqual({ [X]: 5 });
+        rules.setRules('c1', rule({ [X]: 4 }));
+        expect(heard).toHaveBeenCalledTimes(2);
+        for (const bad of [{ [X]: -1 }, { [X]: 1.5 }, { [X]: '2' }, [1], 'x']) {
+            expect(rules.setRules('c1', rule(bad))).toEqual({ ok: true });
+            expect(rules.liveRules().get('flips')).not.toHaveProperty('counts');
+        }
+        rules.setRules('c1', null);
+        stop();
     });
 });

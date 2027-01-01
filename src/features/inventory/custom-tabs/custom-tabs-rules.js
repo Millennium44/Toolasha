@@ -22,6 +22,7 @@ import {
     marksOf,
     picksShown,
     shownTabEntries,
+    tabClaimPlan,
 } from './custom-tabs-data.js';
 
 const ITEM_KEY = /^\/items\/[a-z0-9_]+(\+[1-9]\d*)?$/;
@@ -45,8 +46,16 @@ function cleanRule(rule) {
     if (!isRuleId(id) || !Array.isArray(items)) return null;
     if (typeof label !== 'string' || !label.trim() || label.length > MAX_LABEL) return null;
     if (typeof glyph !== 'string' || [...glyph].length > MAX_GLYPH) return null;
-    const keys = items.filter((key) => typeof key === 'string' && ITEM_KEY.test(key));
-    return { id, label, glyph, items: [...new Set(keys)] };
+    const keys = [...new Set(items.filter((key) => typeof key === 'string' && ITEM_KEY.test(key)))];
+    const counts = cleanCounts(rule.counts, keys);
+    return { id, label, glyph, items: keys, ...(counts ? { counts } : {}) };
+}
+
+/** @returns {?Object} The whole counts of keys the rule names, in the order of `keys`; null when there are none */
+function cleanCounts(given, keys) {
+    if (!given || typeof given !== 'object' || Array.isArray(given)) return null;
+    const kept = keys.filter((key) => Object.hasOwn(given, key) && Number.isInteger(given[key]) && given[key] >= 0);
+    return kept.length ? Object.fromEntries(kept.map((key) => [key, given[key]])) : null;
 }
 
 /**
@@ -139,6 +148,17 @@ function markedBy(tab, rules) {
     return { marks, supplied, keys: [...new Set(supplied.flatMap((rule) => rule.items))] };
 }
 
+/** @returns {?number} How many copies a tab's marks are about; null when any mark naming the key takes them all */
+function countFor(supplied, key) {
+    let most = 0;
+    for (const rule of supplied) {
+        if (!rule.items.includes(key)) continue;
+        if (rule.counts?.[key] === undefined) return null;
+        most = Math.max(most, rule.counts[key]);
+    }
+    return most;
+}
+
 /** @returns {string[]} Every entry a tab would hold were none taken above it: picks first, then marks */
 export function wantedKeys(tab, rules) {
     const picks = picksShown(tab) ? tab.items.filter((key) => key !== LINEBREAK_HRID) : [];
@@ -204,18 +224,149 @@ export function resolveRuleTabs(config, rules, topTabPriority) {
                 const level = key.slice(base.length);
                 return [base, otherBeltHrid(base)].some((name) => name && picked.has(name + level));
             };
-            const marked = keys.filter((key) => !takenAbove(key, above) && !isPick(key));
+            // A count of no copies names nothing
+            const marked = keys.filter(
+                (key) => !takenAbove(key, above) && !isPick(key) && countFor(supplied, key) !== 0
+            );
+            const counts = new Map(
+                marked.map((key) => [key, countFor(supplied, key)]).filter(([, count]) => count !== null)
+            );
             const missing = supplied.length < marks.size;
             return {
                 ...tab,
                 items: [...picks, ...marked],
                 markKeys: new Set(marked),
                 children,
+                ...(counts.size ? { counts } : {}),
                 ...(missing ? { missing } : {}),
                 ...(supplied.length === 0 && !picksShown(tab) ? { waiting: true } : {}),
             };
         });
     return { ...config, tabs: filled(config.tabs) };
+}
+
+/** @returns {Map<string, number>} The bag's copies by rule key: the hrid, with `+N` above level 0 */
+export function bagCounts() {
+    const counts = new Map();
+    for (const item of dataManager.getInventory?.() || []) {
+        if (item.itemLocationHrid !== '/item_locations/inventory' || !(item.count > 0)) continue;
+        const key = item.itemHrid + (item.enhancementLevel > 0 ? `+${item.enhancementLevel}` : '');
+        counts.set(key, (counts.get(key) || 0) + item.count);
+    }
+    return counts;
+}
+
+const otherKey = (key) => {
+    const base = getBaseHrid(key);
+    const other = otherBeltHrid(base);
+    return other ? other + key.slice(base.length) : null;
+};
+
+/**
+ * How each pile a counted mark names is divided. The tabs take from it in the order they are drawn: a counted mark
+ * takes up to its count, a hand listing or a mark with no count takes all that is left. What nobody takes is left for
+ * Unorganized. A pile no counted mark names is not listed.
+ * @param {Object} view - From `resolveRuleTabs`
+ * @param {Map<string, number>} bag - From `bagCounts`
+ * @param {boolean} topTabPriority
+ * @returns {Map<string, {total: number, units: Map<string, number>, real: string, rest: number}>} By bag key.
+ *   `units`: copies by tab id. `real`: the tab shown the game's own tile, '' for Unorganized. `rest`: untaken copies
+ */
+export function shareOut(view, bag, topTabPriority) {
+    const shares = new Map();
+    const tabs = [];
+    const walk = (list, hidden) => {
+        for (const tab of list || []) {
+            const plan = tabClaimPlan(tab, topTabPriority);
+            tabs.push({ tab, claims: hidden || plan.own });
+            walk(tab.children, hidden || plan.descendants);
+        }
+    };
+    walk(view?.tabs, false);
+    const counted = tabs.flatMap(({ tab }) => [...(tab.counts?.keys() ?? [])]);
+    if (counted.length === 0) return shares;
+
+    const byHand = (tab) => tab.items.filter((key) => key !== LINEBREAK_HRID && !tab.markKeys?.has(key));
+    const named = new Set(tabs.flatMap(({ tab }) => byHand(tab)));
+    for (const stored of new Set(counted)) {
+        const key = bag.has(stored) ? stored : otherKey(stored);
+        const total = bag.get(key);
+        if (!total || shares.has(key)) continue;
+        const names = [key, otherKey(key)].filter(Boolean);
+        const base = getBaseHrid(key);
+        const bases = [base, otherBeltHrid(base)].filter(Boolean);
+        const handLists = (tab) => {
+            const hand = byHand(tab);
+            if (names.some((name) => hand.includes(name))) return true;
+            return !names.some((name) => named.has(name)) && bases.some((name) => hand.includes(name));
+        };
+        const units = new Map();
+        let left = total;
+        let uncounted = null;
+        let released = null;
+        let last = null;
+        for (const { tab, claims } of tabs) {
+            const mark = names.find((name) => tab.markKeys?.has(name));
+            if (!mark && !handLists(tab)) continue;
+            const wanted = mark ? tab.counts?.get(mark) : undefined;
+            if (wanted !== undefined) {
+                const taken = Math.min(wanted, left);
+                if (taken > 0) {
+                    units.set(tab.id, taken);
+                    left -= taken;
+                    last = tab.id;
+                }
+            } else if (claims) {
+                if (left > 0) {
+                    units.set(tab.id, left);
+                    uncounted = tab.id;
+                    left = 0;
+                }
+                break;
+            } else released ??= tab.id;
+        }
+        // A closed tab that let its items go keeps them when no tab below takes them, as with no marks
+        if (left > 0 && released) {
+            units.set(released, left);
+            uncounted = released;
+            left = 0;
+        }
+        shares.set(key, { total, units, real: uncounted ?? (left > 0 ? '' : last), rest: left });
+    }
+    return shares;
+}
+
+/** @returns {Set<string>} The ids of a tab and every tab below it */
+const subtreeIds = (tab, ids = new Set()) => {
+    ids.add(tab.id);
+    for (const child of tab.children) subtreeIds(child, ids);
+    return ids;
+};
+
+/**
+ * The entries a tab's walk may act on under one set of rules, and those left out because a walk acts on a whole stack:
+ * a pile the tab holds only part of.
+ */
+function tabEntries(config, tabId, rules, topTabPriority, bag) {
+    const view = resolveRuleTabs(config, rules, topTabPriority);
+    const tab = findTab(view, tabId)?.tab;
+    if (!tab) return { entries: [], left: [] };
+    const shown = shownTabEntries(view, tab, { topTabPriority });
+    const shares = shareOut(view, bag, topTabPriority);
+    const entries = shown.filter((key) => !shares.has(key) && !shares.has(otherKey(key)));
+    const left = [];
+    for (const [key, share] of shares) {
+        const units = share.units.get(tabId);
+        if (!units) continue;
+        const name = [key, otherKey(key)].find((other) => tab.items.includes(other));
+        const listed = name ?? (tab.items.includes(getBaseHrid(key)) ? getBaseHrid(key) : null);
+        if (!listed) continue;
+        if (units === share.total) entries.push(listed);
+        else left.push(listed);
+    }
+    // In the tab's own order
+    const held = new Set(entries);
+    return { entries: tab.items.filter((key) => held.has(key)), left };
 }
 
 /**
@@ -226,24 +377,28 @@ export function resolveRuleTabs(config, rules, topTabPriority) {
  * @returns {string[]}
  */
 export function actableEntries(config, tabId, { drawn, live, topTabPriority }) {
-    const entries = (rules) => {
-        const view = resolveRuleTabs(config, rules, topTabPriority);
-        const tab = findTab(view, tabId)?.tab;
-        return tab ? shownTabEntries(view, tab, { topTabPriority }) : [];
-    };
-    const now = entries(live);
+    const bag = bagCounts();
+    const now = tabEntries(config, tabId, live, topTabPriority, bag).entries;
     if (drawn === undefined || !hasRuleTab(config?.tabs)) return now;
-    const seen = new Set(entries(drawn));
+    const seen = new Set(tabEntries(config, tabId, drawn, topTabPriority, bag).entries);
     return now.filter((key) => seen.has(key));
+}
+
+/** @returns {string[]} The entries a walk on this tab leaves out because the tab holds only part of the stack */
+export function splitEntries(config, tabId, { live, topTabPriority }) {
+    if (!hasRuleTab(config?.tabs)) return [];
+    return tabEntries(config, tabId, live, topTabPriority, bagCounts()).left;
 }
 
 /**
  * What a bulk sell of a tab takes: the tab's items (child tabs included) and, kept back, those of every tab above.
- * A tab with nothing to fill from (`waiting`) sells nothing, its child tabs included.
+ * A tab with nothing to fill from (`waiting`) sells nothing, its child tabs included. Of a divided pile, `keep` is
+ * the copies that are not this tab's to sell; copies a tab holds for a loadout are never its to sell.
  * @param {Object} config - The stored config
  * @param {string} tabId
  * @param {{drawn?: ?Map, live: ?Map, topTabPriority: boolean}} options - As for {@link actableEntries}
- * @returns {?{tab: Object, tabItems: Set<string>, aboveItems: Set<string>}} Null when there is no such tab
+ * @returns {?{tab: Object, tabItems: Set<string>, aboveItems: Set<string>, keep: Map<string, number>}} Null when there
+ *   is no such tab
  */
 export function tabSellSets(config, tabId, { drawn, live, topTabPriority }) {
     const found = findTab(config, tabId);
@@ -253,21 +408,53 @@ export function tabSellSets(config, tabId, { drawn, live, topTabPriority }) {
             tab: found.tab,
             tabItems: collectTabItems(found.tab),
             aboveItems: collectItemsAboveTab(config, tabId),
+            keep: new Map(),
         };
     }
+    const bag = bagCounts();
     const sets = (rules) => {
         const view = resolveRuleTabs(config, rules, topTabPriority);
         const tab = findTab(view, tabId).tab;
-        return {
-            tabItems: tab.waiting ? new Set() : collectTabItems(tab),
-            aboveItems: collectItemsAboveTab(view, tabId),
+        const tabItems = tab.waiting ? new Set() : collectTabItems(tab);
+        const shares = shareOut(view, bag, topTabPriority);
+        const keep = new Map();
+        const mine = subtreeIds(tab);
+        const byId = new Map();
+        const index = (list) => {
+            for (const each of list) {
+                byId.set(each.id, each);
+                index(each.children);
+            }
         };
+        index(view.tabs);
+        for (const [key, share] of shares) {
+            let units = 0;
+            for (const [id, count] of share.units) {
+                if (mine.has(id) && !byId.get(id).gearKeys?.has(key)) units += count;
+            }
+            if (units > 0) keep.set(key, share.total - units);
+            else tabItems.delete(key);
+        }
+        // A tab that only shares a divided pile does not keep the rest of it from the tabs below
+        const freed = (list) =>
+            list.map((each) => ({
+                ...each,
+                items: each.items.filter(
+                    (key) => !(keep.has(key) && (each.counts?.has(key) || shares.get(key).units.has(each.id)))
+                ),
+                children: freed(each.children),
+            }));
+        const aboveItems = collectItemsAboveTab({ ...view, tabs: freed(view.tabs) }, tabId);
+        return { tabItems, aboveItems, keep };
     };
-    let { tabItems, aboveItems } = sets(live);
+    const held = sets(live);
+    const { keep } = held;
+    let { tabItems, aboveItems } = held;
     if (drawn !== undefined) {
         const seen = sets(drawn);
         tabItems = new Set([...tabItems].filter((key) => seen.tabItems.has(key)));
         aboveItems = new Set([...aboveItems, ...seen.aboveItems]);
+        for (const [key, count] of seen.keep) keep.set(key, Math.max(count, keep.get(key) ?? 0));
     }
-    return { tab: found.tab, tabItems, aboveItems };
+    return { tab: found.tab, tabItems, aboveItems, keep };
 }

@@ -162,3 +162,23 @@ export function buildOldInventory(host) {
     host.appendChild(inv);
     return { inv };
 }
+
+/**
+ * A stack as the game draws it: the count, and the level badge of an enhanced item, inside the clickable item. The
+ * inner classes are those the readers here ask for, not a measurement of the whole tile.
+ */
+export function stackTile(itemId, count, level = 0) {
+    const node = el('div', 'Item_itemContainer__x1');
+    const item = el('div', 'Item_item__x Item_clickable__x');
+    item.appendChild(iconSvg(itemId));
+    const amount = el('div', 'Item_count__x');
+    amount.textContent = String(count);
+    item.appendChild(amount);
+    if (level) {
+        const badge = el('div', 'Item_enhancementLevel__x');
+        badge.textContent = `+${level}`;
+        item.appendChild(badge);
+    }
+    node.appendChild(item);
+    return node;
+}
