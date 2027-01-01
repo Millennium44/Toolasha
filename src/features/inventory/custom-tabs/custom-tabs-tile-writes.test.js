@@ -362,6 +362,13 @@ describe('a divided stack', () => {
         expect(pressed).not.toHaveBeenCalled();
         vi.runAllTimers();
         expect(pressed).toHaveBeenCalledTimes(1);
+
+        // The game's menu stands by the part pressed until a press outside it
+        const inner = real.querySelector('[class*="Item_item__"]');
+        part(inv).getBoundingClientRect = () => 'drawn';
+        expect(inner.getBoundingClientRect()).toBe('drawn');
+        document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+        expect(inner.getBoundingClientRect()).not.toBe('drawn');
     });
 
     test('the parts follow the count, the bag and the marks, and go with them', async () => {

@@ -4206,7 +4206,7 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
                 event.preventDefault();
                 event.stopPropagation();
                 // After this press has finished, so the game does not close what the next one opens
-                setTimeout(() => this._pressRealTile(el.dataset.key), 0);
+                setTimeout(() => this._pressRealTile(el.dataset.key, el), 0);
             });
             this._invContainer.appendChild(el);
             this._shareEls.set(id, el);
@@ -4302,13 +4302,37 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
     }
 
     /** Press the game's own tile for a drawn part, which opens the game's menu for the stack */
-    _pressRealTile(key) {
+    _pressRealTile(key, drawn) {
         const tiles = this._invContainer?.querySelectorAll('[class*="Item_itemContainer"]') || [];
         const tile = [...tiles].find((each) => this._getHridFromTile(each) === key);
         if (!tile) return;
+        this._standIn(tile, drawn);
         (tile.querySelector('[class*="Item_item__"]') || tile).dispatchEvent(
             new MouseEvent('click', { bubbles: true, cancelable: true })
         );
+    }
+
+    /**
+     * The game puts its menu beside its own tile, which may be out of sight or hidden in a closed tab. Until the next
+     * press outside the menu, or the pointer on that tile, it answers with the place of the drawn part pressed.
+     */
+    _standIn(tile, drawn) {
+        this._standInOff?.();
+        const nodes = [tile, ...tile.querySelectorAll('div')];
+        for (const node of nodes) {
+            const own = node.getBoundingClientRect;
+            node.getBoundingClientRect = () => (drawn.isConnected ? drawn.getBoundingClientRect() : own.call(node));
+        }
+        const off = (event) => {
+            if (event?.type === 'pointerdown' && event.target.closest?.('[class*="Item_actionMenu"]')) return;
+            for (const node of nodes) delete node.getBoundingClientRect;
+            document.removeEventListener('pointerdown', off, true);
+            tile.removeEventListener('pointerover', off);
+            this._standInOff = null;
+        };
+        document.addEventListener('pointerdown', off, true);
+        tile.addEventListener('pointerover', off);
+        this._standInOff = off;
     }
 
     /**
@@ -4342,6 +4366,7 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
     }
 
     _removeShareEls() {
+        this._standInOff?.();
         for (const el of this._shareEls?.values() ?? []) el.remove();
         this._shareEls?.clear();
     }
