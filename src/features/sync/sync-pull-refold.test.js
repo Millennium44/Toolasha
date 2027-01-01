@@ -168,6 +168,7 @@ storage.ready = Promise.resolve(true);
 const STORE = 'marketListings';
 const STATE_KEY = 'tradeLedgerState_c1';
 const hrid = '/items/x';
+const DAY_MS = 24 * 60 * 60 * 1000;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const row = (id, t, q) => ({
     t,
@@ -526,6 +527,35 @@ describe('#792 baseline policy at the write transaction', () => {
         beforeThePullWrites(() => disk.set(key, { edited: true }));
         await pull({ [key]: { remote: true } });
         expect(disk.get(key)).toEqual({ edited: true });
+    });
+});
+
+const { default: priceStore } = await import('../market/mooket/market-price-store.js');
+
+describe('the two market price caches', () => {
+    test('a pull keeps the newer price, leaves the order books alone and latches neither', async () => {
+        const price = (ask, at) => ({ ask, bid: 1, askQty: 0, bidQty: 0, at, rise: 0, riseSpanMs: 0 });
+        const now = Date.now();
+        const books = { '/items/x': { lastUpdated: now, data: { itemHrid: '/items/x', orderBooks: [] } } };
+        disk.set('mooketPrices', { 'a:0': price(100, now - 1000), 'b:0': price(50, now - 9000) });
+        disk.set('marketOrderBooksCache', books);
+        await priceStore.initialize();
+        const heard = vi.fn();
+        priceStore.onChange(heard);
+
+        const result = await pull({
+            mooketPrices: { 'a:0': price(90, now - 5000), 'b:0': price(60, now - 2000) },
+            marketOrderBooksCache: { '/items/x': { lastUpdated: now - DAY_MS, data: null } },
+        });
+        await sleep(80);
+
+        expect(result.latchedKeys).toEqual([]);
+        expect(disk.get('marketOrderBooksCache')).toEqual(books);
+        expect(disk.get('mooketPrices')['a:0'].ask).toBe(100);
+        expect(disk.get('mooketPrices')['b:0'].ask).toBe(60);
+        expect(priceStore.get('b').ask).toBe(60);
+        expect(heard).toHaveBeenCalledWith(['b:0']);
+        priceStore.cleanup();
     });
 });
 
