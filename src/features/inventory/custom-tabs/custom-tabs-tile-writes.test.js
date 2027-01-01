@@ -376,4 +376,14 @@ describe('a divided stack', () => {
         expect(count(real).dataset.toolashaCtCount).toBe('1');
         expect(totals(inv)).toEqual(['500', '100']);
     });
+
+    test('what no tab takes is shown in Unorganized at the rest of the count', async () => {
+        const { real, ui } = await draw();
+        cfg.settings.inventoryTabs_showUnorganized = true;
+        ui._config.tabs.splice(1, 1);
+        await ui._applyLayout();
+        expect(real.dataset.toolashaTabId).toBe('');
+        expect(real.classList.contains('toolasha-ct-visible')).toBe(true);
+        expect(count(real).dataset.toolashaCtCount).toBe('1');
+    });
 });
