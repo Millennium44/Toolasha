@@ -321,6 +321,9 @@ describe('the savings route', () => {
         const { was } = lists.setSavingsRoute(ME, SWORD, 5, null);
         expect(was.lock).toMatchObject({ route: 'lower', owned: true, level: 3 });
         expect(lists.setSavingsRoute(ME, SWORD, 5, was.route, was.ladder, was.lock).now).toEqual(was);
+        const odd = { ...was.lock, extra: () => {} };
+        expect(lists.setSavingsRoute(ME, SWORD, 5, 'lower', false, odd).now.lock).toEqual(was.lock);
+        expect(lists.setSavingsRoute(ME, SWORD, 5, 'lower', false, 'x')).toEqual({ ok: false, why: 'no such route' });
         expect(lists.version).toBe(1);
     });
 

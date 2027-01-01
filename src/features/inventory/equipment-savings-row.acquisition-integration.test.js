@@ -2129,7 +2129,66 @@ describe('routes that start from another copy', () => {
                     drop(BASE);
                     own(BASE, 10);
                     own(TARGET, 2);
-                    expect(watchedTargets().filter((target) => target.craftMade)).toHaveLength(1);
+                    const claimed = () => watchedTargets().filter((target) => target.craftMade);
+                    expect(claimed()).toHaveLength(1);
+                    for (const level of [3, 0]) {
+                        game.inventory.find((item) => item.itemHrid === TARGET).enhancementLevel = level;
+                        changed();
+                        expect(claimed()).toHaveLength(1);
+                    }
+                },
+            ],
+            [
+                'a crafted input already held leaves the final craft next',
+                () => {
+                    game.prices[BASE + ':10'] = { ask: 100 * M, bid: 90 * M };
+                    game.prices[RAW + ':0'] = { ask: 100_000, bid: 100_000 };
+                    game.skills.find((skill) => skill.skillHrid === '/skills/crafting').level = 100;
+                    row('craft').click();
+                    own(SHARD, 0, { count: 20 });
+                    own(BASE, 10);
+                    equipmentSavingsPanel.render();
+                    neverSays('Craft 20 \u00d7 Shard first', 'Craft 0 \u00d7');
+                    says('Next: craft Refined Spear');
+                },
+            ],
+            [
+                'the finished piece reads as done, not as a lost copy',
+                () => {
+                    lockOwn();
+                    drop(BASE);
+                    own(TARGET, 2);
+                    changed();
+                    game.inventory.find((item) => item.itemHrid === TARGET).enhancementLevel = 7;
+                    changed();
+                    equipmentSavingsPanel.render();
+                    neverSays('no longer have', 'Unlock to start again', 'Next:');
+                },
+            ],
+            [
+                'the finished lower copy reads as done',
+                () => {
+                    lockLower(true);
+                    game.inventory.find((item) => item.itemHrid === TARGET).enhancementLevel = 7;
+                    changed();
+                    equipmentSavingsPanel.render();
+                    neverSays('no longer have', 'Unlock to start again', 'Next:');
+                },
+            ],
+            [
+                'a material promised to the queue says so',
+                () => {
+                    game.actions['/actions/other'] = {
+                        ...game.actions['/actions/refine'],
+                        hrid: '/actions/other',
+                        upgradeItemHrid: '',
+                        inputItems: [{ itemHrid: SHARD, count: 20 }],
+                        outputItems: [{ itemHrid: RAW, count: 1 }],
+                    };
+                    own(SHARD, 0, { count: 20 });
+                    game.queue = [{ actionHrid: '/actions/other', hasMaxCount: true, maxCount: 1, currentCount: 0 }];
+                    lockOwn();
+                    says('(20 reserved)');
                 },
             ],
             [

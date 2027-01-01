@@ -320,7 +320,7 @@ beforeEach(() => {
             isTradable: true,
             equipmentDetail: { type: '/equipment_types/main_hand' },
         },
-        '/items/shard': { name: 'Shard' },
+        '/items/shard': { name: 'Shard', isTradable: true },
         '/items/cheese_sword': { name: 'Cheese Sword', equipmentDetail: { type: '/equipment_types/main_hand' } },
         '/items/holy_sword': { name: 'Holy Sword', equipmentDetail: { type: '/equipment_types/main_hand' } },
         '/items/rough_boots': { name: 'Rough Boots', equipmentDetail: { type: '/equipment_types/feet' } },
@@ -1531,7 +1531,7 @@ describe('crafting rather than buying', () => {
         toggleCrafting('/items/refined_spear');
         equipmentSavingsPanel.show();
 
-        expect(text()).toContain('Next: buy Plain Spear');
+        expect(text()).toContain('Next: buy Shard');
     });
 
     test('an unpriced ingredient leaves the craft unpriced rather than cheap', () => {

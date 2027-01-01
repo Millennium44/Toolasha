@@ -16,7 +16,7 @@
  */
 
 import config from '../../core/config.js';
-import { lockOf } from '../../utils/equipment-savings-lock.js';
+import { cleanLock, lockOf } from '../../utils/equipment-savings-lock.js';
 import dataManager from '../../core/data-manager.js';
 import { maxEnhancementLevel } from '../../utils/game-maximums.js';
 import { sameItemHrid } from '../../utils/talisman-belt-aliases.js';
@@ -208,10 +208,11 @@ function removePriceTarget(characterId, itemHrid, level, unpin = false) {
 function setSavingsRoute(characterId, itemHrid, level, route, ladder = false, lock = null) {
     if (!isCurrent(characterId) || !savingsLoadedFor(characterId)) return no(NOT_LOADED);
     if (!ROUTES.includes(route) || typeof ladder !== 'boolean') return no('no such route');
-    if (lock !== null && !(lock?.route === route && Number.isFinite(lock.level))) return no('no such route');
+    const kept = cleanLock(lock);
+    if (lock !== null && kept?.route !== route) return no('no such route');
     if (!isTargeted(itemHrid, level)) return no('not on the list');
     const was = routeOf(itemHrid, level);
-    if (was.route !== route || lock) setRoutePin(itemHrid, level, route, lock && structuredClone(lock));
+    if (was.route !== route || kept) setRoutePin(itemHrid, level, route, kept);
     if (was.ladder !== ladder) setLadder(itemHrid, level, ladder);
     if (equipmentSavingsPanel.panel) equipmentSavingsPanel.render();
     return { ok: true, was, now: routeOf(itemHrid, level) };

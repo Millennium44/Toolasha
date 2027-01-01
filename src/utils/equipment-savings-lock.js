@@ -7,7 +7,8 @@
  *
  * `lock: {route, owned, level, crafted, enhance, had, base, seen, made}` beside `route`/`craft` on a target. `had` is
  * the copies of the target held at the lock, by level, listed ones included; `base` those of the recipe's base at
- * `level`; `seen` that a base bought for the lock has been held; `made` the level the craft was seen to land on.
+ * `level`; `seen` that a base bought for the lock has been held; `made` the level the craft was seen to land on;
+ * `claimed` how many arrivals are another card's craft.
  *
  * A build without locks keeps `lock` and never clears it, so `craft` carries the mark that ties it to its pin:
  * `'locked'` on a craft (truthy, so such a build reads plain Craft) and `false` on a lower copy or the Enhance row.
@@ -117,14 +118,25 @@ export function writePin(target, route, from, baseHrid) {
     else delete target.craft;
 }
 
-/** The highest level below the target at which a copy is held that was not at the lock, or null */
-function landedLevel(target) {
+/** Levels holding more copies than at the lock, and how many more in all */
+function arrivals(target) {
     const { had } = target.lock;
-    const now = levelCounts(target.itemHrid);
-    const levels = Object.keys(now)
-        .map(Number)
-        .filter((level) => level < (target.enhancementLevel || 0) && now[level] > (had?.[level] || 0));
-    return levels.length ? Math.max(...levels) : null;
+    let count = 0;
+    const levels = [];
+    for (const [level, now] of Object.entries(levelCounts(target.itemHrid))) {
+        const extra = now - (had?.[level] || 0);
+        if (extra <= 0) continue;
+        count += extra;
+        levels.push(Number(level));
+    }
+    return { count, levels };
+}
+
+/** The highest level below the target a copy arrived at that no other card claimed, or null */
+function landedLevel(target) {
+    const { count, levels } = arrivals(target);
+    const below = levels.filter((level) => level < (target.enhancementLevel || 0));
+    return count > (target.lock.claimed || 0) && below.length ? Math.max(...below) : null;
 }
 
 /**
@@ -146,6 +158,12 @@ export function observeLocks(targets, baseHridOf) {
         const baseHrid = baseHridOf(target.itemHrid);
         // A base enhanced before the craft changes level by itself, so its going says nothing
         if (lock.made !== undefined || !baseHrid || lock.enhance || lock.base === undefined) continue;
+        // A claimed copy that has since gone is no longer counted against the next arrival
+        const { count } = arrivals(target);
+        if (lock.claimed > count) {
+            lock.claimed = count;
+            changed = true;
+        }
         const base = copiesHeld(baseHrid, lock.level, true);
         if (!lock.owned && !lock.seen && base > lock.base) {
             lock.seen = true;
@@ -158,7 +176,12 @@ export function observeLocks(targets, baseHridOf) {
         changed = true;
         for (const other of crafts) {
             if (other === target || other.itemHrid !== target.itemHrid || other.lock.made !== undefined) continue;
-            other.lock.had = { ...other.lock.had, [landed]: (other.lock.had[landed] || 0) + 1 };
+            // By count, not level: the claimed copy is enhanced next, and its base is spent
+            other.lock.claimed = (other.lock.claimed || 0) + 1;
+            if (other.lock.level === lock.level) {
+                if (other.lock.base !== undefined) other.lock.base -= 1;
+                delete other.lock.seen;
+            }
         }
     }
     return changed;
@@ -576,9 +599,10 @@ function methodSteps(target, context) {
             );
             buyStep(purchases(bought), (row) => () => context.matsButton(label(row)));
             const crafts = { ...got?.inputCrafts, ...got?.baseCrafts };
+            // Every crafted line carries the whole plan
             const first = lines.find((line) => line.craftSteps?.length)?.craftSteps || [];
             for (const { itemHrid: hrid, count } of first) {
-                if (!crafts[hrid]) continue;
+                if (!crafts[hrid] || !(count > 0)) continue;
                 step(
                     `Craft ${formatWithSeparator(Math.ceil(count))} × ${nameOf(hrid)} first`,
                     false,
@@ -735,4 +759,24 @@ export function lockOnPress(button, target, card, { stored, lock, chip }) {
         );
     });
     return button;
+}
+
+/**
+ * A lock handed in from outside, reduced to the fields this module writes.
+ * @param {*} lock - As given
+ * @returns {Object|null} Null when it is not a craft or lower-copy lock
+ */
+export function cleanLock(lock) {
+    if (!['craft', 'lower'].includes(lock?.route) || !Number.isFinite(lock.level)) return null;
+    const clean = { route: lock.route, owned: lock.owned === true, level: lock.level };
+    for (const key of ['crafted', 'enhance', 'seen']) {
+        if (typeof lock[key] === 'boolean') clean[key] = lock[key];
+    }
+    for (const key of ['base', 'made', 'claimed']) {
+        if (Number.isFinite(lock[key])) clean[key] = lock[key];
+    }
+    if (lock.had && typeof lock.had === 'object') {
+        clean.had = Object.fromEntries(Object.entries(lock.had).filter(([, count]) => Number.isFinite(count)));
+    }
+    return clean;
 }
