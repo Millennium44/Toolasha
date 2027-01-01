@@ -16,6 +16,7 @@
 import { GAME_COLORS, GAME_FRAME, styleGameButton } from './game-look.js';
 import { PANEL_Z_CAP } from './panel-z-index.js';
 import { markToolashaSurface } from './surface-marker.js';
+import { hasCoarsePointer } from './mobile.js';
 
 /** The game's own warning colors, for the choice that cannot be undone */
 const DANGER = { rest: 'var(--color-warning, #db3333)', hover: 'var(--color-warning-hover, #e65c5c)' };
@@ -150,7 +151,8 @@ export function askChoice({ title, message = '', choices = [], checkboxes = [], 
                 fontSize: '13px',
                 padding: '5px 14px',
                 height: 'auto',
-                minHeight: '1.875rem',
+                // A finger needs more than the desktop's height; rem is small on a phone
+                minHeight: hasCoarsePointer() ? '40px' : '1.875rem',
             });
             if (choice.tone === 'danger') {
                 // Filled in the game's warning color so it still reads as the dangerous one; the listeners
