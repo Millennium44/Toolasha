@@ -317,9 +317,15 @@ const schema = {
                 default: true,
                 help: 'Total value of your stash, counted across every character.',
             },
-            // Both Iron-Cow-locked AND gated by a parent the mode also locks —
-            // the combination `market_listingAgeFormat` and `invSort_netOfTax`
-            // are in, and the one the two painting passes used to fight over
+            // Both Iron-Cow-locked AND gated by a parent, the combination the two
+            // painting passes used to fight over
+            invWorth: {
+                id: 'invWorth',
+                label: 'Net worth breakdown',
+                type: 'checkbox',
+                default: true,
+                requires: 'networth',
+            },
             networth_historyChart: {
                 id: 'networth_historyChart',
                 label: 'Net worth history chart',
@@ -626,7 +632,7 @@ const { IRON_COW_SETTINGS } = await import('./iron-cow-mode.js');
 const { CHARACTER_MODES_KEY } = await import('./character-modes.js');
 
 /** The market settings this cut-down schema shares with the real Iron Cow list. */
-const LOCKED_IDS = ['itemTooltip_profit', 'networth'].filter((id) => IRON_COW_SETTINGS.has(id));
+const LOCKED_IDS = ['itemTooltip_profit', 'invWorth'].filter((id) => IRON_COW_SETTINGS.has(id));
 
 /**
  * Draw the panel into the document, the way the tab injection does.
@@ -2807,15 +2813,15 @@ describe('a row Iron Cow locks that a parent also gates', () => {
     test('switching Iron Cow off leaves the row greyed while its parent is off', () => {
         mocks.settingsMap['ironCow_enabled'].isTrue = true;
         drawPanel();
-        expect(row('networth_historyChart').style.opacity).toBe('0.35');
+        expect(row('invWorth').style.opacity).toBe('0.35');
 
         // The mode goes off and the snapshot restores a parent that was off
         mocks.settingsMap['ironCow_enabled'].isTrue = false;
         mocks.settingsMap['networth'].isTrue = false;
         settingsUI.applyDisabledByState();
 
-        expect(row('networth_historyChart').style.opacity).toBe('0.4');
-        expect(row('networth_historyChart').style.pointerEvents).toBe('none');
+        expect(row('invWorth').style.opacity).toBe('0.4');
+        expect(row('invWorth').style.pointerEvents).toBe('none');
     });
 
     test('with the parent on, switching Iron Cow off returns the row to normal', () => {
@@ -2826,8 +2832,8 @@ describe('a row Iron Cow locks that a parent also gates', () => {
         mocks.settingsMap['networth'].isTrue = true;
         settingsUI.applyDisabledByState();
 
-        expect(row('networth_historyChart').style.opacity).toBe('');
-        expect(row('networth_historyChart').style.pointerEvents).toBe('');
+        expect(row('invWorth').style.opacity).toBe('');
+        expect(row('invWorth').style.pointerEvents).toBe('');
     });
 
     test('while the mode is on, its lock outranks the parent rather than being overwritten', () => {
@@ -2835,7 +2841,7 @@ describe('a row Iron Cow locks that a parent also gates', () => {
         mocks.settingsMap['networth'].isTrue = false;
         drawPanel();
 
-        expect(row('networth_historyChart').style.opacity).toBe('0.35');
+        expect(row('invWorth').style.opacity).toBe('0.35');
     });
 });
 

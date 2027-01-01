@@ -803,3 +803,82 @@ describe('iron cow mode locks the skill-page pricing buttons', () => {
         expect(back.actionPanel_showSellTaxToggle).toBe(true);
     });
 });
+
+describe('iron cow mode gives back a setting that left its list', () => {
+    const KEY = 'settings::toolasha_ironCowSnapshot_char1';
+    const box = (value) => ({ type: 'checkbox', value });
+    const level = (value) => ({ type: 'select', value });
+    // What an older build left: net worth forced off, the player's values in the snapshot beside a locked one
+    const LOCKED = { invWorth: box(true) };
+
+    let config;
+
+    beforeEach(async () => {
+        config = (await import('../../core/config.js')).default;
+        Object.assign(world, {
+            characterId: 'char1',
+            store: new Map(),
+            restored: [],
+            switchOnRead: false,
+            switchOnWrite: false,
+            enabled: true,
+            settingsSaved: true,
+            saveGate: null,
+        });
+    });
+    afterEach(() => {
+        delete config.settingsMap.networth;
+        delete config.settingsMap.networth_highEnhancementMinLevel;
+        world.settingsSaved = true;
+    });
+
+    const seed = (id, current, original) => {
+        config.settingsMap[id] =
+            typeof current === 'boolean' ? { type: 'checkbox', isTrue: current } : { type: 'select', value: current };
+        const entry = typeof original === 'boolean' ? box(original) : level(original);
+        world.store.set(KEY, original === undefined ? { ...LOCKED } : { ...LOCKED, [id]: entry });
+    };
+
+    test.each([
+        ['was on', 'networth', false, true, [['networth', true]]],
+        ['was off', 'networth', false, false, []],
+        ['has no entry', 'networth', false, undefined, []],
+        ['was changed since', 'networth', true, false, []],
+        [
+            'a non-default number',
+            'networth_highEnhancementMinLevel',
+            13,
+            15,
+            [['networth_highEnhancementMinLevel', 15]],
+        ],
+    ])('%s', async (_name, id, current, original, written) => {
+        seed(id, current, original);
+
+        await ironCowMode.reconcile();
+
+        expect(world.restored.filter(([key]) => key === id)).toEqual(written);
+        expect(world.store.get(KEY)).not.toHaveProperty(id);
+        expect(world.store.get(KEY).invWorth).toEqual(LOCKED.invWorth);
+
+        world.restored = [];
+        await ironCowMode.reconcile();
+        expect(world.restored.filter(([key]) => key === id)).toEqual([]);
+    });
+
+    test('keeps the entry when the restored value could not be saved', async () => {
+        seed('networth', false, true);
+        world.settingsSaved = false;
+
+        await ironCowMode.reconcile();
+
+        expect(world.store.get(KEY).networth).toEqual(box(true));
+    });
+
+    test('turning the mode off before the reconcile still gives it back', async () => {
+        seed('networth', false, true);
+
+        await ironCowMode.disable();
+
+        expect(world.restored).toContainEqual(['networth', true]);
+    });
+});

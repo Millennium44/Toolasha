@@ -573,7 +573,7 @@ export const MODE_PRESETS = [
         icon: '🐄',
         description:
             'Disable all market & profit features for a no-marketplace playthrough. Unlike a preset this stays ' +
-            'on until you turn it off, and the settings it owns stay locked while it is.',
+            'on until you turn it off, and the settings it owns stay locked while it is. Net worth tracking keeps your setting.',
         activeNote: 'ACTIVE — market features locked.',
     },
 ];

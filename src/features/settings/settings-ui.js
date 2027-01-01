@@ -2214,8 +2214,8 @@ class SettingsUI {
      */
     async _reconcileIronCow() {
         try {
-            await ironCowMode.reconcile();
-            this._syncPanelToIronCow();
+            const restored = await ironCowMode.reconcile();
+            this._syncPanelToIronCow(restored);
         } catch (error) {
             console.error('[SettingsUI] Iron Cow reconcile failed:', error);
         }
@@ -2224,10 +2224,11 @@ class SettingsUI {
     /**
      * Copy the Iron Cow-managed settings from config into the panel's working copy and any open
      * inputs, and re-run the disabled-by state.
+     * @param {string[]} [restored] - Settings the mode gave back, to copy along with the locked ones
      */
-    _syncPanelToIronCow() {
-        this._overlayIronCowValues();
-        this._syncIronCowSettingInputs();
+    _syncPanelToIronCow(restored = []) {
+        this._overlayIronCowValues(restored);
+        this._syncIronCowSettingInputs(restored);
         this.applyDisabledByState();
     }
 
@@ -2246,9 +2247,10 @@ class SettingsUI {
 
     /**
      * Copy the runtime value of every Iron Cow-managed setting into the panel's working copy.
+     * @param {string[]} [also] - Further setting ids to copy
      */
-    _overlayIronCowValues() {
-        for (const id of IRON_COW_SETTINGS) {
+    _overlayIronCowValues(also = []) {
+        for (const id of [...IRON_COW_SETTINGS, ...also]) {
             const entry = config.settingsMap[id];
             const own = this.currentSettings?.[id];
             if (!entry || !own) continue;
@@ -5542,9 +5544,10 @@ class SettingsUI {
     /**
      * Sync all Iron Cow-locked setting DOM inputs to match their current config values.
      * Called after enabling or disabling Iron Cow so the UI reflects forced values.
+     * @param {string[]} [also] - Further setting ids to sync
      */
-    _syncIronCowSettingInputs() {
-        for (const id of IRON_COW_SETTINGS) {
+    _syncIronCowSettingInputs(also = []) {
+        for (const id of [...IRON_COW_SETTINGS, ...also]) {
             const entry = config.settingsMap[id];
             if (!entry) continue;
             const input = document.getElementById(id);
