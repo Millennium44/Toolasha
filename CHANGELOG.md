@@ -6,6 +6,12 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### A custom tab for the gear your loadouts use
+
+- A tab's Fill with list has a new mark, In loadouts. It holds the copies your saved loadouts need, and spare copies go to your other tabs.
+- One stack can now show in two tabs, each with its own count and value. Both open the same item.
+- Bulk Sell still keeps back the whole stack of anything a loadout uses. Queue buttons leave out shared stacks and loadout copies.
+
 ### Bulk Sell names what an item is kept for
 
 An item held back for a goal or a crafting plan now says which one, such as "Kept for your goal Sinister Cape +10: Gobo Essence", instead of only "claimed elsewhere".
