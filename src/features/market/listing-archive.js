@@ -238,6 +238,8 @@ class ListingArchive {
             clock: () => this._deletingAt ?? serverNow(),
             // A retirement is rare and small, and the caller must know whether it landed
             immediate: true,
+            // Every operation reads storage afresh and every write folds, so a pull needs no reload
+            liveSafe: true,
             label: 'ListingArchive',
         });
         /** Archive operations run one at a time: each is a read, a fold and a write */
@@ -521,13 +523,14 @@ const listingArchive = new ListingArchive();
 
 /*
  * The permanent deletion record is carried by sync like the months it hides, and folded as a union so no
- * device's pull or push takes a deletion back. Not liveSafe: every archive operation reads it afresh, but it
- * is written read-merge-write in two steps.
+ * device's pull or push takes a deletion back. A pull needs no reload: every archive operation reads it afresh,
+ * and its one write folds what is stored when it lands (`_recordGone`).
  */
 registerSyncMerge({
     store: ARCHIVE_STORE,
     base: GONE_BASE,
     merge: (local, incoming) => mergeArchiveGone(local, incoming),
+    livePullSafe: () => true,
     label: 'ListingArchive permanent deletions',
 });
 
