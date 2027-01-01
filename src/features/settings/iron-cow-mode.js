@@ -457,7 +457,7 @@ class IronCowMode {
             const value = entry.type === 'checkbox' ? (entry.isTrue ?? false) : entry.value;
             return value === getIronCowDisabledValue(id);
         };
-        if (released.every(forced)) for (const id of released) originals[id] = stored[id];
+        for (const id of released.filter(forced)) originals[id] = stored[id];
         return originals;
     }
 
@@ -612,7 +612,7 @@ class IronCowMode {
      * Take restored entries out of the snapshot, once their values are on disk. Every other entry stays, and so
      * does an entry another tab has stored since.
      * @param {string} key - `_snapshotKey()` when the change started
-     * @param {Object} from - The snapshot restored from
+     * @param {Object|null} from - The snapshot restored from; null when it could not be read
      * @param {string[]} ids - The released ids it held
      * @returns {Promise<'written'|'stale'|false>} `written` when they are gone, `stale` when the stored snapshot is no
      *   longer this one, false when it could not be done
@@ -623,10 +623,11 @@ class IronCowMode {
             key,
             (raw) => {
                 const current = raw == null ? null : storage.parseJSON(raw, key, null);
-                if (!current || current[TAKEN_BY] !== from[TAKEN_BY]) return undefined;
+                if (!current || (from && current[TAKEN_BY] !== from[TAKEN_BY])) return undefined;
+                if (from === null && !ids.some((id) => id in current)) return undefined;
                 const next = { ...current };
                 for (const id of ids) {
-                    if (JSON.stringify(next[id]) === JSON.stringify(from[id])) delete next[id];
+                    if (from === null || JSON.stringify(next[id]) === JSON.stringify(from[id])) delete next[id];
                 }
                 return next;
             },
@@ -673,7 +674,11 @@ class IronCowMode {
         // tryGet, not getJSON: an unreadable snapshot must not look absent, or it would be
         // rebuilt from the forced values and the player's originals lost
         const read = await storage.tryGet(key, 'settings');
-        if (!read) return;
+        if (!read) {
+            // Nothing can be given back yet, and a later load must not put an original over a choice made meanwhile
+            if (!this._settingsGone(key)) this._dropOnOwnChange(key, null, [...IRON_COW_RELEASED]);
+            return;
+        }
         // A character switch during the read makes this the wrong character's snapshot, and a mode turned off
         // meanwhile has just restored from it
         if (this._settingsGone(key) || !this.isEnabled()) return;
