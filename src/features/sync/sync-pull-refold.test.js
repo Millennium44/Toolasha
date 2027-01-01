@@ -748,6 +748,15 @@ describe('the ledger on screen takes a pull without a reload', () => {
         expect(qty(store.getRecords(), 100)).toBe(6);
     });
 
+    test('a view is told once the pulled rows are in memory', async () => {
+        const seen = [];
+        const stop = store.onPulled(() => seen.push(qty(store.getRecords(), 100)));
+        await pull({ [DAY]: [row(100, Date.now() - 5000, 4)], [STATE_KEY]: { 100: baseline(4) } });
+        await settled();
+        stop();
+        expect(seen).toEqual([4]);
+    });
+
     test('a live update between the pull landing and the re-read does not record the pulled fill again', async () => {
         afterThePullWrote(() => {
             dm.listings = [wire(100, 6), wire(200, 1)];

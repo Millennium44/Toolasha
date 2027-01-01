@@ -739,6 +739,8 @@ class TradeLedgerStore {
         this.unreadDays = [];
         /** One-shot callbacks waiting for the load to end (see {@link onceLoaded}) */
         this._loadWaiters = new Set();
+        /** Callbacks for each sync pull read into memory (see {@link onPulled}) */
+        this._pullListeners = new Set();
         this.initHandler = null;
         this.updateHandler = null;
         this._recordsChain = null;
@@ -1494,8 +1496,10 @@ class TradeLedgerStore {
             if (this._held !== held) return;
             // A pull announced during that read may have landed between its rows and its baselines: read again
         } while (!landed && this._pulling === 'landed');
-        if (landed && whole && this._pulling === 'landed') this._pulling = null;
+        const pulled = landed && whole && this._pulling === 'landed';
+        if (pulled) this._pulling = null;
         this._readHeld();
+        if (pulled) this._announcePulled();
     }
 
     /**
@@ -1527,6 +1531,27 @@ class TradeLedgerStore {
                 read();
             } catch (error) {
                 console.error('[TradeLedger] Failed to read a waiting market update:', error);
+            }
+        }
+    }
+
+    /**
+     * Call back each time a sync pull has been read into memory, for a view that is open while it lands.
+     * @param {() => void} callback - Called with nothing
+     * @returns {() => void} Stops calling
+     */
+    onPulled(callback) {
+        this._pullListeners.add(callback);
+        return () => this._pullListeners.delete(callback);
+    }
+
+    /** @private */
+    _announcePulled() {
+        for (const callback of [...this._pullListeners]) {
+            try {
+                callback();
+            } catch (error) {
+                console.error('[TradeLedger] Failed to tell a view about a pull:', error);
             }
         }
     }
