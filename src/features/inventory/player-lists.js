@@ -35,8 +35,8 @@ import {
 import { unwatchItem, watchItem, watchlistEntries, watchlistLoadedFor, watchlistPanel } from './watchlist.js';
 
 const NOT_LOADED = 'not loaded';
-/** The routes a target can be pinned to; null is Auto */
-const ROUTES = [null, ...PINNABLE_ROUTES];
+/** The routes a target can be pinned to; null is Auto. `enhance` is answered for a lock on the Enhance row */
+const ROUTES = [null, ...PINNABLE_ROUTES, 'enhance'];
 
 const no = (why) => ({ ok: false, why });
 
@@ -193,7 +193,7 @@ function removePriceTarget(characterId, itemHrid, level, unpin = false) {
  * @param {string} characterId - Whose list
  * @param {string} itemHrid - The target
  * @param {number} level - Its enhancement level
- * @param {string|null} route - `buy`, `craft`, `mirror`, `lower` (enhance a lower copy), or null for Auto
+ * @param {string|null} route - `buy`, `craft`, `mirror`, `lower` (enhance a lower copy), `enhance`, or null for Auto
  * @param {boolean} [ladder] - Whether enhancing is costed along the ladder
  * @returns {Object} `{ok, was, now}`, each `{route, ladder}`
  */
