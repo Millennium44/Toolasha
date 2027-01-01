@@ -816,6 +816,24 @@ describe('an upload and the rows the gist proves doubled', () => {
         });
     });
 
+    test('an archive month deleted by the same upload takes its proof along, and no real fill', () => {
+        const days = daysOf([first, again, third]);
+        const stones = { marketListingArchiveRecTomb_alt456: { 5: { at: Date.now(), fp: '', rev: 9e15 } } };
+        const devices = [{ ...days, ...stones }, days];
+        let gist = { ...days, [MONTH]: [logRow(5, 4)] };
+        const writes = [];
+        for (let turn = 0; turn < 8; turn += 1) {
+            const [mine, held] = [everything(devices[turn % 2]), everything(gist)];
+            const merged = mergeForUpload(mine, held, null, { cleanGist: true });
+            const writing = merged.dropsFromRemote || addsToRemote(merged.text, held, { cleanGist: true });
+            if (writing) gist = JSON.parse(merged.text).stores[STORE];
+            writes.push(writing);
+            expect(times(gist)).toContain(T(10));
+        }
+        expect(gist).not.toHaveProperty(MONTH);
+        expect(writes.slice(4)).toEqual(Array(4).fill(false));
+    });
+
     test('instant orders without a listing id are never judged, equal or not', () => {
         const rows = [T(10), T(10, 1), T(10, 2)].map((t) => fill(undefined, t));
         const gist = { ...daysOf(rows), [LOG]: [logRow(5, 4)] };
