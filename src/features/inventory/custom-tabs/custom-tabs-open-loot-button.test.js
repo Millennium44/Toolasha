@@ -86,9 +86,10 @@ describe('the header button', () => {
             holder.appendChild(el);
             el.click();
         }
+        const FN = expect.any(Function);
         expect(state.walk.start.mock.calls.map(([arg]) => arg)).toEqual([
-            { tabId: 'a', anchor: expect.anything(), entries: [CHEST], sorted: false, allows: expect.any(Function) },
-            { tabId: 'b', anchor: expect.anything(), entries: [CHEST], sorted: false, allows: expect.any(Function) },
+            { tabId: 'a', anchor: expect.anything(), entries: [CHEST], sorted: false, allows: FN, holds: FN },
+            { tabId: 'b', anchor: expect.anything(), entries: [CHEST], sorted: false, allows: FN, holds: FN },
         ]);
         expect(headerClick).not.toHaveBeenCalled();
     });

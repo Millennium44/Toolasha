@@ -1,6 +1,7 @@
 /**
  * The Open loot walk: a custom inventory tab's chests and crates, each opened at the most it can (the stack, or the
- * keys held). The order is the tab's own while a value sort is on, else the stack worth most first. The walk itself is in
+ * keys held). Chests that can hold other chests go first, so what comes out of them is opened in the same walk. The rest
+ * keep the tab's own order while a value sort is on, else the stack worth most goes first. The walk itself is in
  * `tab-walk.js`. A stack is finished when the server answers with `loot_opened` for its item, and the "Opened Loot" window is closed before the next one.
  */
 
@@ -15,7 +16,7 @@ import {
     rightClickOpenTile,
     setAmount,
 } from './open-loot-game.js';
-import { classifyLootEntries, lootName, openableNow } from '../../utils/open-loot-items.js';
+import { COWBELL_BAG, LOOT_CATEGORY, classifyLootEntries, lootName, openableNow } from '../../utils/open-loot-items.js';
 import { expectedValueCalculator, treasureTracker } from '../../utils/bundle-bridge.js';
 import { getItemPrices } from '../../utils/market-data.js';
 import { calculatePriceAfterTax } from '../../utils/profit-helpers.js';
@@ -117,14 +118,78 @@ export function byWorth(items) {
     });
 }
 
+/** Whether an item is a chest, crate or cache the walk would open. @param {string} hrid @returns {boolean} */
+function isChest(hrid) {
+    const details = dataManager.getItemDetails?.(hrid);
+    return Boolean(details?.isOpenable) && details.categoryHrid === LOOT_CATEGORY && hrid !== COWBELL_BAG;
+}
+
 /**
- * The stacks to open and the ones left out: in the order given when that is the tab's value sort, else by worth.
+ * How many other chests one of these holds on average, by the game's drop table. Another of its own kind is not
+ * counted: that one is offered by its own step.
+ * @param {string} hrid
+ * @returns {number}
+ */
+function chestsInside(hrid) {
+    let count = 0;
+    for (const drop of dataManager.getInitClientData?.()?.openableLootDropMap?.[hrid] || []) {
+        if (drop.itemHrid === hrid || !isChest(drop.itemHrid)) continue;
+        count += (drop.dropRate || 0) * (((drop.minCount || 0) + (drop.maxCount || 0)) / 2);
+    }
+    return count;
+}
+
+/**
+ * Stacks whose chests hold the most other chests first (Purple's Gift), then the ones that hold none. Equals keep
+ * the order given.
+ * @param {Array<{hrid: string}>} items
+ * @returns {Array<{hrid: string}>} A new list
+ */
+function holdersFirst(items) {
+    const inside = new Map(items.map(({ hrid }) => [hrid, chestsInside(hrid)]));
+    return [...items].sort((a, b) => inside.get(b.hrid) - inside.get(a.hrid));
+}
+
+/** The walk's order: holders first, then the tab's value sort, or worth. */
+function inOrder(items, sorted) {
+    return holdersFirst(sorted ? items : byWorth(items));
+}
+
+/**
+ * Give the walk a step for each kind of chest its openings paid that it has none ahead for, once the tab shows that
+ * kind (a tab filled by a rule does so only when the bag has it). A kind still ahead needs nothing: its step counts
+ * the stack again when it is reached.
+ * @param {TabWalk} walk
+ */
+function addFoundChests(walk) {
+    const upNext = walk.index + 1;
+    const ahead = walk.steps.slice(upNext);
+    const known = new Set([walk.steps[walk.index]?.hrid, ...ahead.map((step) => step.hrid)]);
+    const found = [];
+    for (const hrid of walk.found || []) {
+        if (known.has(hrid) || !walk.holds?.(hrid) || walk._left(hrid)) continue;
+        // The bag may not show it yet: a stack not there is asked again when its step is reached
+        const { count, held } = openableNow(hrid);
+        const marked = dataManager.isItemLocked?.(hrid, 0) || dataManager.isItemFavorite?.(hrid, 0);
+        if (marked || (held > 0 && count <= 0)) continue;
+        if (walk.skipped.some((item) => item.hrid === hrid && item.reason === 'skipped')) continue;
+        found.push({ hrid, name: lootName(hrid) });
+    }
+    if (found.length === 0) return;
+    for (const { hrid } of found) walk.found.delete(hrid);
+    walk.skipped = walk.skipped.filter((item) => !found.some(({ hrid }) => hrid === item.hrid));
+    walk.steps = [...walk.steps.slice(0, upNext), ...inOrder([...ahead, ...found], walk.sorted)];
+}
+
+/**
+ * The stacks to open and the ones left out: chests that hold others first, then in the order given when that is the
+ * tab's value sort, else by worth.
  * @param {Array<string>} entries
  * @param {{sorted?: boolean}} [options]
  */
 function classify(entries, { sorted = false } = {}) {
     const { items, skipped } = classifyLootEntries(entries);
-    return { items: sorted ? items : byWorth(items), skipped };
+    return { items: inOrder(items, sorted), skipped };
 }
 
 /** The last opening's two windows: the game's "Opened Loot" and the treasure tracker's figures beside it */
@@ -146,7 +211,7 @@ async function startExpectedValue(walk) {
     if (!walk.sorted) {
         // The stack already up stays; the ones after it can be ordered now
         const upNext = walk.index + 1;
-        walk.steps = [...walk.steps.slice(0, upNext), ...byWorth(walk.steps.slice(upNext))];
+        walk.steps = [...walk.steps.slice(0, upNext), ...inOrder(walk.steps.slice(upNext), false)];
     }
     walk._render();
 }
@@ -165,6 +230,8 @@ function onLootOpened(walk, data, context) {
     const count = Number(data.openedItem.count) || 1;
     const worth = valueLoot(data.gainedItems);
     walk.opened.push({ hrid: step.hrid, name: step.name, count, worth });
+    for (const { itemHrid } of data.gainedItems || []) if (isChest(itemHrid)) walk.found.add(itemHrid);
+    addFoundChests(walk);
     walk._finishStep(`Opened ${formatWithSeparator(count)} ${step.name} · ${worthText(worth)} after tax`);
 }
 
@@ -191,6 +258,8 @@ export const lootKind = {
     started: startExpectedValue,
 
     listen(walk) {
+        /** Kinds of chest this walk's openings paid that have no step yet */
+        walk.found = new Set();
         const onLoot = (data, context) => onLootOpened(walk, data, context);
         webSocketHook.on('loot_opened', onLoot);
         return [() => webSocketHook.off('loot_opened', onLoot)];
@@ -198,6 +267,7 @@ export const lootKind = {
 
     /** A stack that leaves the bag on its own, or changes, before it is opened. */
     itemsChanged(walk) {
+        addFoundChests(walk);
         const step = walk.currentStep();
         if (!step || walk.waiting) return;
         const now = openableNow(step.hrid);

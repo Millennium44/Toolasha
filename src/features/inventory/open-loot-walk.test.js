@@ -5,6 +5,7 @@ const state = vi.hoisted(() => ({
     charId: 'c1',
     inventory: [],
     details: {},
+    drops: {},
     locked: new Set(),
     favorite: new Set(),
     dmHandlers: new Map(),
@@ -28,7 +29,7 @@ vi.mock('../../core/data-manager.js', () => ({
         getCurrentCharacterId: () => state.charId,
         getInventory: () => state.inventory,
         getItemDetails: (hrid) => state.details[hrid] || null,
-        getInitClientData: () => ({ itemDetailMap: state.details }),
+        getInitClientData: () => ({ itemDetailMap: state.details, openableLootDropMap: state.drops }),
         isItemLocked: (hrid) => state.locked.has(hrid),
         isItemFavorite: (hrid) => state.favorite.has(hrid),
     },
@@ -93,6 +94,7 @@ const BIG = '/items/large_treasure_chest';
 const CHIM = '/items/chimerical_chest';
 const KEY = '/items/chimerical_chest_key';
 const SEAL = '/items/seal_of_wisdom';
+const GIFT = '/items/purples_gift';
 const BAG = '/items/bag_of_10_cowbells';
 const CHEESE = '/items/cheese';
 
@@ -108,6 +110,7 @@ const DETAILS = {
     [BIG]: loot('Large Treasure Chest'),
     [CHIM]: loot('Chimerical Chest', { openKeyItemHrid: KEY }),
     [KEY]: { name: 'Chimerical Chest Key', categoryHrid: '/item_categories/key' },
+    [GIFT]: loot("Purple's Gift", { isTradable: false }),
     [BAG]: loot('Bag Of 10 Cowbells'),
     [SEAL]: { name: 'Scroll Of Wisdom', isOpenable: true, categoryHrid: '/item_categories/scroll' },
     [CHEESE]: { name: 'Cheese', categoryHrid: '/item_categories/food' },
@@ -303,6 +306,7 @@ beforeEach(() => {
     Object.assign(state, {
         charId: 'c1',
         details: DETAILS,
+        drops: {},
         locked: new Set(),
         favorite: new Set(),
         dmHandlers: new Map(),
@@ -367,6 +371,74 @@ describe('the order of the walk', () => {
         walk.start({ entries: [SMALL, BIG, CHIM], sorted: true });
         await tick(100);
         expect(order()).toEqual([SMALL, BIG, CHIM]);
+    });
+
+    /** Live drop tables, 2026-12-24: rates are fractions */
+    const DROPS = {
+        [GIFT]: [
+            { itemHrid: '/items/coin', dropRate: 1, minCount: 100, maxCount: 100 },
+            { itemHrid: SMALL, dropRate: 1, minCount: 1, maxCount: 1 },
+            { itemHrid: BIG, dropRate: 0.1, minCount: 1, maxCount: 1 },
+            { itemHrid: GIFT, dropRate: 0.02, minCount: 1, maxCount: 1 },
+        ],
+        [CHIM]: [{ itemHrid: BIG, dropRate: 0.3, minCount: 1, maxCount: 5 }],
+    };
+
+    test.each([
+        ['in a value sort', true, [BIG, SMALL, CHIM, GIFT], [GIFT, CHIM, BIG, SMALL]],
+        ['by worth', false, [SMALL, BIG, CHIM, GIFT], [GIFT, CHIM, BIG, SMALL]],
+    ])('chests that hold other chests go first, %s', (_name, sorted, entries, expected) => {
+        state.drops = DROPS;
+        hold({ [SMALL]: 2, [BIG]: 2, [CHIM]: 2, [KEY]: 2, [GIFT]: 2 });
+        worth({ [SMALL]: 10, [BIG]: 100, [CHIM]: 1, [GIFT]: 1 });
+        walk.start({ entries, sorted });
+        expect(order()).toEqual(expected);
+    });
+
+    test.each([
+        ['a kind of the tab', {}, [GIFT, BIG, SMALL]],
+        ['a kind another tab shows', { holds: (hrid) => hrid !== SMALL }, [GIFT, BIG]],
+        ['a locked kind', { locked: [SMALL] }, [GIFT, BIG]],
+    ])('a chest found in a gift gets a step: %s', async (_name, { holds, locked = [] }, expected) => {
+        state.drops = DROPS;
+        state.locked = new Set(locked);
+        hold({ [GIFT]: 2, [BIG]: 1 });
+        buildInventory([GIFT]);
+        // By the tab's real button, unless the case says what the tab shows
+        const entries = [GIFT, BIG, SMALL];
+        const button = drawHeader(entries);
+        if (holds) walk.start({ tabId: 't1', anchor: button, entries, holds });
+        else tap(button);
+        await tick(2000);
+        expect(order()).toEqual([GIFT, BIG]);
+        await press();
+        opened(GIFT, 2, [
+            { itemHrid: SMALL, count: 2 },
+            { itemHrid: BIG, count: 1 },
+        ]);
+        expect(order()).toEqual(expected);
+    });
+
+    test('a found chest the tab shows only once the bag has it gets its step then, and a last gift does not end the walk', async () => {
+        state.drops = DROPS;
+        hold({ [GIFT]: 2 });
+        buildInventory([GIFT]);
+        walk.start({
+            tabId: 't1',
+            anchor: drawHeader([GIFT]),
+            entries: [GIFT],
+            holds: (hrid) => state.inventory.some((item) => item.itemHrid === hrid),
+        });
+        await tick(2000);
+        await press();
+        opened(GIFT, 2, [{ itemHrid: SMALL, count: 2 }]);
+        expect(order()).toEqual([GIFT]);
+        hold({ [SMALL]: 2 });
+        emit('items_updated');
+        expect(order()).toEqual([GIFT, SMALL]);
+        expect(walk.finished).toBe(false);
+        await press();
+        expect(walk.currentStep()).toMatchObject({ hrid: SMALL, count: 2 });
     });
 
     test('values that arrive after the walk began order the stacks after the one already up', async () => {

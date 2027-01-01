@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Open loot starts with Purple's Gifts
+
+Chests that can hold other chests, such as Purple's Gift and dungeon chests, are now opened first, also in a tab sorted by value. Chests found inside that belong to the tab join the same walk.
+
 ### Iron Cow Mode turns off much less
 
 Net worth, inventory values, profit, the alchemy calculator, item hover values, queue and task values and token shop values now stay on, and what the mode had turned off returns to your own setting. Double-click to market, the arbitrage board and the market item finder turn off instead.

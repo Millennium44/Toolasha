@@ -1070,6 +1070,10 @@ function walkHeaderButton(ui, tab, { field, walk: getWalk, has, className, label
             anchor: button,
             ...ui._asShown(tab, entries()),
             ...ui._walkGuard(tab),
+            holds: (hrid) => {
+                const now = findTab(ui._config, tab.id)?.tab;
+                return Boolean(now) && ui._walkEntries(now).includes(hrid);
+            },
         });
         if (result && !result.started && result.message) {
             button.textContent = result.message;
