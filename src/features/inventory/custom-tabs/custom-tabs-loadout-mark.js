@@ -11,8 +11,9 @@ import dataManager from '../../../core/data-manager.js';
 import loadoutSnapshotLocal from '../../combat/loadout-snapshot.js';
 import { loadoutSnapshot } from '../../../utils/bundle-bridge.js';
 import { holdKey, loadoutGear } from '../../market/bulk-sell-holds.js';
+import { LOADOUT_RULE_ID } from './custom-tabs-data.js';
 
-export const LOADOUT_RULE_ID = 'loadouts';
+export { LOADOUT_RULE_ID };
 
 let signature = null;
 let rule = null;

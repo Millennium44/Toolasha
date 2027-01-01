@@ -5684,13 +5684,13 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
 
         const note = document.createElement('div');
         note.className = 'toolasha-ct-fill-note';
-        const refused = 'A tab with loadouts cannot fill by mark.';
+        const refused = 'A tab with loadouts can only fill by In loadouts.';
         const showState = () => {
             const marks = marksOf(tabNow());
             picksBox.checked = picksShown(tabNow());
             for (const box of markBoxes) {
                 box.checked = marks.includes(box.value);
-                box.disabled = !box.checked && bound();
+                box.disabled = !box.checked && bound() && box.value !== LOADOUT_RULE_ID;
             }
             line.setText(
                 [picksBox, ...markBoxes]
@@ -5699,7 +5699,10 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
                     .join(', ')
             );
             if (!marks.length) note.textContent = bound() ? refused : '';
-            else if (picksShown(tabNow())) {
+            else if (picksShown(tabNow()) && bound()) {
+                note.textContent =
+                    'Items I pick holds whole stacks. Untick it to keep only the copies your loadouts use.';
+            } else if (picksShown(tabNow())) {
                 note.textContent =
                     'Marked items stay while they are marked: removing your pick of one does not take it out.';
             } else {
