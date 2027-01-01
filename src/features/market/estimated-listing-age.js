@@ -20,7 +20,7 @@ import { GAME } from '../../utils/selectors.js';
 import { parseGameNumber, gameDigitsSource } from '../../utils/number-parser.js';
 import { parseQuantityCell, quantityShownAs } from '../../utils/listing-quantity.js';
 import { listingIdsByRow } from '../../utils/listing-row-ids.js';
-import listingArchive, { listingTime, listingRevision } from './listing-archive.js';
+import listingArchive, { listingTime } from './listing-archive.js';
 import { serverNow } from '../../core/server-clock.js';
 
 /** Store both halves of the old shared key live in */
@@ -190,15 +190,30 @@ function mergeListingLogs(base, fresh) {
 }
 
 /**
- * How far along a listing is, for the fold of the stored log with the one in memory: settled over open, then more
- * filled. Both open statuses ('active', 'unknown') count the same, unlike {@link listingRevision}: this page moves a
- * listing between them in both directions, and the stored one would otherwise undo it.
+ * How far along a copy of a listing is, for the folds of the live log: filled or cancelled over everything else,
+ * then more filled, then expired over open.
+ *
+ * `expired` is not final here: it is read off a My Listings row and can be stamped on the wrong listing, so an open
+ * copy with more filled outranks it. The two open statuses ('active', 'unknown') count the same: this page moves a
+ * listing between them in both directions.
+ *
+ * Not the archive's `listingRevision`, whose scale stored
+ * tombstones compare.
  * @param {Object} listing - Log row
  * @returns {number} Higher is further along
  */
 function heldProgress(listing) {
-    const open = !listing.status || listing.status === 'active' || listing.status === 'unknown';
-    return (open ? 0 : 1e13) + (Number(listing.filledQuantity) || 0);
+    const final = listing.status === 'filled' || listing.status === 'canceled';
+    return (final ? 1e15 : 0) + (Number(listing.filledQuantity) || 0) * 4 + (listing.status === 'expired' ? 2 : 0);
+}
+
+/**
+ * {@link heldProgress} between two devices: at the same count, 'active' stands over 'unknown'.
+ * @param {Object} listing - Log row
+ * @returns {number} Higher is further along
+ */
+function syncProgress(listing) {
+    return heldProgress(listing) + (listing.status === 'active' ? 1 : 0);
 }
 
 /**
@@ -716,7 +731,7 @@ function mergeListingLogsForUpload(local, incoming) {
             continue;
         }
         const ahead =
-            listingRevision(entry) - listingRevision(other) || (JSON.stringify(entry) > JSON.stringify(other) ? 1 : -1);
+            syncProgress(entry) - syncProgress(other) || (JSON.stringify(entry) > JSON.stringify(other) ? 1 : -1);
         const winner = ahead > 0 ? entry : other;
         // As on a pull: the later import stamp stands whichever copy won
         const stamps = [entry.importedAt, other.importedAt].filter(Number.isFinite);
@@ -734,8 +749,8 @@ function mergeListingLogsForUpload(local, incoming) {
  * drop them with no archive write behind it, including rows a failed archive write left in the log on
  * purpose. A pull never removes a local row; the owner moves the ones outside the window on its next load.
  *
- * An id both sides hold keeps the copy that is further along (a settled status over an open one, then more
- * filled), and the incoming copy on a tie, which is what the union always did when the gist had moved. The
+ * An id both sides hold keeps the copy that is further along (see {@link heldProgress}), and the incoming copy
+ * on a tie, which is what the union always did when the gist had moved. The
  * further-along rule is what keeps this correct in the orientation where only this device moved: its copy
  * is the newer one there, and a plain "incoming wins" would hand it the gist's older status back.
  * @param {Array<Object>} local - This device's log
@@ -755,7 +770,7 @@ function mergeListingLogsForPull(local, incoming) {
         if (!entry || typeof entry.id !== 'number') return true;
         offeredById.set(entry.id, entry);
         const held = heldById.get(entry.id);
-        return !held || listingRevision(held) <= listingRevision(entry);
+        return !held || syncProgress(held) <= syncProgress(entry);
     });
     // The later import stamp stands whichever copy won: it is what lets a re-imported row outlive an
     // earlier deletion once it is archived
