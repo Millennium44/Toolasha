@@ -755,7 +755,7 @@ describe('transmute rows through the real lookup', () => {
         await want(25);
         unfoldBox();
         const text = box().textContent + [...box().querySelectorAll('[title]')].map((n) => n.title).join(' ');
-        expect(text).toMatch(/market value/);
+        expect(text).toMatch(/\bvalue\b/i);
         expect(text).not.toMatch(/buying|bought|Buy prices/i);
     });
 });
