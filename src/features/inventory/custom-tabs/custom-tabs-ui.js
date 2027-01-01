@@ -4263,8 +4263,10 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
         const real = this._shareOrigin.get(el);
         const { units, total } = this._shareParts.get(el);
         const scaled = this._scaled(real.dataset, units / total);
-        for (const key of ['askValue', 'bidValue']) {
-            if (scaled[key] !== undefined && el.dataset[key] !== scaled[key]) el.dataset[key] = scaled[key];
+        // With the marks of a price missing or partial, which the totals read beside the value
+        for (const key of ['askValue', 'bidValue', 'expectPrice', 'partialValue', 'keyUnpricedAsk', 'keyUnpricedBid']) {
+            if (scaled[key] === undefined) delete el.dataset[key];
+            else if (el.dataset[key] !== scaled[key]) el.dataset[key] = scaled[key];
         }
         const worth = parseFloat(scaled[stackBadgeValueKey(inventorySort.currentMode)]);
         const signature = [real.innerHTML.length, this._tileKey(real), units, worth, real.textContent].join('|');

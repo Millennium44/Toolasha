@@ -389,6 +389,18 @@ describe('a divided stack', () => {
         expect(count(real).dataset.toolashaCtCount).toBeUndefined();
     });
 
+    test('a part of a partly priced stack marks its total as the whole one does, until it is priced', async () => {
+        const { inv, real, ui } = await draw();
+        real.dataset.partialValue = 'Sword';
+        ui._refreshStaleHeaderTotals(inv);
+        const marked = totals(inv);
+        expect(marked[0]).not.toBe('500');
+        expect(marked[0].replace('500', '')).toBe(marked[1].replace('100', ''));
+        delete real.dataset.partialValue;
+        ui._refreshStaleHeaderTotals(inv);
+        expect(totals(inv)).toEqual(['500', '100']);
+    });
+
     test('a collapsed mark tab draws nothing and the other still shows only the rest', async () => {
         const { inv, real, ui } = await draw();
         ui._config.tabs[0].open = false;
