@@ -87,7 +87,7 @@ import {
     parseShorthandAmount,
     parseItemCount,
 } from '../../utils/number-parser.js';
-import { holdKey, collectHolds, collectHeldKeys } from './bulk-sell-holds.js';
+import { holdKey, collectHolds, collectHeldKeys, loadoutGear } from './bulk-sell-holds.js';
 import sellChoices from './bulk-sell-choices.js';
 import {
     CanceledUnits,
@@ -556,16 +556,13 @@ export function loadoutHolds() {
         // owned" loadout will wear the best copy owned now (the resolved key),
         // but the copy the snapshot was saved with may still be in the bags —
         // and a hold list that guards the wrong one lets the equipped copy sell
-        for (const piece of snapshot.equipment || []) {
-            if (piece?.itemHrid) add(piece.itemHrid, piece.enhancementLevel);
-        }
+        const gear = loadoutGear(store, snapshot);
+        for (const piece of gear.saved) add(piece.itemHrid, piece.enhancementLevel);
         // Food and drinks the loadout brings into a fight: the next switch to it needs them in the bags
         for (const slot of [...(snapshot.food || []), ...(snapshot.drinks || [])]) {
             if (slot?.itemHrid) add(slot.itemHrid, 0);
         }
-        for (const piece of store.resolveEquipment?.(snapshot) || []) {
-            if (piece?.itemHrid) add(piece.itemHrid, piece.enhancementLevel);
-        }
+        for (const piece of gear.resolved) add(piece.itemHrid, piece.enhancementLevel);
     }
     return holds;
 }
@@ -4074,6 +4071,8 @@ class BulkSellAssistant {
         // hrids for +0 items and "hrid+level" for enhanced ones
         let tabItems = null;
         let aboveItems = null;
+        // Copies of a divided pile that belong to other tabs, by hold key
+        let splitKeep = new Map();
         let watchedHrids = null;
         let tabName = '';
         let waitingForMarks = false;
@@ -4112,7 +4111,7 @@ class BulkSellAssistant {
                 }
                 // Tabs above the selected one act as keep-lists: an item also
                 // assigned to any of them is never sold
-                ({ tabItems, aboveItems } = filter);
+                ({ tabItems, aboveItems, keep: splitKeep } = filter);
                 tabName = filter.tab.name;
                 const rule = fillKey(filter.tab);
                 waitingForMarks = !picksShown(filter.tab) && !marksOf(filter.tab).some((id) => liveRules()?.has(id));
@@ -4200,6 +4199,7 @@ class BulkSellAssistant {
             queuedInputs = new Map();
         }
         const claimLeft = new Map();
+        const splitLeft = new Map(splitKeep);
         const offered = new Map();
         const unlimitedKeys = unlimitedRowInputs();
         let heldUnlimited = 0;
@@ -4265,7 +4265,10 @@ class BulkSellAssistant {
                     key,
                     unitsKeptForPlans(item.itemHrid, item.enhancementLevel, queuedInputs) + (holds.units.get(key) || 0)
                 );
-            const keep = Math.min(claimLeft.get(key), item.count || 0);
+            // Another tab's copies first; what is kept for plans comes on top of them
+            const theirs = Math.min(splitLeft.get(key) || 0, item.count || 0);
+            if (theirs > 0) splitLeft.set(key, splitLeft.get(key) - theirs);
+            const keep = Math.min(claimLeft.get(key), (item.count || 0) - theirs);
             claimLeft.set(key, claimLeft.get(key) - keep);
             if (keep > 0) {
                 held += keep;
@@ -4280,9 +4283,9 @@ class BulkSellAssistant {
                     const name = clientData.itemDetailMap[item.itemHrid]?.name || item.itemHrid.split('/').pop();
                     this._noteHeldForPlans(level > 0 ? `${name} +${level}` : name, plans.holders, named);
                 }
-                if (keep >= (item.count || 0)) return false;
-                offered.set(item, (item.count || 0) - keep);
             }
+            if (keep + theirs >= (item.count || 0)) return false;
+            if (keep + theirs > 0) offered.set(item, (item.count || 0) - keep - theirs);
             return true;
         });
         this.heldCount = held;
@@ -4303,6 +4306,8 @@ class BulkSellAssistant {
                     count: offered.get(item) ?? item.count,
                     counted: item.count - (offered.get(item) ?? item.count),
                     planCounted: planCounted.get(item) || 0,
+                    // Held to what it was when the queue was built: a mark not yet brought down must not free it
+                    splitKept: splitKeep.get(holdKey(item.itemHrid, enhancementLevel)) || 0,
                     name: clientData.itemDetailMap[item.itemHrid]?.name || item.itemHrid.split('/').pop(),
                     stackValue: (price?.ask ?? price?.bid ?? 0) * (offered.get(item) ?? item.count),
                 };
@@ -4476,6 +4481,7 @@ class BulkSellAssistant {
     /** What the strip says the current step's kept units are kept for */
     _keptFor() {
         const names = this._claimNames();
+        if (this._splitUnits() > 0) names.push('another tab');
         if (this._callerUnits() > 0) {
             // An unlimited row keeps the words it had
             return names[0] === UNLIMITED_WORDS ? 'another claim' : listed([...names, 'another claim']);
@@ -4585,7 +4591,18 @@ class BulkSellAssistant {
      */
     _keptNow() {
         if (!this.current) return 0;
-        return unitsKeptForPlans(this.current.itemHrid, this.current.enhancementLevel) + this._callerUnits();
+        const planned = unitsKeptForPlans(this.current.itemHrid, this.current.enhancementLevel);
+        return planned + this._callerUnits() + this._splitUnits();
+    }
+
+    /** @returns {number} Copies of the current step's stack that other tabs hold */
+    _splitUnits() {
+        const run = this._runTab;
+        const built = this.current?.splitKept || 0;
+        if (!run || !this.current) return built;
+        const filter = this._tabFilter(this._liveTabConfig() ?? run.config, run.tabId);
+        const key = holdKey(this.current.itemHrid, this.current.enhancementLevel);
+        return Math.max(built, filter?.keep.get(key) || 0);
     }
 
     /**

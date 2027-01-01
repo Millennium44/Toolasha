@@ -61,6 +61,7 @@ vi.mock('../../core/data-manager.js', () => ({
         },
         isItemLocked: (itemHrid, enhancementLevel = 0) => game.locked.has(`${itemHrid}:${enhancementLevel}`),
         isItemFavorite: (itemHrid, enhancementLevel = 0) => game.favorite.has(`${itemHrid}:${enhancementLevel}`),
+        getInventory: () => game.items,
     },
 }));
 vi.mock('../../core/dom-observer.js', () => ({ default: { onClass: () => () => {}, register: () => () => {} } }));
@@ -75,16 +76,25 @@ vi.mock('../../core/storage.js', () => ({
     },
 }));
 vi.mock('../../api/marketplace.js', () => ({ default: { getPrice: () => ({ ask: 100, bid: 90 }) } }));
-vi.mock('../inventory/custom-tabs/custom-tabs-data.js', () => ({
-    // Keyed by character: an inventory tab config belongs to one character,
-    // which is the whole reason the remembered tab id has to as well
-    loadConfig: async (charId) => ({ tabs: game.tabsByCharacter[charId] || [] }),
-    findTab: () => null,
-    collectTabItems: () => new Set(),
-    collectItemsAboveTab: () => new Set(),
-    marksOf: () => [],
-    picksShown: () => true,
-}));
+vi.mock('../inventory/custom-tabs/custom-tabs-data.js', async (importOriginal) => {
+    const real = await importOriginal();
+    // Stubs, except for a test of tabs that fill by mark
+    const or =
+        (name, stub) =>
+        (...args) =>
+            (game.realTabs ? real[name] : stub)(...args);
+    return {
+        ...real,
+        // Keyed by character: an inventory tab config belongs to one character,
+        // which is the whole reason the remembered tab id has to as well
+        loadConfig: async (charId) => ({ tabs: game.tabsByCharacter[charId] || [] }),
+        findTab: or('findTab', () => null),
+        collectTabItems: or('collectTabItems', () => new Set()),
+        collectItemsAboveTab: or('collectItemsAboveTab', () => new Set()),
+        marksOf: or('marksOf', () => []),
+        picksShown: or('picksShown', () => true),
+    };
+});
 const shortcuts = vi.hoisted(() => ({ insta: [], listing: [], calls: [] }));
 // A settable tradable band for the decision tests; null = no band, pass-through
 const band = vi.hoisted(() => ({ value: null }));
@@ -240,6 +250,7 @@ beforeEach(() => {
     game.readyWaiters = [];
     game.characterId = 'char';
     game.tabsByCharacter = {};
+    game.realTabs = false;
     game.locked.clear();
     store.data = {};
     bulkSell._tabPrefLoaded = false;
@@ -5180,5 +5191,29 @@ describe('the status bar and its Retry button', () => {
             window.dispatchEvent(new Event('resize'));
             expect(status.style.flexBasis).not.toBe('100%');
         });
+    });
+});
+
+describe('a divided pile', () => {
+    test('a run on a tab takes its part, and holds it there when the mark lags the sale', async () => {
+        const { setRules } = await import('../inventory/custom-tabs/custom-tabs-rules.js');
+        const tab = (id, extra) => ({ id, name: id, open: true, items: [], children: [], ...extra });
+        game.realTabs = true;
+        game.tabsByCharacter = {
+            char: [tab('f', { rule: 'flips' }), tab('lo', { items: ['/items/cheese'] })],
+        };
+        game.items = [inventory('/items/cheese', 6)];
+        setRules('char', [
+            { id: 'flips', label: 'Flips', glyph: '', items: ['/items/cheese'], counts: { '/items/cheese': 5 } },
+        ]);
+        bulkSell.selectedTabId = 'f';
+        await bulkSell._start();
+        expect(bulkSell.queue.map((e) => [e.itemHrid, e.count, e.splitKept])).toEqual([['/items/cheese', 5, 1]]);
+        bulkSell.current = bulkSell.queue[0];
+        // Three sold; the mark still says five
+        game.items = [inventory('/items/cheese', 3)];
+        expect(bulkSell._liveCount()).toBe(2);
+        setRules('char', null);
+        bulkSell._stop('');
     });
 });

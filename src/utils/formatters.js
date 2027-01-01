@@ -780,3 +780,26 @@ export function formatActivityStatusTime(timestamp, prefs = {}, now = Date.now()
 
     return `${datePart} ${timePart}`;
 }
+
+/**
+ * A count or price in the game's short form, as its chips print them (live,
+ * test server 2026-11-28): under 100,000 written out with no separator, then K
+ * below ten million, M below ten billion, then B, each with at most one decimal
+ * (cut, not rounded) and no trailing ".0" — 10000, 185.6K, 10M, 2600M, 98B.
+ * @param {number} value
+ * @returns {string}
+ */
+export function gameShortNumber(value) {
+    const raw = Number(value) || 0;
+    const num = Math.abs(raw);
+    const sign = raw < 0 ? '-' : '';
+    const units = [
+        [1e10, 1e9, 'B'],
+        [1e7, 1e6, 'M'],
+        [1e5, 1e3, 'K'],
+    ];
+    for (const [from, divisor, suffix] of units) {
+        if (num >= from) return `${sign}${String(Math.floor((num / divisor) * 10) / 10)}${suffix}`;
+    }
+    return `${sign}${Math.floor(num)}`;
+}
