@@ -663,5 +663,5 @@ export default {
     /** Marks for the tabs that fill by mark, from a companion script: see `custom-tabs-rules.js` */
     setRules,
     /** Raised when `setRules` changes what it takes */
-    rulesVersion: 1,
+    rulesVersion: 2,
 };

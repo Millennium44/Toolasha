@@ -13,6 +13,7 @@ vi.mock('../../../core/data-manager.js', () => ({
         getIsCharacterSwitching: () => world.switching,
         on: (event, listener) => (world.listeners[event] ||= []).push(listener),
         getInventory: () => world.inv || [],
+        getItemDetails: (hrid) => (/ring/.test(hrid) ? { equipmentDetail: {} } : {}),
     },
 }));
 vi.mock('../../../utils/adoption-consent.js', () => ({}));
@@ -537,6 +538,16 @@ describe('the built-in loadout mark', () => {
             waiting: true,
             missing: true,
         });
+    });
+
+    test('while the loadouts cannot be told, no tab walks gear, and the rest goes on', () => {
+        world.settings = {};
+        const both = { tabs: [ruled('gear', 'loadouts'), hand('rest', [RING, X])] };
+        const options = { live: rules.liveRules(), topTabPriority: true };
+        expect(rules.actableEntries(both, 'rest', options)).toEqual([X]);
+        expect(rules.splitEntries(both, 'rest', options)).toEqual([RING]);
+        const without = { tabs: [hand('rest', [RING, X])] };
+        expect(rules.actableEntries(without, 'rest', options)).toEqual([RING, X]);
     });
 
     test('its copies are never sold or walked', () => {

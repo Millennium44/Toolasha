@@ -4179,7 +4179,13 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
             let units = 0;
             for (const [id, count] of share.units) if (ids.has(id)) units += count;
             if (!real || !units) continue;
-            const part = { dataset: this._scaled(real.dataset, units / share.total) };
+            // Read at each redraw of the total: a price can arrive after the layout
+            const scale = () => this._scaled(real.dataset, units / share.total);
+            const part = {
+                get dataset() {
+                    return scale();
+                },
+            };
             this._shareOrigin?.set(part, real);
             tiles.push(part);
         }
