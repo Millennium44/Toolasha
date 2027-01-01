@@ -121,7 +121,8 @@ createChunkedHistory({
 
 const CHAR = '123456';
 const DAY = 86_400_000;
-const T0 = Date.UTC(2026, 0, 1);
+// Inside the year of net worth history a pull keeps, whatever today is
+const T0 = (Math.floor(Date.now() / DAY) - 300) * DAY;
 
 function items(count, seed) {
     const out = {};
