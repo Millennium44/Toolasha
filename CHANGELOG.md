@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Bulk Sell names what an item is kept for
+
+An item held back for a goal or a crafting plan now says which one, such as "Kept for your goal Sinister Cape +10: Gobo Essence", instead of only "claimed elsewhere".
+
 ### Open loot starts with Purple's Gifts
 
 Chests that can hold other chests, such as Purple's Gift and dungeon chests, are now opened first, also in a tab sorted by value. Chests found inside that belong to the tab join the same walk.

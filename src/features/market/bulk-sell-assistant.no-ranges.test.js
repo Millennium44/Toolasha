@@ -71,6 +71,7 @@ vi.mock('../../utils/inventory-reservations.js', () => ({
     ensureReservationsLoaded: async () => {},
     reservationsReadable: () => true,
     reservedElsewhere: () => 0,
+    reservationDetail: () => ({ total: 0, byOwner: [] }),
 }));
 // No React here: the press lands on the button itself
 vi.mock('../../utils/react-click.js', () => ({

@@ -73,11 +73,15 @@ vi.mock('../../core/websocket.js', () => ({
 }));
 vi.mock('../../utils/action-context.js', () => ({ resolveLoadoutContext: () => null }));
 vi.mock('../../utils/artisan-bonus.js', () => ({ artisanBonusFor: () => 0 }));
+vi.mock('../combat/loadout-snapshot.js', () => ({
+    default: { whenReady: async () => {}, getAllSnapshots: () => [] },
+}));
 vi.mock('../../api/marketplace.js', () => ({ default: { getPrice: () => null, on: () => {}, off: () => {} } }));
 
 const ledger = await import('../../utils/inventory-reservations.js');
 const { calculateQueuedMaterialsForAction } = await import('../../utils/material-calculator.js');
-const { unitsKeptForPlans } = await import('./bulk-sell-assistant.js');
+const { default: bulkSell, unitsKeptForPlans } = await import('./bulk-sell-assistant.js');
+const { default: dataManager } = await import('../../core/data-manager.js');
 
 const randomFrom = (seed) => () => {
     seed = (seed + 0x6d2b79f5) | 0;
@@ -158,6 +162,50 @@ beforeEach(() => {
     world.queue = [];
     world.stored.clear();
     ledger._resetReservations();
+});
+
+describe('a stack a goal reserves whole', () => {
+    test('is left out of the queue and the goal is named', async () => {
+        const original = { ...dataManager };
+        const essences = { '/items/gobo_essence': 'Gobo Essence', '/items/twilight_essence': 'Twilight Essence' };
+        Object.assign(dataManager, {
+            getInitClientData: () => ({
+                actionDetailMap: {},
+                itemDetailMap: Object.fromEntries(
+                    Object.entries(essences).map(([hrid, name]) => [hrid, { name, isTradable: true }])
+                ),
+            }),
+            isItemLocked: () => false,
+            characterItems: Object.keys(essences).map((itemHrid) => ({
+                itemHrid,
+                enhancementLevel: 0,
+                count: 300,
+                itemLocationHrid: '/item_locations/inventory',
+            })),
+        });
+        try {
+            await ledger.loadReservations();
+            await ledger.reserve(
+                'goal:1',
+                Object.keys(essences).map((itemHrid) => ({ itemHrid, count: 500 })),
+                { label: 'Goal: Own Sinister Cape +10' }
+            );
+            bulkSell.selectedTabId = 'all';
+            await bulkSell._start();
+
+            expect(bulkSell.queue).toEqual([]);
+            expect(bulkSell.heldCount).toBe(600);
+            expect(bulkSell.statusDetail).toContain(
+                'Kept for your goal Sinister Cape +10: Gobo Essence, Twilight Essence'
+            );
+            expect(bulkSell.statusDetail).not.toContain('held back');
+        } finally {
+            bulkSell._stop('');
+            delete dataManager.isItemLocked;
+            delete dataManager.characterItems;
+            Object.assign(dataManager, original);
+        }
+    });
 });
 
 describe('random bags, queues and claims', () => {
