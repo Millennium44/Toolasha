@@ -1491,6 +1491,8 @@ class TradeLedgerStore {
         if (this._pulling) await withTimeout(this._adoptStoredBaselines(), MIGRATION_TIMEOUT_MS, undefined);
         if (this._held !== held) return;
         do {
+            // A pull that wrote and was never announced (applying it threw afterwards) is over once its hold is
+            if (this._pulling === 'landing' && !storage.isRestoreInProgress?.()) this._pulling = 'landed';
             landed = this._pulling === 'landed';
             whole = await withTimeout(this.load({ reread: true }), MIGRATION_TIMEOUT_MS, false);
             if (this._held !== held) return;

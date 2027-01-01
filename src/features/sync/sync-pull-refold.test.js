@@ -757,6 +757,21 @@ describe('the ledger on screen takes a pull without a reload', () => {
         expect(seen).toEqual([4]);
     });
 
+    test('a pull that writes and is never announced does not leave every later update re-reading', async () => {
+        await storage.beginRestore();
+        expect(isLivePullSafeKey(STORE, STATE_KEY)).toBe(true);
+        disk.set(DAY, [row(100, Date.now() - 5000, 4)]);
+        disk.set(STATE_KEY, { 100: baseline(4), 200: baseline(0) });
+        await storage.endRestore();
+
+        dm.listings = [wire(100, 6), wire(200, 0)];
+        emitListings();
+        await settled();
+
+        expect(store._pulling).toBeNull();
+        expect(qty(store.getRecords(), 100)).toBe(6);
+    });
+
     test('a live update between the pull landing and the re-read does not record the pulled fill again', async () => {
         afterThePullWrote(() => {
             dm.listings = [wire(100, 6), wire(200, 1)];
