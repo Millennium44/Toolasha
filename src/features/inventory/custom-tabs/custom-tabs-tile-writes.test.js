@@ -339,6 +339,20 @@ describe('a divided stack', () => {
         expect(count(real).dataset.toolashaCtCount).toBeUndefined();
     });
 
+    test('a drawn part is styled by the rules the game gives its own tiles', async () => {
+        const game = document.head.appendChild(document.createElement('style'));
+        game.textContent = '.Item_itemContainer__x1 .Item_item__x2 { width: 60px; } .Other__x { width: 9px; }';
+        const sheets = () => [...document.querySelectorAll('style')].map((each) => each.textContent);
+        const { ui } = await draw();
+        const own = sheets().filter((css) => /\.toolasha-ct-share \.Item_item__x2/.test(css));
+        expect(own).toHaveLength(1);
+        expect(own[0]).toContain('width: 60px');
+        expect(own[0]).not.toContain('Other__x');
+        ui.cleanup();
+        game.remove();
+        expect(sheets().some((css) => css.includes('.Item_item__x2'))).toBe(false);
+    });
+
     test('a press on the drawn part presses the game tile once, on the next task', async () => {
         vi.useFakeTimers();
         const { inv, real } = await draw();

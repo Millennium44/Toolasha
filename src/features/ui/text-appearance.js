@@ -196,9 +196,10 @@ const GAME_INHERITED_TEXT = moduleClass('Chat_chatChannel__');
 
 /**
  * Fixed layouts inside the scopes, pinned back to the original sizes. An item
- * tile has a fixed size and the item links in chat a fixed line height.
+ * tile has a fixed size and the item links in chat a fixed line height. The
+ * inventory tabs draw a tile of their own for a shared stack.
  */
-const GAME_FIXED_LAYOUTS = moduleClass('Item_itemContainer__');
+const GAME_FIXED_LAYOUTS = [...moduleClass('Item_itemContainer__'), '.toolasha-ct-share'];
 
 /** Game text that is monospace on purpose */
 const KEEP_GAME_FACE = `${KEEP_FACE_SELF}:not([class*="_itemKey__"])`;

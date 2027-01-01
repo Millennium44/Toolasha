@@ -1177,6 +1177,7 @@ export default class CustomTabsUI {
         this._unregisterHandlers = [];
         this._onItemsUpdated = null;
         this._styleEl = null;
+        this._shareStyleEl = null;
         this._unorgOpen = true;
         this._editorTabId = null;
         this._deleteConfirmId = null;
@@ -1493,6 +1494,8 @@ export default class CustomTabsUI {
         this._overflowMenu?.remove();
         this._overflowMenu = null;
         this._styleEl?.remove();
+        this._shareStyleEl?.remove();
+        this._shareStyleEl = null;
         document.querySelectorAll('.toolasha-ct-add-to-tab').forEach((el) => el.remove());
         document.querySelectorAll('.toolasha-ct-add-to-tab-panel').forEach((el) => el.remove());
         // The editor hangs off document.body, so `_clearLayout`'s sweep of the
@@ -4196,6 +4199,7 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
         const id = `${tab.id}|${bagKey}`;
         let el = this._shareEls.get(id);
         if (!el) {
+            this._styleShares();
             el = document.createElement('div');
             el.className = 'toolasha-ct-share';
             el.addEventListener('click', (event) => {
@@ -4215,6 +4219,37 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
         this._usedShareEls?.add(el);
         this._fillShare(el);
         return el;
+    }
+
+    /**
+     * The game styles a tile only inside its own container class, which a drawn part cannot wear without being counted
+     * as a tile. So the game's rules are given again under the part's own class.
+     */
+    _styleShares() {
+        if (this._shareStyleEl?.textContent) return;
+        const rules = [];
+        const collect = (list) => {
+            for (const rule of list) {
+                if (rule.cssRules?.length && rule.media) {
+                    const before = rules.length;
+                    collect(rule.cssRules);
+                    const inner = rules.splice(before);
+                    if (inner.length) rules.push(`@media ${rule.conditionText} { ${inner.join('\n')} }`);
+                } else if (/\.Item_itemContainer__/.test(rule.selectorText || '')) {
+                    rules.push(rule.cssText.replace(/\.Item_itemContainer__[\w-]+/g, '.toolasha-ct-share'));
+                }
+            }
+        };
+        for (const sheet of document.styleSheets) {
+            try {
+                collect(sheet.cssRules);
+            } catch {
+                // A sheet from another site cannot be read, and the game's are not
+            }
+        }
+        if (!rules.length) return;
+        this._shareStyleEl ??= document.head.appendChild(document.createElement('style'));
+        this._shareStyleEl.textContent = rules.join('\n');
     }
 
     /** Copy the game's tile into a drawn part, when what it shows has changed */
