@@ -39,6 +39,8 @@ vi.mock('../../utils/adoption-consent.js', () => ({
 
 function fakeDb(names) {
     const data = new Map(names.map((name) => [name, new Map()]));
+    /** Transactions not yet ended, by store, oldest first: one that writes runs alone, as in IndexedDB */
+    const lines = new Map(names.map((name) => [name, []]));
     const db = {
         objectStoreNames: Object.assign([...names], { contains: (name) => names.includes(name) }),
         version: 99,
@@ -47,89 +49,103 @@ function fakeDb(names) {
         transaction(wanted, mode = 'readonly') {
             const name = Array.isArray(wanted) ? wanted[0] : wanted;
             const backing = data.get(name);
-            const map = mode === 'readwrite' ? new Map(backing) : backing;
-            let aborted = false;
+            const line = lines.get(name);
+            const writes = mode === 'readwrite';
+            const queue = [];
+            let map = null;
+            let ended = false;
+            let finishing = false;
+            let busy = false;
             const txn = {
+                mode,
                 oncomplete: null,
                 onerror: null,
                 onabort: null,
                 error: null,
                 abort() {
-                    if (aborted) return;
-                    aborted = true;
-                    setTimeout(() => txn.onabort?.(), 0);
+                    if (!ended) end(true);
                 },
             };
-            let open = 0;
-            let scheduled = false;
-            const done = () => {
-                if (open === 0 && !scheduled) {
-                    scheduled = true;
-                    setTimeout(() => {
-                        if (aborted) return;
-                        if (open === 0) {
-                            if (mode === 'readwrite') {
-                                if (db.abortWrite === name) {
-                                    db.abortWrite = null;
-                                    txn.abort();
-                                    return;
-                                }
-                                backing.clear();
-                                for (const [key, value] of map) backing.set(key, value);
-                            }
-                            txn.oncomplete?.();
-                        } else scheduled = false;
-                    }, 0);
+            const ready = () =>
+                line.slice(0, line.indexOf(txn)).every((other) => !(writes || other.mode === 'readwrite'));
+            const end = (aborted) => {
+                ended = true;
+                if (writes && !aborted && map) {
+                    backing.clear();
+                    for (const [key, value] of map) backing.set(key, value);
                 }
+                line.splice(line.indexOf(txn), 1);
+                setTimeout(() => (aborted ? txn.onabort?.() : txn.oncomplete?.()), 0);
+                for (const other of [...line]) other.kick();
             };
+            txn.kick = () => {
+                if (ended || busy || !ready()) return;
+                map ||= writes ? new Map(backing) : backing;
+                busy = true;
+                setTimeout(() => {
+                    busy = false;
+                    if (ended) return;
+                    const job = queue.shift();
+                    if (job) {
+                        finishing = false;
+                        job();
+                        txn.kick();
+                    } else if (!finishing) {
+                        finishing = true;
+                        txn.kick();
+                    } else if (writes && db.abortWrite === name) {
+                        db.abortWrite = null;
+                        end(true);
+                    } else end(false);
+                }, 0);
+            };
+            line.push(txn);
             const req = (fn) => {
                 const r = { onsuccess: null, onerror: null, result: undefined, error: null };
-                open++;
-                setTimeout(() => {
-                    if (aborted) return;
+                queue.push(() => {
                     r.result = fn();
                     r.onsuccess?.({ target: r });
-                    open--;
-                    done();
-                }, 0);
+                });
+                txn.kick();
                 return r;
             };
             txn.objectStore = () => ({
                 get: (k) =>
                     req(() => {
-                        if (mode === 'readwrite' && db.failRead === k) {
+                        if (writes && db.failRead === k) {
                             db.failRead = null;
                             txn.abort();
                             return undefined;
                         }
                         return map.has(k) ? structuredClone(map.get(k)) : undefined;
                     }),
-                put: (v, k) =>
-                    req(() => {
-                        map.set(k, structuredClone(v));
+                put: (v, k) => {
+                    const copy = structuredClone(v);
+                    return req(() => {
+                        map.set(k, copy);
                         return k;
-                    }),
+                    });
+                },
                 delete: (k) =>
                     req(() => {
                         map.delete(k);
                     }),
                 getAllKeys: () => req(() => [...map.keys()]),
                 openCursor: () => {
-                    const entries = [...map.entries()];
                     const r = { onsuccess: null, onerror: null };
+                    let entries = null;
                     let at = 0;
                     const step = () => {
-                        open++;
-                        setTimeout(() => {
-                            const hit = at < entries.length;
-                            const result = hit
-                                ? { key: entries[at][0], value: structuredClone(entries[at][1]), continue: step }
-                                : null;
+                        queue.push(() => {
+                            entries ||= [...map.entries()];
+                            const result =
+                                at < entries.length
+                                    ? { key: entries[at][0], value: structuredClone(entries[at][1]), continue: step }
+                                    : null;
                             at += 1;
                             r.onsuccess?.({ target: { result } });
-                            open--;
-                            done();
-                        }, 0);
+                        });
+                        txn.kick();
                     };
                     step();
                     return r;
@@ -701,6 +717,8 @@ async function reopen() {
     storage.cleanupPendingWrites();
     storage._restorePendingKeys.clear();
     storage._restorePendingStores.clear();
+    storage._restoreDepth = 0;
+    storage._restoreInProgress = false;
     storage._closingForTeardown = false;
     storage.db = db;
     storage.available = true;
@@ -757,6 +775,41 @@ describe('the ledger on screen takes a pull without a reload', () => {
         emitListings();
         await settled();
         expect(qty(store.getRecords(), 100)).toBe(6);
+    });
+
+    test.each([
+        ['at its first read', 'tradeLedgerRecordsSplit_c1', [4]],
+        ['at the baselines', STATE_KEY, [4]],
+        ['at the baselines, three fills of one listing', STATE_KEY, [1, 2, 3]],
+    ])('a fill made during a pull is there once after a close inside the re-read, %s', async (_n, key, steps) => {
+        const read = storage.tryGet;
+        let filled = 0;
+        afterThePullWrote(() => {
+            for (const step of steps) {
+                filled += step;
+                dm.listings = [wire(100, filled), wire(200, 0)];
+                emitListings();
+            }
+            storage.tryGet = (k, ...rest) => (k === key ? new Promise(() => {}) : read.call(storage, k, ...rest));
+        });
+        await pull({ [DAY]: [row(200, Date.now() - 5000, 2)], [STATE_KEY]: { 100: baseline(0), 200: baseline(2) } });
+        await sleep(30);
+        storage.tryGet = read;
+        dm.listings = [wire(100, filled), wire(200, 2)];
+        await reopen();
+        await settled();
+
+        expect(qty(store.getRecords(), 100)).toBe(filled);
+        expect(qty(store.getRecords(), 200)).toBe(2);
+    });
+
+    test('a fill with no baseline record stored is let go once its row lands', async () => {
+        disk.delete(STATE_KEY);
+        dm.listings = [wire(100, 3), wire(200, 0)];
+        emitListings();
+        await vi.waitFor(() => expect(store._unsavedFills.size).toBe(0));
+        await settled();
+        expect(qty(disk.get(DAY), 100)).toBe(3);
     });
 
     /** Local fills, pulls of another device's fills, switches and page closes in a random order, against a model */

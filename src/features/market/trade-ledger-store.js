@@ -977,8 +977,8 @@ class TradeLedgerStore {
     /**
      * Write every held fill, each folded into its stored record as it lands.
      *
-     * The rows alone, in a transaction opened in this tick, so a page closing a moment later still lands them. Three
-     * things follow from writing only the rows and folding inside the write:
+     * In a transaction opened in this tick, so a page closing a moment later still lands them. Three
+     * things follow from writing only the new rows (and their baseline entries) and folding inside the write:
      *
      * - No read comes first, so one that fails cannot hold a fill back. That read guarded against a blind overwrite;
      *   a fold cannot be one, since it sees what is stored and adds to it. Only a failed write leaves a row held.
@@ -986,8 +986,8 @@ class TradeLedgerStore {
      *   there, and it stays up for all of that memory (`saveRecords`). A fill found after the restore is not
      *   pre-restore state and the fold takes nothing away. It cannot wait for the reload the latch asks for: a
      *   listing that ends in the meantime is gone from the next snapshot, so its row would never be found again.
-     * - Nothing new reaches disk: a row in a day record, as any build reads it, and past a latch on the baseline
-     *   record the entry that row accounts for, in the shape it always has (see {@link _writeFills}).
+     * - Nothing new reaches disk: a row in a day record, as any build reads it, and on the baseline record the
+     *   entry that row accounts for, in the shape it always has (see {@link _writeFills}).
      * @param {{force?: boolean}} [options] - `force` also writes rows whose earlier write has not answered, for page
      *   close
      * @returns {Promise<Array<void>>} Settles when every write in flight has answered; never rejects
@@ -1023,10 +1023,10 @@ class TradeLedgerStore {
      * of the record was worked out before this row existed. A sync pull folds it against what is stored as it lands,
      * but a backup restore's goes down whole, row or no row.
      *
-     * With the character's baseline record latched, {@link saveStates} is refused until the reload, and the next load
-     * would find this fill again from the old baseline. So its entry moves here, past the latch like the row and in
-     * the same transaction: both land or neither does, and it stays out of a restore that is still running, whose copy
-     * can take the row away. A latch on the day records alone changes nothing here, and `saveStates` does this job.
+     * The fill's baseline entry moves in the same transaction: both land or neither does. A page that closes with
+     * the row stored and the old baseline would record the fill again on the next load, and with the record latched
+     * {@link saveStates} is refused until the reload. It stays out of a restore that is still running, whose copy can
+     * take the row away.
      * @param {string} charId - Whose fills
      * @param {string} key - The record they go in
      * @param {Array<{row: Object, writing: boolean, singleKey: boolean, advance: Object}>} entries - The held rows
@@ -1041,7 +1041,7 @@ class TradeLedgerStore {
             [key]: (stored, rows) => (Array.isArray(stored) && Array.isArray(rows) ? mergeRecords(stored, rows) : rows),
         };
         const statesKey = charKey(STATE_BASE, charId);
-        if (!duringRestore && storage.isRestorePending?.(LEDGER_STORE, statesKey) === true) {
+        if (!duringRestore) {
             const advances = entries.map((entry) => entry.advance);
             batch[statesKey] = {};
             folds[statesKey] = (stored) => advanceStoredBaselines(stored, advances, storage.FOLD_DELETE);
@@ -1484,6 +1484,10 @@ class TradeLedgerStore {
         this._held = held;
         let landed;
         let whole;
+        // What waits is read against memory as it is if the page closes during the read below, so a pull's baselines
+        // are taken ahead of it. They are stored with their rows, so memory can hold them before it holds the rows.
+        if (this._pulling) await withTimeout(this._adoptStoredBaselines(), MIGRATION_TIMEOUT_MS, undefined);
+        if (this._held !== held) return;
         do {
             landed = this._pulling === 'landed';
             whole = await withTimeout(this.load({ reread: true }), MIGRATION_TIMEOUT_MS, false);
@@ -1492,6 +1496,19 @@ class TradeLedgerStore {
         } while (!landed && this._pulling === 'landed');
         if (landed && whole && this._pulling === 'landed') this._pulling = null;
         this._readHeld();
+    }
+
+    /**
+     * Fold the stored baselines into memory, and nothing else: one read, where {@link load} makes many.
+     * @returns {Promise<void>}
+     * @private
+     */
+    async _adoptStoredBaselines() {
+        const charId = ledgerCharId();
+        const started = this._generation;
+        const probe = await storage.tryGet(charKey(STATE_BASE, charId), LEDGER_STORE);
+        if (!probe?.found || this._generation !== started || ledgerCharId() !== charId) return;
+        this.states = mergeStates(probe.value, this.states);
     }
 
     /**
@@ -2521,6 +2538,8 @@ storage.onBeforeTeardown?.(() => {
 
 // A row written while the pull was running has to be written again now it has landed (see `_writeFills`)
 onSyncPullApplied(async () => {
+    // Ahead of the re-read, which is long: a page closed inside it must not leave a row without its baseline
+    tradeLedgerStore._retryUnsaved();
     await tradeLedgerStore._rereadAfterPull();
     tradeLedgerStore._retryUnsaved();
 });
