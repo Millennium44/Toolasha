@@ -114,7 +114,6 @@ import {
     routePinOf,
     routeTable,
     stepsBlock,
-    unclearCopy,
     writePin,
 } from '../../utils/equipment-savings-lock.js';
 import { upgradeLandingText } from '../../utils/upgrade-enhancement.js';
@@ -2664,7 +2663,7 @@ function costOf(
         return heldCopyPremium(Math.max(0, ...lower) / outputs, option.baseCost / outputs);
     };
     const made = lockedTo?.route === 'craft' && lockedTo.made !== undefined;
-    const lock = lockInForce(lockedTo, highestOwnedLevel(itemHrid, enhancementLevel - 1));
+    const lock = lockInForce(lockedTo, itemHrid, enhancementLevel);
     let craftMissed = false;
     const chooseCraft = (materials, requireAvailable = false) => {
         if (!materials) return null;
@@ -2947,7 +2946,9 @@ function costOf(
         unavailable: pinUnavailable,
         applies: rows.some((row) => row.id === standing && (allowMirror || pin !== 'mirror')),
         chosen,
-        copyHrid: lock?.route === 'craft' ? baseHridOf(itemHrid) : itemHrid,
+        itemHrid,
+        level: enhancementLevel,
+        baseHrid: baseHridOf(itemHrid),
         nameOf,
     });
     const held = Boolean(pin && chosen && !pinUnavailable);
@@ -3205,8 +3206,6 @@ function costTarget(key, target, coins, perDay) {
         craftMade: Boolean(craftMade),
         lock: lock || null,
         byHand: byHand || null,
-        // The level of a copy that arrived without proof the locked craft made it
-        unclear: unclearCopy(target),
         // The priced build whether or not it won, for the card to name or offer
         mirrorBuild: mirrorBuild || null,
         // The advisor's figure from when the card was added, shown beside the live one
@@ -4118,9 +4117,7 @@ function targetCard(target) {
     card.appendChild(perTarget);
 
     // A locked card walks its method step by step, its one button standing in for the route's own
-    const walking = Boolean(
-        target.pin && target.mode !== 'ladder' && (target.inForce || target.craftMade || target.unclear !== null)
-    );
+    const walking = Boolean(target.pin && target.mode !== 'ladder' && (target.inForce || target.craftMade));
     const routeButton = (build) => (walking ? null : build());
     const append = (node) => node && card.appendChild(node);
 

@@ -2093,8 +2093,7 @@ describe('routes that start from another copy', () => {
                     lockOwn();
                     own(TARGET, 3);
                     notMade();
-                    says('Not clear it was crafted this way', 'Next: enhance your +3');
-                    neverSays('Craft with your', 'Next: buy');
+                    says('Not clear it is this craft', 'Craft with your Plain Spear +10', 'Next: buy Shard');
                 },
             ],
             [
@@ -2115,6 +2114,7 @@ describe('routes that start from another copy', () => {
                     own(TARGET, 3);
                     lockOwn();
                     lose(3);
+                    changed();
                     drop(BASE);
                     own(TARGET, 2);
                     made();
@@ -2136,6 +2136,89 @@ describe('routes that start from another copy', () => {
                         changed();
                         expect(claimed()).toHaveLength(1);
                     }
+                },
+            ],
+            [
+                'a bought +4 lock keeps buying with a +5 already held',
+                () => {
+                    own(TARGET, 5);
+                    lockLower(false);
+                    says('Buy: Refined Spear +4 0/1');
+                    neverSays('Enhance your +5');
+                },
+            ],
+            [
+                'a spare enhanced is not a craft, even once the base is sold',
+                () => {
+                    own(TARGET, 2);
+                    lockOwn();
+                    game.inventory.find((item) => item.itemHrid === TARGET).enhancementLevel = 3;
+                    changed();
+                    neverSays('Not clear');
+                    says('Craft with your Plain Spear +10');
+                    drop(BASE);
+                    notMade();
+                    says('Not clear it is this craft');
+                },
+            ],
+            [
+                'a second card on a base still to buy does not see one by itself',
+                () => {
+                    game.prices[BASE + ':10'] = { ask: 100 * M, bid: 90 * M };
+                    watchTarget(TARGET, 6);
+                    for (const level of [6, 7]) setRoutePin(TARGET, level, 'craft', { owned: false, level: 10 });
+                    own(BASE, 10);
+                    changed();
+                    drop(BASE);
+                    own(TARGET, 2);
+                    changed();
+                    changed();
+                    const locks = savingsTargets().map((target) => target.lock);
+                    expect(locks.map((lock) => [lock.base, Boolean(lock.seen)]).sort()).toEqual([
+                        [0, false],
+                        [0, true],
+                    ]);
+                },
+            ],
+            [
+                'made, then the copy listed, names no copy it does not hold',
+                () => {
+                    lockOwn();
+                    drop(BASE);
+                    own(TARGET, 2);
+                    changed();
+                    game.inventory.find((item) => item.itemHrid === TARGET).itemLocationHrid =
+                        '/item_locations/market_listing';
+                    made();
+                    says('No Refined Spear you can enhance is in hand');
+                    neverSays('Enhance your +', '+0 or better');
+                },
+            ],
+            [
+                'made, with a higher locked copy in the bag, enhances the usable one',
+                () => {
+                    lockOwn();
+                    drop(BASE);
+                    own(TARGET, 2);
+                    changed();
+                    own(TARGET, 5);
+                    game.locked = new Set([`${TARGET}:5`]);
+                    says('Enhance your +2 to +7');
+                    neverSays('Unlock to start again');
+                    game.locked = null;
+                },
+            ],
+            [
+                'a crafted input held prints no negative zero',
+                () => {
+                    game.prices[BASE + ':10'] = { ask: 100 * M, bid: 90 * M };
+                    game.prices[RAW + ':0'] = { ask: 100_000, bid: 100_000 };
+                    game.skills.find((skill) => skill.skillHrid === '/skills/crafting').level = 100;
+                    row('craft').click();
+                    own(SHARD, 0, { count: 20 });
+                    own(BASE, 10);
+                    equipmentSavingsPanel.render();
+                    neverSays('-0');
                 },
             ],
             [
