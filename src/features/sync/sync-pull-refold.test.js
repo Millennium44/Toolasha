@@ -827,6 +827,23 @@ describe('the ledger on screen takes a pull without a reload', () => {
         expect(qty(store.getRecords(), 200)).toBe(2);
     });
 
+    test('a close inside the re-read reads what waited for a pulled listing against the pulled baseline', async () => {
+        const read = storage.tryGet;
+        afterThePullWrote(() => {
+            dm.listings = [wire(100, 0), wire(200, 5)];
+            emitListings();
+            storage.tryGet = (k, ...rest) =>
+                k === 'tradeLedgerRecordsSplit_c1' ? new Promise(() => {}) : read.call(storage, k, ...rest);
+        });
+        await pull({ [DAY]: [row(200, Date.now() - 5000, 2)], [STATE_KEY]: { 100: baseline(0), 200: baseline(2) } });
+        await sleep(30);
+        storage.tryGet = read;
+        await reopen();
+        await settled();
+
+        expect(qty(store.getRecords(), 200)).toBe(5);
+    });
+
     test('a fill with no baseline record stored is let go once its row lands', async () => {
         disk.delete(STATE_KEY);
         dm.listings = [wire(100, 3), wire(200, 0)];
