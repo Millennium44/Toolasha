@@ -6,6 +6,12 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Sync clears out trades recorded twice
+
+- Some trades sat in the sync copy twice, so a pull could ask for a reload again and again. Pulling another character's trades no longer asks for one.
+- Duplicates a finished order proves are also removed from the sync copy, once every device you sync with has run this version or newer for a week.
+- In rare cases, tidying the trade history when the game loads could remove a real trade. That is fixed.
+
 <!-- shipped in 3.111.0 -->
 
 ### Craft Planner
