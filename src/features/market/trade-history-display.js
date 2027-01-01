@@ -134,6 +134,7 @@ class TradeHistoryDisplay {
         this.isInitialized = false;
         this.needsPriceDataRetry = false; // Track if we need to retry due to missing price data
         this.unregisterSettingChange = null;
+        this.unregisterAdopted = null;
         // The wait for the history to be read, while there is one; see redrawWhenHistoryLoaded()
         this.historyWait = null;
         // The watch that picks the chip's form, while a chip that can stack is on screen
@@ -159,6 +160,10 @@ class TradeHistoryDisplay {
         this.setupObserver();
         this.setupItemWatch();
         this.setupSettingListener();
+        // A sync pull can change the prices on screen with no order-book push to follow
+        this.unregisterAdopted = tradeHistory.onAdopted?.(() => {
+            if (this.currentOrderBookData) this.drawFor(this.currentOrderBookData);
+        });
         this.isActive = true;
         // Switched on with an order book already open: nothing will push another until Refresh is pressed
         this.drawForOpenOrderBook();
@@ -699,6 +704,9 @@ class TradeHistoryDisplay {
                 this.unregisterSettingChange();
                 this.unregisterSettingChange = null;
             }
+
+            this.unregisterAdopted?.();
+            this.unregisterAdopted = null;
 
             if (this.unregisterObserver) {
                 this.unregisterObserver();

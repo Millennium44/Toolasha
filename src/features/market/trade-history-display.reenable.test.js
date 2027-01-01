@@ -10,7 +10,12 @@
 import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 
 const bus = vi.hoisted(() => ({ handlers: {}, last: null }));
-const historyState = vi.hoisted(() => ({ ready: true, initialize: null, prices: { buy: 584, sell: 600 } }));
+const historyState = vi.hoisted(() => ({
+    ready: true,
+    initialize: null,
+    prices: { buy: 584, sell: 600 },
+    adopted: new Set(),
+}));
 
 vi.mock('../../core/data-manager.js', () => ({
     default: {
@@ -43,6 +48,10 @@ vi.mock('./trade-history.js', () => ({
         getHistory: () => historyState.prices,
         isReady: () => historyState.ready,
         initialize: () => historyState.initialize(),
+        onAdopted: (callback) => {
+            historyState.adopted.add(callback);
+            return () => historyState.adopted.delete(callback);
+        },
     },
 }));
 
@@ -204,6 +213,15 @@ describe('a new push for the item already on screen', () => {
         historyState.prices.buy = 590;
         pushBook(bookAt(590, 580));
         expect(buySpan().textContent).toBe('Buy 590');
+    });
+
+    test('shows the price a sync pull brought, with no push, until it is switched off', () => {
+        historyState.prices = { buy: 571, sell: 600 };
+        historyState.adopted.forEach((callback) => callback());
+        expect(buySpan().textContent).toBe('Buy 571');
+
+        tradeHistoryDisplay.disable();
+        expect(historyState.adopted.size).toBe(0);
     });
 
     test('leaves the box alone when nothing it shows moved', () => {

@@ -173,6 +173,9 @@ export function mergeCappedHistory(local, incoming) {
     return pruneHistory(mergeHistory(local, incoming));
 }
 
+/** Told when a sync pull's prices are in memory; see {@link TradeHistory#onAdopted} */
+const adoptedListeners = new Set();
+
 /**
  * TradeHistory class manages personal buy/sell price tracking
  */
@@ -409,6 +412,17 @@ class TradeHistory {
         if (!this.isLoaded || this.characterId !== dataManager.getCurrentCharacterId()) return;
         if (!(written?.settings || []).includes(this.getStorageKey())) return;
         await this.loadHistory();
+        for (const callback of [...adoptedListeners]) callback();
+    }
+
+    /**
+     * Call back each time the prices of a sync pull have been read into memory, for a display already on screen.
+     * @param {() => void} callback - Called with nothing
+     * @returns {() => void} Stops calling
+     */
+    onAdopted(callback) {
+        adoptedListeners.add(callback);
+        return () => adoptedListeners.delete(callback);
     }
 
     /**
