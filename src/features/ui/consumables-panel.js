@@ -131,6 +131,7 @@ import {
 } from '../../utils/key-cost.js';
 import { partyLintWarnings } from '../../utils/party-lint.js';
 import { combatLevel } from '../../utils/combat-level.js';
+import { planShortfalls } from '../../utils/plan-shortfalls.js';
 import { registerCommand } from '../../utils/command-registry.js';
 import {
     resolveSupplyHrids,
@@ -3826,58 +3827,16 @@ class ConsumablesPanel {
         const unrated = shown.unrated;
         const sections = shown.sections;
 
-        const done = { added: [], raised: [], there: [], fewer: [], paused: [], unmade: [], failed: [] };
         this._planBusy = true;
         this._planNote = null;
+        let text;
         try {
-            for (const [itemHrid, count] of wanted) {
-                const result = await planner.planStock(itemHrid, count);
-                // The rest of the list is the character's who pressed
-                if (currentCharacterId() !== who) return;
-                const name = dataManager.getItemDetails?.(itemHrid)?.name || itemHrid.split('/').pop();
-                if (!result) done.failed.push(name);
-                else if (result.unmade) done.unmade.push(name);
-                else if (result.added) done.added.push(name);
-                else if (result.raised) done.raised.push(name);
-                else if (result.paused) done.paused.push(name);
-                else if (result.covers) done.there.push(name);
-                else done.fewer.push(name);
-            }
-        } catch (error) {
-            console.error('[ConsumablesPanel] Planning the shortfall failed:', error);
-            done.failed.push('the rest');
+            text = await planShortfalls(planner, wanted, who, { unrated, sections });
         } finally {
             this._planBusy = false;
         }
-
-        const parts = [];
-        // The planner is named once; later sentences point back to it
-        let named = false;
-        const place = () => {
-            const words = named ? 'there' : 'in the Craft Planner';
-            named = true;
-            return words;
-        };
-        if (done.added.length) {
-            parts.push(`Added ${done.added.length} to the Craft Planner.`);
-            named = true;
-        }
-        if (done.raised.length) parts.push(`Raised ${done.raised.length} ${place()}.`);
-        if (done.there.length) parts.push(`${done.there.length} already ${place()}.`);
-        if (done.fewer.length) {
-            parts.push(`Planned for fewer, so change the number there: ${done.fewer.join(', ')}.`);
-        }
-        if (done.paused.length) parts.push(`Paused ${place()}: ${done.paused.join(', ')}.`);
-        if (done.unmade.length) parts.push(`No recipe: ${done.unmade.join(', ')}.`);
-        if (done.failed.length) parts.push(`Not saved, press again: ${done.failed.join(', ')}.`);
-        if (!wanted.size) {
-            const nothing = unrated ? 'Nothing else is short.' : 'Nothing short.';
-            parts.push(sections ? nothing : 'Nothing here to plan yet.');
-        }
-        if (unrated) parts.push(`${unrated} left out: no use rate yet.`);
-        this._planNote = { who, tab, text: parts.join(' ') };
-        if ([done.added, done.raised, done.there, done.fewer, done.paused].some((list) => list.length))
-            planner.open(this._planNote.text);
+        if (text === null) return;
+        this._planNote = { who, tab, text };
         // The press's answer is shown even where a focused dropdown would hold a redraw back
         this._render({ force: true });
     }
