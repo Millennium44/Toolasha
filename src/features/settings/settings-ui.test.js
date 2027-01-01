@@ -154,6 +154,24 @@ const schema = {
             },
         },
     },
+    valuation: {
+        title: 'Valuation',
+        icon: '💰',
+        settings: {
+            profitCalc_ironCowValuation: {
+                id: 'profitCalc_ironCowValuation',
+                label: 'Iron Cow: value items at',
+                type: 'select',
+                default: 'market',
+                ironCowOnly: true,
+                options: [
+                    { value: 'market', label: 'Market price (ask / bid)' },
+                    { value: 'vendor', label: 'Vendor sell price' },
+                    { value: 'best', label: 'Better of vendor price and coinify' },
+                ],
+            },
+        },
+    },
     general: {
         title: 'General',
         icon: '⚙️',
@@ -3384,5 +3402,48 @@ describe('the settings panel watcher', () => {
             settingsUI.settingsPanelCallbacks = [];
             document.body.innerHTML = '';
         }
+    });
+});
+
+describe('the valuation question on turning Iron Cow Mode on', () => {
+    const ID = 'profitCalc_ironCowValuation';
+    const asked = () => mocks.choiceCalls.filter((call) => /valued/.test(call.title));
+    /** The stored value, whatever the map was seeded with */
+    const stored = () => mocks.settingsMap[ID]?.value;
+
+    beforeEach(() => {
+        mocks.settingsMap[ID] = { id: ID, value: 'market' };
+    });
+
+    test('a real Iron Cow is asked once, and the answer and the row follow', async () => {
+        mocks.gameMode = 'ironcow';
+        mocks.choiceAnswer = 'vendor';
+        drawPanel();
+
+        chip().click();
+        await settle();
+
+        expect(asked()).toHaveLength(1);
+        expect(asked()[0].focus).toBe('market');
+        expect(stored()).toBe('vendor');
+        expect(document.getElementById(ID).value).toBe('vendor');
+        expect(mocks.settingsMap.ironCow_enabled.isTrue).toBe(true);
+    });
+
+    test.each([
+        ['for a normal character', { gameMode: 'standard' }],
+        ['for a player already in the mode', { gameMode: 'ironcow', on: true, press: false }],
+        ['when the mode is pressed off', { gameMode: 'ironcow', on: true }],
+    ])('is not asked %s', async (_name, { gameMode, on = false, press = true }) => {
+        mocks.gameMode = gameMode;
+        mocks.settingsMap.ironCow_enabled.isTrue = on;
+        mocks.choiceAnswer = 'vendor';
+        drawPanel();
+
+        if (press) chip().click();
+        await settle();
+
+        expect(asked()).toHaveLength(0);
+        expect(stored()).toBe('market');
     });
 });

@@ -178,3 +178,23 @@ describe('askChoice checkboxes', () => {
         expect(await promise).toBe('go');
     });
 });
+
+describe('a choice already in force, and a caller that gives up', () => {
+    test('focuses the named choice, and aborting answers as a dismissal does', async () => {
+        const leaving = new AbortController();
+        const promise = askChoice({
+            title: 'Which?',
+            choices: [
+                { value: 'a', label: 'A' },
+                { value: 'b', label: 'B' },
+            ],
+            focus: 'b',
+            signal: leaving.signal,
+        });
+        expect(document.activeElement.textContent).toBe('B');
+
+        leaving.abort();
+        await expect(promise).resolves.toBeNull();
+        expect(document.body.children).toHaveLength(0);
+    });
+});
