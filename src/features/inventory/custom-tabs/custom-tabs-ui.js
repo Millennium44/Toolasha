@@ -17,7 +17,7 @@ import dataManager from '../../../core/data-manager.js';
 import storage from '../../../core/storage.js';
 import { serverNow } from '../../../core/server-clock.js';
 import inventorySort from '../inventory-sort.js';
-import { totalValueKey } from '../inventory-badge-mode.js';
+import { stackBadgeValueKey, totalValueKey } from '../inventory-badge-mode.js';
 import { summarizeTileValues, unpricedTitle, totalMark } from '../inventory-unpriced.js';
 import inventoryBadgeManager from '../inventory-badge-manager.js';
 // Lazy accessor: in production multi-bundle builds, the Market bundle can't statically import
@@ -405,15 +405,11 @@ export const PANEL_CSS = `
 
 /* A divided stack: the game's own text stays as it is and this tab's share is drawn over it */
 .toolasha-ct-active [data-toolasha-ct-count] {
-    visibility: hidden;
+    font-size: 0 !important;
 }
 .toolasha-ct-active [data-toolasha-ct-count]::after {
-    visibility: visible;
     content: attr(data-toolasha-ct-count);
-    position: absolute;
-    top: 0;
-    right: 0;
-    white-space: nowrap;
+    font-size: var(--toolasha-ct-count-size, 0.75rem);
 }
 .toolasha-ct-share {
     position: relative;
@@ -3392,6 +3388,8 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
     _refreshStaleHeaderTotals(invContainer) {
         const drawn = this._headerTotalsState;
         if (!this._isActive || !drawn || this._invContainer !== invContainer) return;
+        // A badge render may have added or rewritten a stack value
+        this._paintShares();
         const now = this._tileValueState(invContainer);
         const sameTiles =
             now.items === drawn.items &&
@@ -3406,7 +3404,6 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
             return;
         }
         this._headerTotalsState = now;
-        this._paintShares();
         for (const entry of this._headerTotals) {
             const moved = (tile) => changed.has(this._shareOrigin?.get(tile) ?? tile);
             if (now.side !== drawn.side || entry.tiles.some(moved)) this._drawHeaderTotal(entry);
@@ -4228,7 +4225,7 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
         for (const key of ['askValue', 'bidValue']) {
             if (scaled[key] !== undefined && el.dataset[key] !== scaled[key]) el.dataset[key] = scaled[key];
         }
-        const worth = parseFloat(scaled[`${inventorySort.currentMode}Value`]);
+        const worth = parseFloat(scaled[stackBadgeValueKey(inventorySort.currentMode)]);
         const signature = [real.innerHTML.length, this._tileKey(real), units, worth, real.textContent].join('|');
         if (el.dataset.signature === signature) return;
         el.dataset.signature = signature;
@@ -4293,13 +4290,17 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
             const count = tile.querySelector('[class*="Item_count"]');
             if (count) wanted.set(count, gameShortNumber(units));
             const price = tile.querySelector('.mwi-stack-price');
-            const value = parseFloat(tile.dataset[`${inventorySort.currentMode}Value`]);
+            const value = parseFloat(tile.dataset[stackBadgeValueKey(inventorySort.currentMode)]);
             if (price && value >= 0) wanted.set(price, formatKMB(Math.round((value * units) / share.total), 0));
         }
         for (const el of this._invContainer?.querySelectorAll('[data-toolasha-ct-count]') || []) {
             if (!wanted.has(el)) delete el.dataset.toolashaCtCount;
         }
         for (const [el, text] of wanted) {
+            // The size it has now, read before the cover takes it away
+            if (el.dataset.toolashaCtCount === undefined) {
+                el.style.setProperty('--toolasha-ct-count-size', getComputedStyle(el).fontSize || '0.75rem');
+            }
             if (el.dataset.toolashaCtCount !== text) el.dataset.toolashaCtCount = text;
         }
         for (const el of this._shareEls?.values() ?? []) this._fillShare(el);
