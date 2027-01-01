@@ -5289,12 +5289,18 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
         };
         showState();
 
-        group.addEventListener('change', () => {
-            const marks = markBoxes.filter((box) => box.checked).map((box) => box.value);
-            const before = this._config;
-            this._config = setTabFill(this._config, tabId, marks, picksBox.checked);
+        group.addEventListener('change', ({ target }) => {
+            // Only the pressed box, on the fill as it is now: a sync may have changed it since the boxes were drawn
             const held = marksOf(tabNow());
-            if (held.length !== marks.length) {
+            const others = held.filter((id) => id !== target.value);
+            const wanted = target === picksBox ? held : target.checked ? [...others, target.value] : others;
+            // Stored in the order of the boxes; a mark without one keeps its place after them
+            const boxed = markBoxes.map((box) => box.value);
+            const marks = [...boxed.filter((id) => wanted.includes(id)), ...wanted.filter((id) => !boxed.includes(id))];
+            const picks = target === picksBox ? target.checked : picksShown(tabNow());
+            const before = this._config;
+            this._config = setTabFill(this._config, tabId, marks, picks);
+            if (marksOf(tabNow()).length !== marks.length) {
                 showState();
                 note.textContent = refused;
                 return;

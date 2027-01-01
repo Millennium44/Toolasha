@@ -100,6 +100,7 @@ vi.mock('../../../utils/adoption-consent.js', () => ({
 
 const { default: CustomTabsUI } = await import('./custom-tabs-ui.js');
 const { setRules } = await import('./custom-tabs-rules.js');
+const { marksOf, picksShown } = await import('./custom-tabs-data.js');
 
 const SWORD = '/items/sword';
 const SHIELD = '/items/shield';
@@ -291,6 +292,29 @@ describe('the Fill with boxes of the editor', () => {
         press(0);
         expect(ticked()).toEqual([true, false, false]);
         expect(tab().items).toEqual([`${SWORD}+5`, SHIELD, HAT]);
+    });
+
+    test('a press changes its own box only, on the fill a pull brought in since the boxes were drawn', async () => {
+        setRules('char1', [
+            { id: 'craft', label: 'Craft', glyph: '', items: [] },
+            { id: 'alchemy', label: 'Alchemy', glyph: '', items: [] },
+        ]);
+        await start();
+        ui._config = { ...ui._config, tabs: [{ ...tab(), loadoutBindings: {} }] };
+        ui._openEditor('gear');
+        const at = Date.now() + 1000;
+        const pulled = structuredClone(ui._config);
+        const ruleMore = { at, also: ['from-elsewhere'], picks: true };
+        Object.assign(pulled.tabs[0], { updatedAt: at, rule: 'craft', ruleAt: at, ruleMore });
+        storageMock.storeFor('settings').set('char1_inventoryTabs_config', pulled);
+        await ui._adoptPulledConfig({ settings: ['char1_inventoryTabs_config'] });
+        expect(tab().rule).toBe('craft');
+
+        press(2);
+
+        expect(marksOf(tab())).toEqual(['craft', 'alchemy', 'from-elsewhere']);
+        expect(picksShown(tab())).toBe(true);
+        expect(ticked()).toEqual([true, true, true]);
     });
 
     test('keeps a mark that is not supplied now ticked', async () => {

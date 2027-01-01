@@ -50,6 +50,13 @@ function stampTree(tabs, floor) {
         const out = { ...tab, updatedAt: Number.isFinite(own) && own > floor ? own : floor };
         // The fill choice, or the lack of one, merges by its own date: the synced copy's would undo the restore
         out.ruleAt = out.updatedAt;
+        // `ruleMore` counts only at the tab's `ruleAt` (`ruleMoreOf`): what counted moves along, what an older
+        // build's later choice had retired stays retired
+        const more = tab.ruleMore;
+        if (more && typeof more === 'object') {
+            if (Number(more.at) === (Number(tab.ruleAt) || 0)) out.ruleMore = { ...more, at: out.ruleAt };
+            else if (Number(more.at) === out.ruleAt) delete out.ruleMore;
+        }
         if (Array.isArray(tab.children)) out.children = stampTree(tab.children, floor);
         return out;
     });

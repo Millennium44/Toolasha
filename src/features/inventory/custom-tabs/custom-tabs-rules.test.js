@@ -340,6 +340,17 @@ describe('a tab filled by several marks, and by picks beside them', () => {
         expect(saved).toMatchObject({ ...fields, items: [P] });
     });
 
+    test('a bound tab that got marks through a sync gives them up one at a time, and takes no new one', () => {
+        const config = { tabs: [tab({ rule: 'a', ...more(['b'], false), loadoutBindings: { Boss: [P] } })] };
+        const fill = (marksIds, picks) => {
+            const out = data.setTabFill(config, 't', marksIds, picks).tabs[0];
+            return [data.marksOf(out), data.picksShown(out)];
+        };
+        expect(fill(['a'], false)).toEqual([['a'], false]);
+        expect(fill(['a', 'b'], true)).toEqual([['a', 'b'], true]);
+        expect(fill(['a', 'b', 'c'], false)).toEqual([['a', 'b'], false]);
+    });
+
     test('two devices ticking different marks: the later ticks stand whole, and an older copy cannot strip them', () => {
         const merge = mergeForKey('settings', 'c1_inventoryTabs_config').merge;
         vi.useFakeTimers();
