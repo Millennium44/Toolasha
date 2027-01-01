@@ -11,7 +11,7 @@ const market = vi.hoisted(() => ({ loaded: true, fetching: null }));
 const pricing = vi.hoisted(() => ({ mode: 'conservative' }));
 vi.mock('../../core/config.js', () => ({
     default: {
-        getSetting: () => true,
+        getSetting: (key) => (key === 'ironCow_enabled' ? pricing.ironCow === true : true),
         getSettingValue: (key, fallback) => (key === 'profitCalc_pricingMode' ? pricing.mode : fallback),
         COLOR_TOOLTIP_INFO: '#abc',
     },
@@ -122,6 +122,22 @@ describe('consumable stats through the tooltip observer', () => {
     test('extractItemHrid resolves the name through game data', () => {
         expect(tooltipConsumables.extractItemHrid(itemTooltip('Cheese'))).toBe('/items/cheese');
         expect(tooltipConsumables.extractItemHrid(itemTooltip('Nothing'))).toBeNull();
+    });
+});
+
+describe('consumable cost under Iron Cow Mode', () => {
+    test('the figure is a value there, not a buying price', async () => {
+        const line = async () => {
+            const el = itemTooltip('Cheese');
+            observerState.handler(el);
+            await Promise.resolve();
+            return el.querySelector('.consumable-stats-injected').textContent;
+        };
+        pricing.ironCow = true;
+        expect(await line()).toMatch(/Value: 0\.5 per HP/);
+        expect(await line()).not.toMatch(/buy|Cost:/i);
+        pricing.ironCow = false;
+        expect(await line()).toContain('(buy)');
     });
 });
 

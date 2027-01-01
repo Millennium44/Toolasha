@@ -49,7 +49,7 @@ import {
 import { RETRANSMUTE_SETTING, canRetransmuteItem, retransmuteGoldRate } from '../../utils/retransmute-value.js';
 import { parseShorthandAmount } from '../../utils/number-parser.js';
 import { effectiveInventory } from '../../utils/inventory-reservations.js';
-import { isIronCowCharacter } from '../../utils/ironcow-valuation.js';
+import { cannotBuy } from '../../utils/ironcow-valuation.js';
 
 /** The setting `retransmuteGoldRate` reads (the Lookup's own gold rate); a change redraws an open section */
 const GOLD_RATE_SETTING = 'actionPanel_craftingPlanGoldPerHour';
@@ -143,7 +143,7 @@ export const PLAYER_RULES = Object.freeze({
     startMode: (hrid) => alchemyLookup.startModeOf?.(hrid) ?? null,
     retransmuteAllowed: () => config.getSetting(RETRANSMUTE_SETTING) !== false,
     keptAtBuyPrice: true,
-    valued: () => isIronCowCharacter(),
+    valued: () => cannotBuy(),
     heldOf: (hrid) => effectiveInventory(hrid, 0),
 });
 
@@ -683,8 +683,8 @@ export function createTransmuteSection({
     // ---- one table: every book with its prices (buy for a source and the target, resale for a drop), what to do
     // when it drops, and what it costs to make the target from it ----
     const rows = [
-        ...sources.map((s) => ({ hrid: s.hrid, role: 'buy', label: `${s.name} (buy)` })),
-        { hrid: targetHrid, role: 'buy', label: `${targetName} (buy)` },
+        ...sources.map((s) => ({ hrid: s.hrid, role: 'buy', label: `${s.name} (${isValued() ? 'value' : 'buy'})` })),
+        { hrid: targetHrid, role: 'buy', label: `${targetName} (${isValued() ? 'value' : 'buy'})` },
         ...sideHrids.map((hrid) => ({ hrid, role: 'sell', label: `${nameOf(hrid)} (sell)` })),
     ];
     const rowOf = (hrid, role) => rows.find((r) => r.hrid === hrid && r.role === role);
@@ -772,7 +772,7 @@ export function createTransmuteSection({
         const table = document.createElement('table');
         table.style.cssText = 'border-collapse: collapse; width: 100%; table-layout: auto;';
         table.innerHTML = `<thead><tr style="text-align: left; color: #999;">
-            <th style="${cellStyle}">${words.column}</th><th style="${cellStyle}">Buy</th><th style="${cellStyle}">Sell</th>
+            <th style="${cellStyle}">${words.column}</th><th style="${cellStyle}">${isValued() ? 'Value' : 'Buy'}</th><th style="${cellStyle}">Sell</th>
             <th style="${cellStyle}" title="What to do with it when it drops: Keep, Sell or Retransmute. This panel only.">Drop</th>
             <th style="${cellStyle}" title="What one ${esc(targetName)} costs you this way; a negative cost (green) is a gain">${words.net}</th>
         </tr></thead>`;
@@ -1608,7 +1608,7 @@ export function createTransmuteSection({
             lines.push(`<span style="color: #999;">${words.none}</span>`);
         }
         lines.push(
-            `<span style="color: #999;">${isValued() ? 'Market values (the Buy column)' : 'Buy prices'} follow your profit pricing mode; resale prices are taxed. Blank means no price known. Choices here are not saved.</span>`
+            `<span style="color: #999;">${isValued() ? 'Values (the Value column)' : 'Buy prices'} follow your profit pricing mode; resale prices are taxed. Blank means no price known. Choices here are not saved.</span>`
         );
         planBox.innerHTML = lines.map((l) => `<div>${l}</div>`).join('');
     }
@@ -1715,7 +1715,7 @@ export function createTransmuteSection({
         const headline = isValued()
             ? verdict.transmuteBetter
                 ? `Transmuting ${esc(source.name)} is worth <strong>${formatKMB(perBook)}</strong> more ${words.per} than its market value (${formatKMB(total)} total for ${numberFormatter(wanted)})`
-                : `Its market value is higher by <strong>${formatKMB(perBook)}</strong> ${words.per} (${formatKMB(total)} total for ${numberFormatter(wanted)})`
+                : `Its value is higher by <strong>${formatKMB(perBook)}</strong> ${words.per} (${formatKMB(total)} total for ${numberFormatter(wanted)})`
             : verdict.transmuteBetter
               ? `Transmuting ${esc(source.name)} saves <strong>${formatKMB(perBook)}</strong> ${words.per} (${formatKMB(total)} total for ${numberFormatter(wanted)})`
               : `Buying is cheaper by <strong>${formatKMB(perBook)}</strong> ${words.per} (${formatKMB(total)} total for ${numberFormatter(wanted)})`;
@@ -1729,7 +1729,7 @@ export function createTransmuteSection({
             ? ` <span style="font-size: 0.9em;">(on coins alone: ${
                   coins.savingPerBook > 0
                       ? `transmuting saves ${formatKMB(Math.round(coins.savingPerBook))} ${words.per}`
-                      : `${isValued() ? 'its market value is higher' : 'buying is cheaper'} by ${formatKMB(Math.round(-coins.savingPerBook))} ${words.per}`
+                      : `${isValued() ? 'its value is higher' : 'buying is cheaper'} by ${formatKMB(Math.round(-coins.savingPerBook))} ${words.per}`
               })</span>`
             : '';
         return {

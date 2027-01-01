@@ -1241,3 +1241,21 @@ describe('time for an order of whole actions', () => {
         expect(text(section)).toContain('Time: ~1m 40s for 1 book, worth ~10.0K at your gold rate');
     });
 });
+
+describe('under Iron Cow Mode', () => {
+    test('the price column and the verdict speak of value, not buying', () => {
+        const real = config.getSetting.bind(config);
+        const spy = vi.spyOn(config, 'getSetting').mockImplementation((key, fallback) => {
+            return key === 'ironCow_enabled' ? true : real(key, fallback);
+        });
+        // A book cheaper than any transmute, so the verdict is the one that used to say "buying"
+        game.buy[FRENZY] = 1;
+        const section = mount(10);
+        const heads = [...section.element.querySelectorAll('.bt-table th')].map((th) => th.textContent);
+        expect(heads).toContain('Value');
+        expect(heads).not.toContain('Buy');
+        expect(section.element.textContent).toContain('value is higher');
+        expect(section.element.textContent).not.toMatch(/market value is higher|[Bb]uying|Buy column/);
+        spy.mockRestore();
+    });
+});
