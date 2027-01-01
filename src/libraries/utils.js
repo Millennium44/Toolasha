@@ -113,6 +113,8 @@ import * as liquidityCap from '../utils/liquidity-cap.js';
 // Shop entries grouped by item, shared by token valuation and the Craft & Enhance window.
 // Needs a matching utilsExternalGlobals entry in rollup.config.js.
 import * as shopIndex from '../utils/shop-index.js';
+// The tooltip's V key for the volume cap, shared with the market bundle's tooltip
+import * as volumeCapKey from '../utils/volume-cap-key.js';
 // The Task Shop's gold per token, shared by enhancing input pricing (utils), the task
 // profit figures and the token tooltips. Needs a matching utilsExternalGlobals entry.
 import * as taskShopValue from '../utils/task-shop-value.js';
@@ -335,6 +337,7 @@ toolashaRoot.Utils = {
     scrollBuffValues,
     toast,
     liquidityCap,
+    volumeCapKey,
     shopIndex,
     taskShopValue,
     upgradeEnhancement,

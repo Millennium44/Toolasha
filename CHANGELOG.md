@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### V switches the volume cap on item tooltips
+
+- Press V on an item tooltip to drop the buying cap from profit rates, press again to drop the selling cap too, and once more for both back. It stays as you left it, like P.
+
 ### A custom tab for the gear your loadouts use
 
 - A tab's Fill with list has a new mark, In loadouts. It holds the copies your saved loadouts need, and spare copies go to your other tabs. A tab you already added loadouts to can use it too.

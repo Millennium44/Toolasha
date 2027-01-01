@@ -63,6 +63,16 @@ function resetRunawayCanary() {
 const REGEX_ENHANCEMENT_LEVEL = /\+(\d+)$/;
 const REGEX_ITEM_LINK = /\/items\/(.+?)(?:\/|$)/;
 const REGEX_SPRITE_NAME = /#(.+)$/;
+/** What Toolasha injects into a tooltip. Its icons (a catalyst, a tea) never name the tooltip's item */
+const INJECTED_SELECTOR = '[class*="-injected"], [class*="mwi-"], [class*="toolasha"]';
+
+/** The popper's matches that are the game's own, not inside anything injected into it */
+function gameOwn(popper, selector) {
+    return [...popper.querySelectorAll(selector)].filter((node) => {
+        const injected = node.closest(INJECTED_SELECTOR);
+        return !injected || injected === popper || !popper.contains(injected);
+    });
+}
 
 /**
  * @typedef {Object} TooltipInfo
@@ -76,7 +86,7 @@ const REGEX_SPRITE_NAME = /#(.+)$/;
  * @property {Element|null} collectionContent - The `div[class*="Collection_tooltipContent"]`, when present
  * @property {Element|null} collectionNameEl - The `div[class*="Collection_name"]` of a collection tooltip
  * @property {Element|null} abilityTooltip - The `Ability_abilityTooltip` content of an ability tooltip
- * @property {string|null} itemHrid - From an item link or sprite reference in the popper, when it carries one
+ * @property {string|null} itemHrid - From the game's own item link or sprite in the popper, when it carries one
  * @property {'loadout'|undefined} [levelSource] - 'loadout' when `enhancementLevel` came from the hovered
  *   Loadouts-panel slot because the name carried no "+N"
  * @property {Element|undefined} [hoverTarget] - The element the pointer last entered, outside the popper, when
@@ -142,13 +152,13 @@ function classifyTooltip(element) {
 
     // An item link or sprite reference names the item outright; the hover
     // tracking features (alt-click, sell queue) read it before the name
-    const itemLink = element.querySelector('a[href*="/items/"]');
+    const itemLink = gameOwn(element, 'a[href*="/items/"]')[0];
     const linkMatch = itemLink?.getAttribute('href')?.match(REGEX_ITEM_LINK);
     if (linkMatch) {
         info.itemHrid = `/items/${linkMatch[1]}`;
     } else {
         // Many item icons carry only `xlink:href`
-        const spriteRef = [...element.querySelectorAll('use')]
+        const spriteRef = gameOwn(element, 'use')
             .map((use) => use.getAttribute('href') || use.getAttribute('xlink:href') || '')
             .find((ref) => ref.includes('items_sprite'));
         const spriteMatch = spriteRef?.match(REGEX_SPRITE_NAME);

@@ -2987,7 +2987,19 @@ export const settingsGroups = {
                 help:
                     'Bounds profit/hr figures (alchemy Best Items and Lookup, marketplace sort, item tooltips, action ' +
                     'bar, pinned actions, all-zones combat) by how fast outputs (in Alchemy, inputs too) trade; capped ' +
-                    'figures are marked. Needs Market price history data. Never on Iron Cow. Off shows raw rates.',
+                    'figures are marked. Needs price history. Never on Iron Cow. V on a tooltip cycles it.',
+            },
+            profitCalc_liquidityCapBuying: {
+                id: 'profitCalc_liquidityCapBuying',
+                needsPrices: true,
+                requires: 'profitCalc_liquidityCap',
+                label: 'Profit: Also cap rates by what you can buy',
+                type: 'checkbox',
+                default: true,
+                help:
+                    'Holds a rate to how fast its inputs, catalyst and teas can be bought (marked buy-capped, shop ' +
+                    'top-ups included). Off leaves the selling cap only. Press V on an item tooltip with a profit line ' +
+                    'to cycle: both, selling only, off.',
             },
             profitCalc_liquidityShare: {
                 id: 'profitCalc_liquidityShare',
