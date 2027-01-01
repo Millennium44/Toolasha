@@ -25,6 +25,10 @@ When an order was marked expired by mistake, syncing could bring back an older n
 - A tab's Fill with list has a tick box for each mark and one for Items I pick, so one tab can show, say, alchemy items, what alchemy made, and items you chose. An item that fits twice shows once.
 - Tabs you already have stay as they are. Update all your devices together: an older version shows only the first mark, and its Bulk Sell does not keep back your picks in such a tab.
 
+### Ability book tooltips say how many books to the next level
+
+The XP to Next line on an ability book now also gives the number of books that takes, such as "12,487 (25 books)".
+
 <!-- shipped in 3.111.0 -->
 
 ### Craft Planner
