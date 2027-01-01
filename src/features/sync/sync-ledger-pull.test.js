@@ -783,6 +783,39 @@ describe('an upload and the rows the gist proves doubled', () => {
         });
     });
 
+    describe('days the same upload drops below a cap floor do not count', () => {
+        const dayOne = fill(5, T(10), { quantity: 4 });
+        const whole = fill(5, T(40), { quantity: 10 });
+        const trim = { ...whole, quantity: 6, trimmed: true };
+        const floorDay = bucketOf(whole);
+        const floor = { [`tradeLedgerRecFloor_alt456_${floorDay}`]: { floor: floorDay } };
+        const log = { [LOG]: [logRow(5, 10)] };
+
+        test.each([
+            ['a stale device, the floor in the gist', [dayOne, trim], {}, [whole], floor],
+            ['the floor on this device, the old day in the gist', [trim], floor, [dayOne, whole], {}],
+            [
+                'an older floor beside it',
+                [dayOne, trim],
+                { 'tradeLedgerRecFloor_alt456_2026-01-01': { floor: '2026-01-01' } },
+                [whole],
+                floor,
+            ],
+        ])('%s: the newer fill stays whole', (_name, mineRows, mineToo, gistRows, gistToo) => {
+            const mine = { ...daysOf(mineRows), ...mineToo };
+            const gist = { ...daysOf(gistRows), ...gistToo, ...log };
+            const merged = upload(mine, gist, { cleanGist: true });
+            expect(merged[dayKey(whole.t)]).toContainEqual(whole);
+            expect(merged).not.toHaveProperty(dayKey(dayOne.t));
+            expect(addsToRemote(everything(mine), everything(merged), { cleanGist: true })).toBe(false);
+        });
+
+        test('a fill only this device holds is sent although the dropped day fills the count', () => {
+            const gist = { ...daysOf([{ ...dayOne, quantity: 10 }]), [dayKey(whole.t)]: [], ...floor, ...log };
+            expect(rowsIn(upload(daysOf([whole]), gist))).toEqual([whole]);
+        });
+    });
+
     test('instant orders without a listing id are never judged, equal or not', () => {
         const rows = [T(10), T(10, 1), T(10, 2)].map((t) => fill(undefined, t));
         const gist = { ...daysOf(rows), [LOG]: [logRow(5, 4)] };
@@ -891,10 +924,18 @@ describe('an upload and the rows the gist proves doubled', () => {
                 return { ...daysOf(rows), [LOG]: log[int(3)] };
             });
             let gist = { ...daysOf([...real, ...again].filter(() => int(3) > 0)), [LOG]: [logRow(5, final)] };
+            // One case in three, a side past the cap dropped its older days; the others still hold them
+            const floorDay = !old && round % 3 === 0 ? bucketOf(real.at(-1)) : '';
+            if (floorDay) {
+                const capped = [gist, ...devices][int(devices.length + 1)];
+                for (const key of Object.keys(daysOf(rowsIn(capped))))
+                    if (key.slice(-10) < floorDay) delete capped[key];
+                capped[`tradeLedgerRecFloor_alt456_${floorDay}`] = { floor: floorDay };
+            }
             let late = 0;
             for (let turn = 0; turn < 8; turn += 1) {
                 for (const [index, mine] of devices.entries()) {
-                    const gone = rowsIn(gist);
+                    let gone = rowsIn(gist);
                     if (old && index === 0) {
                         const next = { ...gist };
                         for (const [key, rows] of Object.entries(daysOf(rowsIn(mine)))) {
@@ -907,6 +948,10 @@ describe('an upload and the rows the gist proves doubled', () => {
                     const options = { cleanGist: !old };
                     if (!addsToRemote(everything(mine), everything(gist), options)) continue;
                     gist = upload(mine, gist, options);
+                    // The floor itself takes the days below it out
+                    if (Object.hasOwn(gist, `tradeLedgerRecFloor_alt456_${floorDay}`)) {
+                        gone = gone.filter((row) => bucketOf(row) >= floorDay);
+                    }
                     late += turn > 3 ? 1 : 0;
                     cuts += rowsIn(gist).length < gone.length ? 1 : 0;
                     const [had, has] = [unitsOf(gone), unitsOf(rowsIn(gist))];

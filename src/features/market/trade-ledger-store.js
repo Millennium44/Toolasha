@@ -46,6 +46,7 @@ import {
     mergeForKey,
     registerSyncMerge,
     registerSyncRetention,
+    retentionDrops,
     onSyncPullApplied,
 } from '../../utils/sync-merge-registry.js';
 import { readScoped } from '../../utils/character-key.js';
@@ -575,6 +576,10 @@ function rowsPastFinal(unsorted, final) {
  * those alone: rows it would cut must not be sent, or the two would upload for ever. Where this device knows a count
  * that contradicts them and its records cannot carry it, it therefore cuts nothing and, with `cleaning`, adds nothing
  * either; its next load moves the count into the archive, which does travel.
+ *
+ * Only what the upload will still hold is judged. Once the days are folded it drops every day below the highest cap
+ * floor of either side: a row there, often only on a device that has not been open since, must not stand in for a
+ * newer one, or the newer one is cut for it and then it goes too.
  * @param {{sides: [Object, Object], cleanGist?: boolean}} context - The upload's fold context: this device's keys in
  *   the store, then the gist's
  * @param {string} charId - Whose rows
@@ -582,12 +587,21 @@ function rowsPastFinal(unsorted, final) {
  *   to it, by {@link fillKey}
  */
 function doubledRows(context, charId) {
-    const [mine, theirs] = context.sides.map((side) => side || {});
+    const inPlay = context.sides.flatMap((side) => Object.keys(side || {}));
+    const dropped = retentionDrops(LEDGER_STORE, inPlay);
+    const [mine, theirs] = context.sides.map((side) =>
+        Object.fromEntries(Object.entries(side || {}).filter(([key]) => !dropped.has(key)))
+    );
     const byListing = new Map();
     const seen = new Set();
+    const cut = new Set();
+    const hold = new Set();
     for (const side of [theirs, mine]) {
         for (const [key, value] of Object.entries(side)) {
             if (!key.startsWith(`${RECORD_PREFIX}_${charId}_`) || !Array.isArray(value)) continue;
+            // The fold of this day could reach the record cap and lose its oldest rows: nothing is certain to stay
+            const other = side === mine ? theirs[key] : mine[key];
+            if (value.length + (other?.length ?? 0) > LEDGER_RECORD_CAP) return { cut, hold };
             for (const row of value) {
                 if (!row?.itemHrid || !Number.isFinite(row.listingId) || seen.has(fillKey(row))) continue;
                 seen.add(fillKey(row));
@@ -597,8 +611,6 @@ function doubledRows(context, charId) {
         }
     }
     for (const [id, rows] of byListing) if (rows.length < 2) byListing.delete(id);
-    const cut = new Set();
-    const hold = new Set();
     if (byListing.size === 0) return { cut, hold };
 
     const isEvidence = (key) =>
