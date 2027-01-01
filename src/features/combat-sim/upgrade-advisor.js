@@ -5655,7 +5655,10 @@ export function lowerStartRoutes({ itemHrid, level, worn = [], keep = false, loc
     const lockedQuote = () => {
         if (!lock) return null;
         const listed = services.listed || services.buy;
-        const at = { ...services, listed: (hrid, atLevel) => (atLevel === lock.level ? listed(hrid, atLevel) : null) };
+        // `unheld` buys nothing, so a level nobody is selling is still costed: any price does, and is taken off again
+        const priceAt = (hrid, atLevel) =>
+            atLevel === lock.level ? listed(hrid, atLevel) || (lock.unheld ? 1 : null) : null;
+        const at = { ...services, listed: priceAt };
         const lowerLock = lock.route === 'lower';
         const routes = lowerLock
             ? lowerCopyRoutes(context, at)
@@ -5670,8 +5673,7 @@ export function lowerStartRoutes({ itemHrid, level, worn = [], keep = false, loc
         if (lock.unheld) {
             const bought = routes.find((route) => route.baseAcquisition === 'buy' && levelOf(route) === lock.level);
             if (!bought) return null;
-            const quote = lowerQuote(bought, byHand(bought, shopping([bought])));
-            return { ...quote, owned: true, gross: bought.finish, copy: null };
+            return { ...lowerQuote(bought, null), owned: true, gross: bought.finish, copy: null, floor: null };
         }
         if (!match && !lock.owned) {
             const from = lock.crafted ? 'craft' : 'buy';

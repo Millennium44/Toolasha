@@ -2568,6 +2568,69 @@ describe('routes that start from another copy', () => {
             ],
         ])('%s', (_label, run) => run());
 
+        test.each([
+            [
+                'made',
+                () => {
+                    own(TARGET, 5);
+                    lockOwn();
+                    drop(BASE);
+                    own(TARGET, 2);
+                    changed();
+                },
+            ],
+            [
+                'bought',
+                () => {
+                    own(TARGET, 5);
+                    lockLower(false);
+                    own(TARGET, 4);
+                    changed();
+                    attempt(4, 2);
+                },
+            ],
+        ])('a %s copy is what the card is counted along at every level, beside a better one', (_label, start) => {
+            start();
+            let at = 2;
+            for (const level of [1, 0, 1]) {
+                attempt(at, level);
+                at = level;
+                says(`Enhance your +${level} to +7`);
+                expect(watch()).toMatchObject({ inForce: true });
+                neverSays('meanwhile', 'cannot be priced');
+            }
+        });
+
+        test.each([
+            ['listed at the locked level', true],
+            ['with nobody selling that level', false],
+        ])('an untold copy is costed as enhancing only, %s', (_label, priced) => {
+            own(TARGET, 0, { count: 3 });
+            lockLower(true);
+            if (!priced) delete game.prices[TARGET + ':4'];
+            game.inventory = game.inventory.filter((item) => item.itemHrid !== TARGET || item.enhancementLevel !== 4);
+            game.actionOpens = [];
+            reload();
+            expect(watch()).toMatchObject({ inForce: true });
+            expect(watch().cost).toBeLessThan(60 * M);
+            neverSays('meanwhile');
+            next().click();
+            expect(game.actionOpens).toEqual(['/actions/enhancing/enhance']);
+        });
+
+        test('after a reload a copy held before the craft is not taken for the made one', () => {
+            own(TARGET, 2);
+            lockOwn();
+            drop(BASE);
+            game.inventory.find((item) => item.itemHrid === TARGET).count = 2;
+            changed();
+            const spare = game.inventory.find((item) => item.itemHrid === TARGET);
+            spare.count = 1;
+            own(TARGET, 3);
+            reload();
+            says('Enhance your +3 to +7');
+        });
+
         test('a route row keeps the keyboard across a redraw, and the answered lock is a copy', () => {
             lockOwn();
             row('ownCraft').focus();

@@ -284,7 +284,8 @@ export function observeLocks(targets, baseHridOf) {
         const { made } = craftEvidence(target, baseHrid);
         if (made === null) continue;
         lock.made = made;
-        // Followed from where it landed
+        // Followed from where it landed: what is held now is what it is told apart from
+        lock.had = levelCounts(target.itemHrid);
         ownCopy(lock, target.itemHrid, target.enhancementLevel);
         changed = true;
         for (const other of crafts) {

@@ -2699,7 +2699,8 @@ function costOf(
             ...extra,
         });
     // The routes that start from another copy: their outlay is the upgrade tables' own, and the trade-in this card's
-    const wanted = lock ? { route: lock.route, owned: lock.owned, level: lock.level, crafted: lock.crafted } : null;
+    const { route: way, owned, level, crafted, unheld } = lock || {};
+    const wanted = lock ? { route: way, owned, level, crafted, unheld } : null;
     const start = { ...lowerStartsOf(itemHrid, enhancementLevel, worn, noSell, wanted) };
     const addStart = (id, quote, extra) => {
         const copy = quote.copy && { itemHrid: quote.copy.itemHrid, level: quote.copy.level };
