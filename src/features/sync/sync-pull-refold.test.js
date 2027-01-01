@@ -814,19 +814,24 @@ describe('the ledger on screen takes a pull without a reload', () => {
         expect(qty(store.getRecords(), 200)).toBe(1);
     });
 
-    test('a re-read that fails is tried again before the next live update is compared', async () => {
+    test.each([
+        ['made before the re-read failed', true],
+        ['made while the re-read keeps failing', false],
+    ])('pulled baselines that cannot be read: a fill %s waits for them and is there once', async (_n, early) => {
         const read = storage.tryGet;
+        const fill = () => {
+            dm.listings = [wire(100, 6), wire(200, 0)];
+            emitListings();
+        };
         afterThePullWrote(() => {
+            if (early) fill();
             storage.tryGet = async () => null;
         });
         await pull({ [DAY]: [row(100, Date.now() - 5000, 4)], [STATE_KEY]: { 100: baseline(4) } });
-        await vi.waitFor(() => expect(store._held).toBeNull());
         await sleep(30);
-        storage.tryGet = read;
+        if (!early) fill();
         expect(qty(store.getRecords(), 100)).toBe(0);
-
-        dm.listings = [wire(100, 6), wire(200, 0)];
-        emitListings();
+        storage.tryGet = read;
         await settled();
         expect(qty(store.getRecords(), 100)).toBe(6);
     });

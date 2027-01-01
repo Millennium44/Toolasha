@@ -127,6 +127,10 @@ const STATE_BASE = 'tradeLedgerState';
  */
 export const MIGRATION_TIMEOUT_MS = 15000;
 
+/** How long until baselines a pull wrote are read again after a read that failed; doubles up to the longest */
+const PULL_RETRY_MS = 250;
+const PULL_RETRY_MAX_MS = 30000;
+
 /**
  * Resolve to `fallback` if `promise` has not settled within `timeoutMs`.
  *
@@ -938,7 +942,7 @@ class TradeLedgerStore {
 
     /**
      * Read the ledger again once a pull that wrote it is announced, rows and baselines together. Live updates wait
-     * meanwhile. A read that fails leaves the mark, and the next live update tries again before it is compared.
+     * meanwhile. Baselines that cannot be read are tried again, and what waits is not compared before they are in.
      * @returns {Promise<void>}
      * @private
      */
@@ -1466,7 +1470,8 @@ class TradeLedgerStore {
      * A page that logs in again kept its baselines from before the connection dropped. Another tab may have had
      * the game meanwhile and recorded fills; compared with the old baselines the login shows those fills a second
      * time. Live updates that arrive during the read wait behind the login, in order. A read that fails or hangs
-     * leaves memory as it was, and the login is read against that. A ledger turned off, a character switch or the
+     * leaves memory as it was, and the login is read against that, unless a sync pull has just written: then the
+     * read is tried again until the pulled baselines are in. A ledger turned off, a character switch or the
      * page closing meanwhile does not wait: see {@link _readHeld}.
      * @param {() => void} readLogin - Reads the login's listings
      * @returns {Promise<void>}
@@ -1486,6 +1491,8 @@ class TradeLedgerStore {
         this._held = held;
         let landed;
         let whole;
+        let current;
+        let wait = PULL_RETRY_MS;
         // What waits is read against memory as it is if the page closes during the read below, so a pull's baselines
         // are taken ahead of it. They are stored with their rows, so memory can hold them before it holds the rows.
         if (this._pulling) await withTimeout(this._adoptStoredBaselines(), MIGRATION_TIMEOUT_MS, undefined);
@@ -1496,8 +1503,21 @@ class TradeLedgerStore {
             landed = this._pulling === 'landed';
             whole = await withTimeout(this.load({ reread: true }), MIGRATION_TIMEOUT_MS, false);
             if (this._held !== held) return;
+            // What waits is never read against the baselines from before a pull that has landed: that records the
+            // fills it brought a second time, and nothing cuts them while the listing is open
+            current =
+                whole ||
+                this._pulling !== 'landed' ||
+                (await withTimeout(this._adoptStoredBaselines(), MIGRATION_TIMEOUT_MS, false));
+            if (this._held !== held) return;
+            if (!current) {
+                const delay = wait;
+                await new Promise((resolve) => setTimeout(resolve, delay));
+                if (this._held !== held) return;
+                wait = Math.min(wait * 2, PULL_RETRY_MAX_MS);
+            }
             // A pull announced during that read may have landed between its rows and its baselines: read again
-        } while (!landed && this._pulling === 'landed');
+        } while (!current || (!landed && this._pulling === 'landed'));
         const pulled = landed && whole && this._pulling === 'landed';
         if (pulled) this._pulling = null;
         this._readHeld();
@@ -1506,15 +1526,16 @@ class TradeLedgerStore {
 
     /**
      * Fold the stored baselines into memory, and nothing else: one read, where {@link load} makes many.
-     * @returns {Promise<void>}
+     * @returns {Promise<boolean>} Whether memory now holds what is stored; false when it could not be read
      * @private
      */
     async _adoptStoredBaselines() {
         const charId = ledgerCharId();
         const started = this._generation;
         const probe = await storage.tryGet(charKey(STATE_BASE, charId), LEDGER_STORE);
-        if (!probe?.found || this._generation !== started || ledgerCharId() !== charId) return;
-        this.states = mergeStates(probe.value, this.states);
+        if (!probe || this._generation !== started || ledgerCharId() !== charId) return false;
+        if (probe.found) this.states = mergeStates(probe.value, this.states);
+        return true;
     }
 
     /**
