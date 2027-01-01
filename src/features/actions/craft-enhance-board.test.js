@@ -191,6 +191,8 @@ vi.mock('./craft-enhance.js', () => ({
 }));
 
 const { default: board, OPEN_BUTTON_CLASS } = await import('./craft-enhance-board.js');
+// Registered at import: held before any test clears the listeners
+const onIronCowMode = state.listeners.get('ironCow_enabled');
 const { registeredCommands } = await import('../../utils/command-registry.js');
 const { navigateToAction } = await import('../../utils/item-navigation.js');
 
@@ -2616,5 +2618,21 @@ describe('by dungeon', () => {
         state.ironCow = true;
         board.initialize();
         expect(board.suggestionsFor('/items/chimerical_token').status).toBe('off');
+    });
+});
+
+describe('Iron Cow Mode toggled mid-session', () => {
+    test('takes the open window away, and gives it back when it goes off', () => {
+        openBoard();
+        state.ironCow = true;
+        onIronCowMode();
+        expect(board.initialized).toBe(false);
+        expect(state.destroyed).toBeGreaterThan(0);
+        board.open();
+        expect(board.panel).toBeNull();
+
+        state.ironCow = false;
+        onIronCowMode();
+        expect(board.initialized).toBe(true);
     });
 });
