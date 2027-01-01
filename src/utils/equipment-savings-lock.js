@@ -130,10 +130,15 @@ export function writePin(target, route, from, baseHrid) {
  *   steps stay, and nothing is recorded.
  * `had` follows the copies down when there are fewer in all, so a spare sold earlier does not hide a later craft.
  *
- * A lower copy once in hand (`ownCopy`) is followed from one update to the next: its level one short and another one
- * up is that copy, enhanced or failed; one short with nothing up and none left there is gone.
+ * The copy a lock has in hand (`ownCopy`): the one locked, the bought one (`got`) or the crafted one (`made`).
+ * - Bought: more copies at the locked level or above, listed ones included, than `had` held there. Nothing else counts.
+ * - Followed from one update to the next: its level one short and another up is that copy, enhanced or failed. One
+ *   short with nothing up, or only listed copies left at its level, is gone: no other copy stands in for it.
+ * - Not followed yet (reload, reconnect, character switch): its level at the lock if still filled, else the one level
+ *   gained since. Neither: which copy is not known, until one move shows it. Gone only when no usable copy below the
+ *   target is held.
  *
- * Both are kept beside the stored lock, never written: an enhancing run writes nothing.
+ * What is seen is kept beside the stored lock, never written: an enhancing run writes nothing.
  */
 /** What has been seen since a lock was read, by the lock object: `had` moved down, and the followed copy */
 const ratchets = new WeakMap();
@@ -162,31 +167,52 @@ function gains(lock, itemHrid) {
 const baseCount = (lock, baseHrid) => copiesHeld(baseHrid, lock.enhance ? null : lock.level, true);
 
 /**
- * The level now of the lower copy a lock is run on: the one locked, or the one since bought. Asked on every update, and
- * asking twice of one inventory answers the same.
+ * The copy a lock has in hand, by the rules above. Asking twice of one inventory answers the same.
  * @param {Object|null} lock - As stored
  * @param {string} itemHrid - The piece
- * @returns {number|null|undefined} Null when it is gone, undefined when none has been in hand
+ * @param {number} target - The level wanted
+ * @returns {number|'unclear'|null|undefined} Its level; null when gone; undefined when none has been in hand
  */
-function ownCopy(lock, itemHrid) {
-    if (lock?.route !== 'lower' || !(lock.owned || lock.got !== undefined)) return undefined;
+function ownCopy(lock, itemHrid, target) {
+    const inHand = lock?.route === 'lower' ? lock.owned || lock.got !== undefined : lock?.made !== undefined;
+    if (!lock || !inHand) return undefined;
+    const from = lock.made ?? lock.got ?? lock.level;
+    // An inventory not loaded says nothing
+    if (!dataManager.getInventory?.()?.length) return from;
     const now = levelCounts(itemHrid);
-    const state = followed.get(lock) || { seen: lock.had || {}, at: lock.got ?? lock.level, gone: false };
-    const { seen, at } = state;
-    const up = Object.keys(now)
-        .map(Number)
-        .filter((level) => now[level] > (seen[level] || 0));
-    if (state.gone) {
+    let state = followed.get(lock);
+    const seen = state ? state.seen : lock.had || {};
+    const levels = Object.keys({ ...seen, ...now }).map(Number);
+    const up = levels.filter((level) => (now[level] || 0) > (seen[level] || 0));
+    const short = (level) => (now[level] || 0) < (seen[level] || 0);
+    if (!state) {
+        const gained = up.filter((level) => level < target);
+        const at = now[from] && !short(from) ? from : gained.length === 1 ? gained[0] : now[from] ? from : null;
+        state = { at, gone: false };
+    } else if (state.at === null) {
+        if (up.length === 1 && levels.some(short)) state.at = up[0];
+    } else if (state.gone) {
         // Back where it was
-        state.gone = !up.includes(at);
-    } else if ((now[at] || 0) < (seen[at] || 0)) {
+        state.gone = !up.includes(state.at);
+    } else if (short(state.at)) {
         if (up.length) state.at = Math.max(...up);
-        else state.gone = !now[at];
+        else state.gone = !now[state.at];
     }
     state.seen = now;
     followed.set(lock, state);
-    // A copy never seen at all (locked, then lost before this page) is gone too
-    return state.gone || !now[state.at] ? null : state.at;
+    if (state.at === null) return bestUsable(itemHrid, target) === null ? null : 'unclear';
+    return state.gone || !copiesHeld(itemHrid, state.at) ? null : state.at;
+}
+
+/**
+ * Whether a locked card has steps to show: its method is in force, or a copy of its own is there to enhance.
+ * @param {Object} target - A costed target
+ * @returns {boolean}
+ */
+export function walks(target) {
+    if (target.inForce || target.craftMade) return true;
+    const copy = ownCopy(target.lock, target.itemHrid, target.enhancementLevel);
+    return copy !== undefined && copy !== null;
 }
 
 /** The level a locked craft is seen to have landed on (`made`), or one that is only `unclear` */
@@ -220,16 +246,24 @@ export function observeLocks(targets, baseHridOf) {
     for (const target of locked) {
         const { lock } = target;
         if (lock.route === 'lower') {
-            ownCopy(lock, target.itemHrid);
-            // Once, when the copy to buy arrives: from then on it is followed like one locked in hand
-            const { arrived, levels, now } = gains(lock, target.itemHrid);
-            const bought = levels.filter((level) => level >= lock.level);
-            if (lock.owned || lock.got !== undefined || !arrived || !bought.length) continue;
-            lock.got = Math.min(...bought);
+            ownCopy(lock, target.itemHrid, target.enhancementLevel);
+            if (lock.owned || lock.got !== undefined) continue;
+            // Once, when the copy to buy arrives
+            const now = levelCounts(target.itemHrid);
+            const above = (counts) =>
+                total(Object.fromEntries(Object.entries(counts).filter(([level]) => Number(level) >= lock.level)));
+            if (above(now) <= above(lock.had)) continue;
+            lock.got = Math.min(
+                ...Object.keys(now)
+                    .map(Number)
+                    .filter((level) => level >= lock.level && now[level] > (lock.had[level] || 0))
+            );
             lock.had = now;
+            ownCopy(lock, target.itemHrid, target.enhancementLevel);
             changed = true;
             continue;
         }
+        if (lock.made !== undefined) ownCopy(lock, target.itemHrid, target.enhancementLevel);
         const { now, had, more } = gains(lock, target.itemHrid);
         if (total(now) < total(had)) ratchets.set(lock, now);
         // A claimed copy that has since gone is no longer counted against the next arrival
@@ -250,6 +284,8 @@ export function observeLocks(targets, baseHridOf) {
         const { made } = craftEvidence(target, baseHrid);
         if (made === null) continue;
         lock.made = made;
+        // Followed from where it landed
+        ownCopy(lock, target.itemHrid, target.enhancementLevel);
         changed = true;
         for (const other of crafts) {
             if (other === target || other.itemHrid !== target.itemHrid || other.lock.made !== undefined) continue;
@@ -322,7 +358,7 @@ export function lockedRow(rows, lock, { quote, add, enhancing, ownsBase, fromLev
         row = rows.find((entry) => same(entry, level, quote.owned, quote.crafted)) || add(quote);
     }
     // An enhancing piece's own run from the held copy is the Enhance row
-    if (!row && lock.route === 'lower' && enhancing && ownsBase && fromLevel >= lock.level) {
+    if (!row && lock.route === 'lower' && enhancing && ownsBase && fromLevel === lock.level) {
         row = rows.find((entry) => entry.id === 'enhance');
     }
     // A craft the recipe itself makes has no quote of its own: the row is the recipe's, filtered already
@@ -640,8 +676,12 @@ function methodSteps(target, context) {
         return button;
     };
     const market = (hrid, level) => opener(`Next: buy ${name(hrid, level)}`, () => navigateToMarketplace(hrid, level));
+    // `exact`: the button opens one copy, so the upgrade table's by-hand guard has nothing to guard
     const enhancing = (hrid, level) =>
-        opener(`Next: enhance your +${level}`, (button) => openEnhancingOn(button, hrid, level));
+        Object.assign(
+            opener(`Next: enhance your +${level}`, (button) => openEnhancingOn(button, hrid, level)),
+            { exact: true }
+        );
     const craftAction = (actionHrid, label) =>
         opener(`Next: craft ${label}`, (button) => {
             if (!navigateToAction(actionHrid)) button.textContent = 'Could not open the craft';
@@ -674,19 +714,22 @@ function methodSteps(target, context) {
         buyStep(purchases([ownLine(hrid, level, 1, fresh)]), () => market(hrid, level));
     const label = (row) => `Next: buy ${name(row.itemHrid, row.level)}`;
 
-    if (target.craftMade) {
-        step('Craft: made', true);
-        const from = bestUsable(itemHrid, enhancementLevel);
-        if (from === null) {
-            step(`No ${nameOf(itemHrid)} you can enhance is in hand. Put it back, or unlock to start again.`, false);
-        } else step(`Enhance your +${from} to +${enhancementLevel}`, false, enhancing(itemHrid, from));
-        return steps;
-    }
-    // Failing and succeeding only move the copy: nothing is to be bought again
-    const copy = ownCopy(target.lock, itemHrid);
-    if (copy !== undefined && copy !== null) {
-        if (!target.lock.owned) step(`Buy: ${name(itemHrid, target.lock.level)} 1/1`, true);
-        step(`Enhance your +${copy} to +${enhancementLevel}`, false, enhancing(itemHrid, copy));
+    // A copy in hand: failing and succeeding only move it, and nothing is to be bought or crafted again
+    const copy = ownCopy(target.lock, itemHrid, enhancementLevel);
+    if (copy !== undefined) {
+        if (target.craftMade) step('Craft: made', true);
+        else if (!target.lock.owned) step(`Buy: ${name(itemHrid, target.lock.level)} 1/1`, true);
+        if (copy === null) step('That copy is gone (sold or listed). Unlock to start again.', false);
+        else if (copy === 'unclear') {
+            const any = opener('Next: open Enhancing', (button) => {
+                if (!navigateToAction('/actions/enhancing/enhance')) {
+                    button.textContent = 'By hand: pick your copy in Enhancing';
+                }
+            });
+            step(`Enhance your copy to +${enhancementLevel}`, false, Object.assign(any, { exact: true }));
+        } else if (dataManager.isItemFavorite?.(itemHrid, copy) || dataManager.isItemLocked?.(itemHrid, copy)) {
+            step(`Enhance your +${copy} to +${enhancementLevel} (Favorite or Locked: unmark it first)`, false);
+        } else step(`Enhance your +${copy} to +${enhancementLevel}`, false, enhancing(itemHrid, copy));
         return steps;
     }
     if (route === 'buy') {
@@ -747,7 +790,7 @@ function methodSteps(target, context) {
         if (target.start?.landing?.finish > 0) step(`Enhance it to +${enhancementLevel}`, false);
     } else if (route === 'lower' && target.start) {
         const { fromLevel, owned } = target.start;
-        // A bought lock whose copy had arrived would be in force as owned
+        // A bought lock whose copy had arrived would have it in hand
         if (!owned) single(itemHrid, fromLevel, target.lock?.route === 'lower');
         const got = owned || steps[0]?.done;
         step(
@@ -793,7 +836,7 @@ export function stepsBlock(target, context) {
     });
     const current = steps.find((step) => !step.done);
     // A method only the player's hand can follow gets no button: one would open another method's shopping
-    if (target.byHand) line(`By hand: ${target.byHand}`, ROW_COLORS.accent);
+    if (target.byHand && !current?.next?.exact) line(`By hand: ${target.byHand}`, ROW_COLORS.accent);
     else if (current?.next) wrap.appendChild(current.next());
     else if (current?.waiting) {
         // What can be done meanwhile, else why there is no button
@@ -805,21 +848,20 @@ export function stepsBlock(target, context) {
 }
 
 /**
- * The lock a card is costed with. A craft seen made leaves the enhancing of it, on the best usable copy, and a bought
- * lower copy is run on the one bought once it has arrived.
+ * The lock a card is costed with: once a copy is in hand (bought, crafted or locked), the enhancing of that copy.
  * @param {Object|null} lock - As stored
  * @param {string} itemHrid - The piece
  * @param {number} target - The level wanted
- * @returns {Object|null} Null for a made craft with no copy to enhance
+ * @returns {Object|null} With `gone` when the copy is (null for a crafted one), `unheld` when which one it is is not
+ *   known: it is then costed from the lock's level, with nothing to buy
  */
 export function lockInForce(lock, itemHrid, target) {
-    if (lock?.route === 'craft' && lock.made !== undefined) {
-        const level = bestUsable(itemHrid, target);
-        return level === null ? null : { route: 'lower', owned: true, level };
-    }
-    const copy = ownCopy(lock, itemHrid);
+    const copy = ownCopy(lock, itemHrid, target);
     if (copy === undefined) return lock;
-    return { ...lock, owned: true, level: copy ?? lock.got ?? lock.level };
+    const held = { route: 'lower', owned: true };
+    if (copy === null) return lock.made !== undefined ? null : { ...held, level: -1, gone: true };
+    if (copy === 'unclear') return { ...held, level: lock.made ?? lock.level, unheld: true };
+    return { ...held, level: copy };
 }
 
 /**
@@ -844,16 +886,17 @@ export function lockNote(context) {
 
 /** The part of {@link lockNote} about the pin itself */
 function pinNote({ pin, stored, lock, missed, unavailable, applies, chosen, itemHrid, baseHrid, nameOf }) {
-    if (stored?.made !== undefined && !lock) {
-        return `No copy to enhance is in hand. Counted along ${chosen?.label || 'no route'} meanwhile.`;
-    }
-    const copyHrid = lock?.route === 'craft' ? baseHrid : itemHrid;
     const label = lockLabel(pin, stored);
     const meanwhile = ` Counted along ${chosen?.label || 'no route'} meanwhile.`;
+    if (lock?.gone || (stored?.made !== undefined && !lock)) {
+        return `${label} is locked but that copy is gone (sold or listed).${meanwhile} Unlock to start again.`;
+    }
+    if (lock?.unheld) return `Not clear which copy is yours after the reload.${missed ? meanwhile : ''}`;
+    const copyHrid = lock?.route === 'craft' ? baseHrid : itemHrid;
     if (missed) {
         const why =
             lock.owned && !copiesHeld(copyHrid, lock.level)
-                ? `needs your ${nameOf(copyHrid)} +${lock.level}${lock.route === 'lower' ? ' or better' : ''}, which you no longer have`
+                ? `needs your ${nameOf(copyHrid)} +${lock.level}, which you no longer have`
                 : 'cannot be priced right now';
         return `${label} is locked but ${why}.${meanwhile}`;
     }

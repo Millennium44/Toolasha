@@ -5666,9 +5666,12 @@ export function lowerStartRoutes({ itemHrid, level, worn = [], keep = false, loc
         const owned = routes.filter((route) => route.baseAcquisition === 'owned');
         // A lower copy still to be bought is not one already held
         let match = lowerLock && !lock.owned ? undefined : owned.find((route) => levelOf(route) === lock.level);
-        // A copy enhanced since is still the one the lower route is run on. A copy below the locked level is another
-        if (!match && lowerLock && lock.owned) {
-            match = owned.filter((route) => levelOf(route) > lock.level).sort((a, b) => levelOf(b) - levelOf(a))[0];
+        // A copy in hand but not told apart: enhancing it from the locked level, with nothing to buy
+        if (lock.unheld) {
+            const bought = routes.find((route) => route.baseAcquisition === 'buy' && levelOf(route) === lock.level);
+            if (!bought) return null;
+            const quote = lowerQuote(bought, byHand(bought, shopping([bought])));
+            return { ...quote, owned: true, gross: bought.finish, copy: null };
         }
         if (!match && !lock.owned) {
             const from = lock.crafted ? 'craft' : 'buy';

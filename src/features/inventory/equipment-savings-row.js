@@ -114,6 +114,7 @@ import {
     routePinOf,
     routeTable,
     stepsBlock,
+    walks,
     writePin,
 } from '../../utils/equipment-savings-lock.js';
 import { upgradeLandingText } from '../../utils/upgrade-enhancement.js';
@@ -4117,7 +4118,7 @@ function targetCard(target) {
     card.appendChild(perTarget);
 
     // A locked card walks its method step by step, its one button standing in for the route's own
-    const walking = Boolean(target.pin && target.mode !== 'ladder' && (target.inForce || target.craftMade));
+    const walking = Boolean(target.pin && target.mode !== 'ladder' && walks(target));
     const routeButton = (build) => (walking ? null : build());
     const append = (node) => node && card.appendChild(node);
 

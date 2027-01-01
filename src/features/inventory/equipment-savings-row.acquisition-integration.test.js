@@ -1997,6 +1997,8 @@ describe('routes that start from another copy', () => {
             game.prices[TARGET + ':4'] = { ask: 60 * M, bid: 50 * M };
             if (owned) own(TARGET, 4);
             setRoutePin(TARGET, 7, 'lower', { owned, level: 4 });
+            // A press is seen at once
+            changed();
         };
         const lose = (level) =>
             (game.inventory = game.inventory.filter(
@@ -2027,7 +2029,7 @@ describe('routes that start from another copy', () => {
                     own(TARGET, 1);
                     lockLower(true);
                     lose(4);
-                    says('needs your Refined Spear +4 or better, which you no longer have');
+                    says('that copy is gone (sold or listed)');
                     expect(steps()).toBeNull();
                 },
             ],
@@ -2210,7 +2212,7 @@ describe('routes that start from another copy', () => {
                     game.inventory.find((item) => item.itemHrid === TARGET).itemLocationHrid =
                         '/item_locations/market_listing';
                     made();
-                    says('No Refined Spear you can enhance is in hand', 'Counted along Craft');
+                    says('that copy is gone', 'Counted along Craft');
                     neverSays('Enhance your +', '+0 or better');
                 },
             ],
@@ -2388,7 +2390,7 @@ describe('routes that start from another copy', () => {
             lose(4);
             changed();
             attempt(1, 2);
-            says('which you no longer have');
+            says('that copy is gone');
             neverSays('Enhance your +2');
         });
 
@@ -2397,7 +2399,7 @@ describe('routes that start from another copy', () => {
             lockLower(true);
             attempt(4, 3);
             attempt(3, null);
-            says('which you no longer have');
+            says('that copy is gone');
         });
 
         test('a base enhanced first still records the craft and goes on to enhance', () => {
@@ -2470,6 +2472,101 @@ describe('routes that start from another copy', () => {
             neverSays('Next: buy');
             expect(steps().textContent).toContain(shown);
         });
+
+        // A reload reads the record into new lock objects, so nothing followed is left
+        const reload = () => {
+            const lock = stored().lock;
+            setRoutePin(TARGET, 7, stored().route, structuredClone(lock));
+            equipmentSavingsPanel.render();
+        };
+
+        test.each([
+            [
+                'a spare enhanced up to the bought level has arrived, whatever else was used',
+                () => {
+                    own(TARGET, 3);
+                    own(TARGET, 2);
+                    lockLower(false);
+                    lose(2);
+                    lose(3);
+                    own(TARGET, 4);
+                    changed();
+                    equipmentSavingsPanel.render();
+                    says('Enhance your +4 to +7');
+                    neverSays('Next: buy');
+                },
+            ],
+            [
+                'the enhance button stays at +5 and above',
+                () => {
+                    lockLower(true);
+                    for (const [from, to] of [
+                        [4, 5],
+                        [5, 6],
+                    ]) {
+                        attempt(from, to);
+                        says(`Next: enhance your +${to}`);
+                    }
+                },
+            ],
+            [
+                'a reload that cannot tell the copy neither buys again nor calls it gone',
+                () => {
+                    own(TARGET, 0, { count: 3 });
+                    lockLower(true);
+                    game.inventory = game.inventory.filter(
+                        (item) => item.itemHrid !== TARGET || item.enhancementLevel !== 4
+                    );
+                    reload();
+                    says('Enhance your copy to +7', 'Not clear which copy is yours after the reload');
+                    neverSays('gone', 'Next: buy', 'Buy +4 0/1');
+                    const spare = game.inventory.find((item) => item.itemHrid === TARGET);
+                    spare.count = 2;
+                    attempt(-1, 1);
+                    says('Enhance your +1 to +7');
+                },
+            ],
+            [
+                'a followed copy listed beside a better one is not replaced by it',
+                () => {
+                    own(TARGET, 6);
+                    lockLower(true);
+                    game.inventory.find(
+                        (item) => item.itemHrid === TARGET && item.enhancementLevel === 4
+                    ).itemLocationHrid = '/item_locations/market_listing';
+                    changed();
+                    equipmentSavingsPanel.render();
+                    says('that copy is gone', 'Unlock');
+                    neverSays('Enhance your +6', 'Your +6, enhance is locked');
+                    expect(watch().inForce).toBe(false);
+                },
+            ],
+            [
+                'a followed copy sold beside a better one is not replaced by it',
+                () => {
+                    own(TARGET, 6);
+                    lockLower(true);
+                    attempt(4, null);
+                    says('that copy is gone');
+                    neverSays('Enhance your +6');
+                },
+            ],
+            [
+                'a made craft follows the copy that landed, not a better one held before',
+                () => {
+                    own(TARGET, 5);
+                    lockOwn();
+                    drop(BASE);
+                    own(TARGET, 2);
+                    changed();
+                    equipmentSavingsPanel.render();
+                    says('Enhance your +2 to +7');
+                    attempt(2, 1);
+                    says('Enhance your +1 to +7');
+                    neverSays('Enhance your +5');
+                },
+            ],
+        ])('%s', (_label, run) => run());
 
         test('a route row keeps the keyboard across a redraw, and the answered lock is a copy', () => {
             lockOwn();
