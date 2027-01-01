@@ -38,7 +38,7 @@ vi.mock('../settings/custom-price-overrides.js', () => ({
     getCustomPriceVersion: () => 0,
     getCustomPrice: () => null,
 }));
-vi.mock('../../utils/ironcow-valuation.js', () => ({ isIronCowCharacter: () => false }));
+vi.mock('../../utils/ironcow-valuation.js', () => ({ cannotBuy: () => false }));
 vi.mock('../../utils/inventory-reservations.js', () => ({ reservedElsewhere: () => 0 }));
 
 const { buildMoves } = await import('./build-moves.js');

@@ -62,6 +62,7 @@ import {
 } from '../../utils/combat-level.js';
 import { capProfitRate } from '../../utils/liquidity-cap.js';
 import { getItemPriceInfo } from '../../utils/market-data.js';
+import { cannotBuy } from '../../utils/ironcow-valuation.js';
 import { buildGameDataPayload } from './combat-sim-adapter.js';
 import { runSimulation } from './combat-sim-runner.js';
 import { MIN_HOURS, stageFights, stageKey, stageRates } from './route-stage-rates.js';
@@ -301,8 +302,9 @@ function shopCost(itemHrid) {
 function charmCost(state, { itemHrid, enhancementLevel = 0 }, detail) {
     const shop = enhancementLevel === 0 ? shopCost(itemHrid) : null;
     if (shop > 0) return shop;
-    // Without a market an Iron Cow has the shop alone
-    if (String(state.gameMode || '').includes('ironcow') || detail.isTradable !== true) return null;
+    // Without a market an Iron Cow, or Iron Cow Mode, has the shop alone
+    const noMarket = cannotBuy() || String(state.gameMode || '').includes('ironcow');
+    if (noMarket || detail.isTradable !== true) return null;
     const quote = getItemPriceInfo(itemHrid, { context: 'profit', side: 'buy', enhancementLevel });
     return quote.price > 0 && !quote.estimated ? quote.price : null;
 }

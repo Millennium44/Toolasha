@@ -7,6 +7,7 @@
 import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
 import storage from '../../core/storage.js';
+import { cannotBuy } from '../../utils/ironcow-valuation.js';
 import { runInBackground } from '../../utils/background-work.js';
 import { resolveLoadoutTalismans, talismanIdsAfterLoadout, toSimTalismans } from '../../utils/talisman-bonuses.js';
 import { resolveBeltHrid } from '../../utils/talisman-belt-aliases.js';
@@ -8306,7 +8307,7 @@ class LabSimUI {
                         <button id="mwi-labsim-verify-combo" style="${btnStyle} margin-left:8px;"
                             title="Runs the whole run again with every pick installed at once — each loadout wearing all of the picks that apply to it, and the better one where two picks share a slot. Upgrades that fix the same failing room overlap, and the total above counts that room twice.">Verify together</button>
                         ${
-                            planPurchases(plan.picks).length
+                            planPurchases(plan.picks).length && !cannotBuy()
                                 ? `<button id="mwi-labsim-budget-market" style="${btnStyle} margin-left:4px;"
                             title="Opens the marketplace with one tab per purchase in this plan, so the whole list is one trip.">Open all in marketplace</button>`
                                 : ''
@@ -10184,7 +10185,7 @@ class LabSimUI {
         sharedStyles.redraw = redrawAll;
         if (!checked) html += this._renderAllFightsLevelSection(levelSorted, sharedStyles);
         if (!checked) html += this._renderAllFightsTokenSection(tokenResults, sharedStyles);
-        container.innerHTML = html;
+        container.innerHTML = (combatSimUI.upgradeCostNoteHtml?.() ?? '') + html;
         this._registerViewRedraw(checked ? 'checked-combat' : 'combat', container, redrawAll);
         this._wireLabCards(container);
         if (checked) this._wireCheckedHeading('combat', container);
@@ -11679,7 +11680,7 @@ class LabSimUI {
             if (tokenResults.length > 0) html += asCards ? renderTokenCards() : renderTokenTable();
             if (communityResults.length > 0) html += asCards ? renderCommunityCards() : renderCommunityTable();
             if (goldResults.length > 0) html += asCards ? renderGoldCards() : renderGoldTable();
-            container.innerHTML = html;
+            container.innerHTML = (combatSimUI.upgradeCostNoteHtml?.() ?? '') + html;
             this._registerViewRedraw('single', container, renderAll);
             // Re-wired on every render: a sort rebuilds the table, and buttons
             // wired to the elements it threw away do nothing at all
@@ -13783,7 +13784,7 @@ class LabSimUI {
             if (guildRows.length > 0) html += asCards ? renderGuildCards() : renderGuildTable();
             if (communityRows.length > 0) html += asCards ? renderCommunityCards() : renderCommunityTable();
             if (goldRows.length > 0) html += asCards ? renderGoldCards() : renderGoldTable();
-            container.innerHTML = html;
+            container.innerHTML = (combatSimUI.upgradeCostNoteHtml?.() ?? '') + html;
             this._registerViewRedraw(checked ? 'checked-skilling' : 'skilling', container, renderAll);
             // Re-wired on every render: a sort rebuilds the tables, and buttons
             // wired to the elements it threw away do nothing at all

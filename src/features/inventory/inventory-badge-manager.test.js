@@ -807,6 +807,15 @@ describe('high-enhancement equipment follows the net worth value source', () => 
         spy.mockRestore();
     });
 
+    test('changing how an iron cow values items reprices the tiles', () => {
+        inventoryBadgeManager.initialize();
+        const spy = vi.spyOn(inventoryBadgeManager, 'renderAllBadges').mockResolvedValue();
+        mocks.settingListeners.profitCalc_ironCowValuation?.();
+        expect(spy).toHaveBeenCalledTimes(1);
+        inventoryBadgeManager.disable();
+        spy.mockRestore();
+    });
+
     test('a forced reprice tells its listeners once the render has finished', async () => {
         inventoryBadgeManager.initialize();
         const order = [];

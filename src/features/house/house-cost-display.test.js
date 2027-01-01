@@ -19,6 +19,8 @@ const inventoryState = vi.hoisted(() => ({
     gameListeners: {},
     unitPrice: 10,
     deferredCosts: [],
+    gameMode: 'standard',
+    ironCowMode: false,
     notifyMarketUpdate: () => Promise.all(inventoryState.marketListeners.map((listener) => listener())),
 }));
 
@@ -50,6 +52,8 @@ vi.mock('../../core/data-manager.js', () => ({
         getItemDetails: (hrid) => itemDetailMap[hrid] || null,
         getInitClientData: () => ({ itemDetailMap }),
         getInventory: () => inventoryState.items,
+        getCurrentCharacterGameMode: () => inventoryState.gameMode,
+        getCurrentCharacterId: () => 'me',
         getMarketListings: () => inventoryState.listings,
         on: (event, handler) => {
             (inventoryState.gameListeners[event] ||= []).push(handler);
@@ -113,6 +117,7 @@ vi.mock('../../core/dom-observer.js', () => ({
     default: { observe: () => () => {}, onClass: () => () => {}, disconnect: () => {} },
 }));
 
+const { default: config } = await import('../../core/config.js');
 const { default: houseCostDisplay } = await import('./house-cost-display.js');
 
 /** Build the game's costs section and let the module hang its own section off it */
@@ -142,6 +147,8 @@ beforeEach(() => {
     inventoryState.gameListeners = {};
     inventoryState.unitPrice = 10;
     inventoryState.deferredCosts = [];
+    inventoryState.gameMode = 'standard';
+    inventoryState.ironCowMode = false;
 });
 
 describe('the material rows fit a phone-width dialog', () => {
@@ -1065,5 +1072,58 @@ describe('a house goal’s own claim', () => {
         await render();
         expect(houseClaimOwners).toHaveBeenCalledWith('/house_rooms/mystical_study');
         expect(inventoryState.askedAs).toEqual(['goal:study']);
+    });
+});
+
+describe('the footer button for whoever cannot buy', () => {
+    const realGetSetting = config.getSetting.bind(config);
+    let planned;
+
+    beforeEach(() => {
+        planned = [];
+        vi.spyOn(config, 'getSetting').mockImplementation((key) =>
+            key === 'ironCow_enabled' ? inventoryState.ironCowMode : realGetSetting(key)
+        );
+        window.Toolasha = {
+            Guild: {
+                craftPlannerHandoff: {
+                    isAvailable: () => true,
+                    planStock: async (hrid, count) => {
+                        planned.push([hrid, count]);
+                        return { added: true, covers: true };
+                    },
+                    open: () => {},
+                },
+            },
+        };
+    });
+    afterEach(() => {
+        vi.restoreAllMocks();
+        delete window.Toolasha;
+    });
+
+    test.each([
+        ['a real Iron Cow', { gameMode: 'ironcow' }, 'Plan these'],
+        ['Iron Cow Mode on', { ironCowMode: true }, 'Plan these'],
+        ['neither', {}, 'Missing Mats Marketplace'],
+    ])('%s', async (_name, state, label) => {
+        Object.assign(inventoryState, state);
+        const section = await render();
+
+        expect([...section.querySelectorAll('button')].map((b) => b.textContent)).toEqual([label]);
+        if (label !== 'Plan these') return;
+        section.querySelector('[data-plan-shortfalls]').click();
+        await vi.waitFor(() =>
+            expect(section.querySelector('[data-plan-note]').textContent).toBe('Added 14 to the Craft Planner.')
+        );
+        expect(planned[0]).toEqual(['/items/mat_0', 1000]);
+    });
+
+    test('no button at all with the Craft Planner off', async () => {
+        inventoryState.gameMode = 'ironcow';
+        window.Toolasha.Guild.craftPlannerHandoff.isAvailable = () => false;
+        const section = await render();
+
+        expect(section.querySelector('button')).toBeNull();
     });
 });

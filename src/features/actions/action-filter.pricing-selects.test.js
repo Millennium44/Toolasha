@@ -146,6 +146,22 @@ describe('action filter: Buy / Sell pricing dropdowns', () => {
         document.body.innerHTML = '';
     });
 
+    it('hides dropdowns drawn before the settings landed, and brings them back when the mode goes off', async () => {
+        // Drawn on the schema defaults: shown, mode off
+        actionFilter.injectFilterInput(buildSkillPage());
+        expect(buySelect().style.display).toBe('');
+
+        // The character's settings land
+        mocks.settings.ironCow_enabled = true;
+        mocks.settings.actionPanel_showPricingMode = true;
+        for (const loaded of mocks.loadedListeners) loaded();
+        expect(buySelect().style.display).toBe('none');
+        expect(sellSelect().style.display).toBe('none');
+
+        writeElsewhere('ironCow_enabled', false);
+        expect(buySelect().style.display).toBe('');
+    });
+
     it('replaces the Mode and +1 tick buttons with two dropdowns, styled like the buttons beside them', () => {
         actionFilter.injectFilterInput(buildSkillPage());
 

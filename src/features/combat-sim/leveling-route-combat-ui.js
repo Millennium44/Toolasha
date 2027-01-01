@@ -14,6 +14,7 @@
  * - Names from game data are set as text.
  */
 
+import { cannotBuy } from '../../utils/ironcow-valuation.js';
 import dataManager from '../../core/data-manager.js';
 import storage from '../../core/storage.js';
 import { loadoutSnapshot } from '../../utils/bundle-bridge.js';
@@ -567,8 +568,7 @@ export class CombatRouteTab {
     _syncObjective(form = this.root) {
         const objective = form.querySelector('[data-field="objective"]');
         const coins = objective.value === 'coins';
-        const ironCow = String(dataManager.getCurrentCharacterGameMode?.() || '').includes('ironcow');
-        objective.querySelector('[value="coins"]').textContent = ironCow
+        objective.querySelector('[value="coins"]').textContent = cannotBuy()
             ? 'Most drop value an hour'
             : 'Most coins an hour';
         form.querySelector('[data-field="budget"]').disabled = coins;

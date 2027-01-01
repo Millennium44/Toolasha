@@ -355,7 +355,8 @@ class CraftEnhanceBoard {
         if (this.initialized) return;
         if (!config.getSetting(CRAFT_ENHANCE_SETTING)) return;
         // No market, no sale, no tax: nothing here to rank for an Iron Cow character
-        if (!craftEnhanceAvailable()) return;
+        this.hiddenByMode = !craftEnhanceAvailable();
+        if (this.hiddenByMode) return;
         this.initialized = true;
         void this.prefs.load();
 
@@ -2009,5 +2010,16 @@ class CraftEnhanceBoard {
 }
 
 const craftEnhanceBoard = new CraftEnhanceBoard();
+
+// Iron Cow Mode takes the command, the buttons and an open window away at once, and gives them back when it goes off
+config.onSettingChange?.('ironCow_enabled', () => {
+    if (!craftEnhanceAvailable()) {
+        if (!craftEnhanceBoard.initialized) return;
+        craftEnhanceBoard.disable();
+        craftEnhanceBoard.hiddenByMode = true;
+    } else if (craftEnhanceBoard.hiddenByMode) {
+        craftEnhanceBoard.initialize();
+    }
+});
 
 export default craftEnhanceBoard;

@@ -199,7 +199,7 @@ import {
 import { isSimulationInFlight, runSimulation, cancelActiveSimulations } from './combat-sim-runner.js';
 import { runAllZonesSimulation, cancelAllZonesSimulation } from './all-zones-runner.js';
 import { PartyFinderTab } from './party-finder-ui.js';
-import { CombatRouteTab } from './leveling-route-combat-ui.js';
+import { CombatRouteTab, NOT_COINS } from './leveling-route-combat-ui.js';
 import { BestBuildSection } from './build-search-view.js';
 import { TalismanLineRankingSection, talismanRankingAvailable } from './talisman-line-ranking-ui.js';
 import { startingTriedBelt, triedBeltForRows, triedCostText } from '../talismans/try-belt.js';
@@ -247,7 +247,7 @@ import {
     wearsNoBelt,
 } from './talisman-upgrade-candidates.js';
 import { planNewTalismans } from './talisman-new-talismans.js';
-import { isIronCowCharacter } from '../../utils/ironcow-valuation.js';
+import { cannotBuy, getIronCowValuationMode } from '../../utils/ironcow-valuation.js';
 import { makeOrbSolver } from '../talismans/talisman-ranking-view.js';
 import { getBeltSlotCount } from '../../utils/talisman-bonuses.js';
 import {
@@ -3899,6 +3899,8 @@ const ROW_ACTION_STYLE =
  * bill and goes through the missing-materials tabs, the same machinery a house
  * level's bill uses.
  *
+ * A player who cannot buy gets no Market and no Watch: only Save, and Enhance.
+ *
  * @param {Object} result - A row from the upgrade analysis, or a budget pick
  * @returns {string} HTML, empty for rows that buy nothing
  */
@@ -3911,6 +3913,8 @@ export function upgradeRowActionsHtml(result) {
     // while books are still needed: no level goal to save for, nothing at cost 0
     const checkedAbility = Boolean(result?.candidate?.checkedAbility);
     if (checkedAbility && !(result.cost == null || result.cost > 0)) return '';
+
+    const noMarket = cannotBuy();
 
     const attrs =
         `data-buy-hrid="${buy.itemHrid || ''}" data-buy-level="${buy.enhancementLevel}" ` +
@@ -3928,7 +3932,7 @@ export function upgradeRowActionsHtml(result) {
             data-house-cost="${cost}" data-house-label="${escapeAttribute(buy.house.label)}"
             title="Save towards ${escapeAttribute(buy.house.label)} in Equipment Savings"
             style="${ROW_ACTION_STYLE}">Save for this</button>`;
-        if (!buy.itemHrid) return saveHouse;
+        if (!buy.itemHrid || noMarket) return saveHouse;
         // The whole bill rides the button, so the click can open every line at
         // once through the missing-materials tabs; the single-item attributes
         // stay as the fallback when that module is not loaded
@@ -3957,6 +3961,9 @@ export function upgradeRowActionsHtml(result) {
             title="Save towards ${escapeAttribute(buy.ability.label)} in Equipment Savings"
             style="${ROW_ACTION_STYLE}">Save for this</button>`;
     }
+
+    // Enhance opens the game's Enhancing screen, not the market, so it stays
+    if (noMarket && (buy.routeMaterials || buy.refineMaterials || !buy.selfEnhance)) return save;
 
     // A row priced by a Craft or Mirror route buys that route's inputs, not the item: Market opens them
     // (a craft through its missing-materials list, which counts what you hold), and there is no Watch, as
@@ -4999,6 +5006,7 @@ class CombatSimUI {
         this._allZonesResults = null; // Array of {zone, simResult, revenue}
         this._allZonesSortCol = 'score'; // default the Results table to score, descending
         this._allZonesSortAsc = false;
+        this._allZonesSortPicked = false; // a header was clicked since the last run
         this._earlyExitEnabled = true; // default on
         this._maxTierFoodEnabled = false; // sim all zones on the best food of each kind you run
         // Solo zones + party dungeons: independent loadout choices for its two
@@ -7537,7 +7545,7 @@ class CombatSimUI {
                 title: zonesScoreTitle(this._allZonesScoreScale),
             },
             ...visibleAllZonesSkillColumns(rows),
-            { key: 'revenue', label: 'Rev/hr' },
+            { key: 'revenue', label: cannotBuy() ? 'Drop value/hr' : 'Rev/hr' },
             { key: 'expenses', label: 'Cost/hr' },
             { key: 'profit', label: 'Profit/hr' },
             ...(bestiaryOn
@@ -7567,6 +7575,10 @@ class CombatSimUI {
         ) {
             this._allZonesSortCol = 'score';
             this._allZonesSortAsc = false;
+        }
+        // Drops are not coins to a player who cannot buy, so an unpicked sort goes by XP
+        if (!this._allZonesSortPicked && this._allZonesSortCol === 'score' && cannotBuy()) {
+            this._allZonesSortCol = 'totalXP';
         }
         if (this._allZonesSortCol) {
             const col = this._allZonesSortCol;
@@ -7826,6 +7838,7 @@ class CombatSimUI {
         container.innerHTML = `
             ${isTestRulesData(gameData) ? testRulesBadgeHtml() : ''}
             ${this._allZonesScoreControlHtml()}
+            ${this._dropValueNoteHtml()}
             ${this._allZonesHeadline(best)}
             <div class="mwi-utable-wrap" style="overflow-x:auto;">
                 <table style="width:100%; border-collapse:collapse; min-width:${minWidth}px;">
@@ -7893,6 +7906,7 @@ class CombatSimUI {
         container.querySelectorAll('th[data-col]').forEach((th) => {
             th.addEventListener('click', () => {
                 const col = th.dataset.col;
+                this._allZonesSortPicked = true;
                 if (this._allZonesSortCol === col) {
                     this._allZonesSortAsc = !this._allZonesSortAsc;
                 } else {
@@ -9925,7 +9939,7 @@ class CombatSimUI {
                 set: ranked.set,
                 setWhy: ranked.why,
                 solver,
-                ironCow: isIronCowCharacter(),
+                ironCow: cannotBuy(),
             });
         } catch (error) {
             console.error('[CombatSimUI] Working out the new talisman rows failed:', error);
@@ -11709,8 +11723,12 @@ class CombatSimUI {
                   )
                 : sweepRuns.flatMap(entriesFor);
 
-            this._allZonesSortCol = 'score';
-            this._allZonesSortAsc = false;
+            // Who cannot buy starts on XP, not Score, so a header they picked is kept for later runs
+            if (!this._allZonesSortPicked || !cannotBuy()) {
+                this._allZonesSortCol = 'score';
+                this._allZonesSortAsc = false;
+                this._allZonesSortPicked = false;
+            }
             await this._displayAllZonesResults(zoneResults, hours, gameData, playerHrid, { newRun: true, saleTaxRate });
             if (!this._isCurrentRun(ownerId, startToken)) return;
 
@@ -12684,7 +12702,7 @@ class CombatSimUI {
                         ? this._formatDelta(dropGoldPerHr, prevRevPerHr, true, true)
                         : '';
                 html += `<div class="mwi-csim-loot-row" style="display:flex; align-items:center; padding:4px 0 0; font-size:12px; border-top:1px solid #333; margin-top:4px; gap:6px;">`;
-                html += `<span style="color:#aaa; font-weight:700; flex:1;">Total Revenue</span>`;
+                html += `<span style="color:#aaa; font-weight:700; flex:1;">${cannotBuy() ? 'Total drop value' : 'Total Revenue'}</span>`;
                 const revDayDelta =
                     prevRevPerHr !== null && prevRevPerHr !== undefined
                         ? this._formatDelta(dropGoldPerHr * 24, prevRevPerHr * 24, true, true)
@@ -12894,6 +12912,7 @@ class CombatSimUI {
 
         html += `<div style="${sectionStyle}">`;
         html += collapseHeaderHtml({ key: 'results-profit', title: 'Net Profit', style: headingStyle });
+        html += this._dropValueNoteHtml();
         const netColGold = 'flex:0; white-space:nowrap; min-width:76px; text-align:right; white-space:normal;';
         const netColNum = 'flex:0; white-space:nowrap; min-width:56px; text-align:right;';
         html += lootScrollOpen();
@@ -13433,7 +13452,7 @@ class CombatSimUI {
         // scrolling to the tables that produced them
         const subLine =
             `<div style="margin-top:5px; font-size:10px; color:${GAME_COLORS.textDim};">` +
-            `Revenue ${formatKMB(Math.round(revenuePerHr * 24))}/day &nbsp;·&nbsp; ` +
+            `${cannotBuy() ? 'Drop value' : 'Revenue'} ${formatKMB(Math.round(revenuePerHr * 24))}/day &nbsp;·&nbsp; ` +
             `Costs ${costMark}${formatKMB(Math.round(expensesPerHr * 24))}/day` +
             (xpPerHrBySkill.length > 0
                 ? ` &nbsp;·&nbsp; ` +
@@ -13447,6 +13466,7 @@ class CombatSimUI {
                       )
                       .join(', ')
                 : '') +
+            (cannotBuy() ? ` &nbsp;·&nbsp; ${NOT_COINS}` : '') +
             `</div>`;
 
         return (
@@ -13779,7 +13799,11 @@ class CombatSimUI {
                 }),
             });
             section('Gold/hr').push(
-                money('Revenue', 'revenuePerHr', { higherIsBetter: true, color: '#e8a87c', floor: true }),
+                money(cannotBuy() ? 'Drop value' : 'Revenue', 'revenuePerHr', {
+                    higherIsBetter: true,
+                    color: '#e8a87c',
+                    floor: true,
+                }),
                 money('Expenses', 'expensesPerHr', { higherIsBetter: false, color: '#ff6b6b', estimates: true }),
                 money('Profit', 'profitPerHr', {
                     higherIsBetter: true,
@@ -18044,7 +18068,7 @@ class CombatSimUI {
                     // A zone whose prices moved mid-run, or zones priced at different moments
                     pricesMixed: stamps.has(null) || stamps.size > 1,
                     skipped: [],
-                    objective: this._zoneObjective || 'profit',
+                    objective: this._zoneObjective || (cannotBuy() ? 'xp' : 'profit'),
                     active: entries.find((e) => e.results)?.key ?? null,
                 };
                 this._renderUpgradeAllPlayers();
@@ -25010,6 +25034,22 @@ class CombatSimUI {
     }
 
     /**
+     * The small note over upgrade rows for a player who cannot buy: a row's cost is a value. Empty for anyone else.
+     * @returns {string} HTML
+     */
+    upgradeCostNoteHtml() {
+        if (!cannotBuy()) return '';
+        const what = getIronCowValuationMode() === 'market' ? 'market' : 'Iron Cow';
+        return `<div data-cost-note style="font-size:10px; color:${GAME_COLORS.textDim}; margin:0 0 6px;">Upgrade costs are ${what} value, not a cost.</div>`;
+    }
+
+    /** The note beside drop figures for a player who cannot buy. Empty for anyone else. @private */
+    _dropValueNoteHtml() {
+        if (!cannotBuy()) return '';
+        return `<div data-drop-value-note style="font-size:10px; color:${GAME_COLORS.textDim}; margin:0 0 6px;">Drops are ${NOT_COINS}.</div>`;
+    }
+
+    /**
      * Draw one analysis into the results box (or the open section of an All players or Compare zones view).
      * @param {Object} results - From `runUpgradeAnalysis`
      * @private
@@ -25148,7 +25188,7 @@ class CombatSimUI {
                     stopped: results.stopped || null,
                 }) + html;
         }
-        html = rulesBadge + html;
+        html = rulesBadge + this.upgradeCostNoteHtml() + html;
         html += viewSwitchHtml(view, this._isNarrow());
         if (this._chatUpgradeOwners().length) {
             html += chatCopyBarHtml({ buttonId: 'mwi-csim-upgrade-chat-copy', style: UPGRADE_CHAT_BTN_STYLE });

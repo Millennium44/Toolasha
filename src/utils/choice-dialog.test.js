@@ -2,7 +2,7 @@
 /**
  * Tests for Choice Dialog
  */
-import { describe, test, expect, afterEach } from 'vitest';
+import { describe, test, it, expect, afterEach, vi } from 'vitest';
 import { askChoice } from './choice-dialog.js';
 import { GAME_COLORS, GAME_FRAME } from './game-look.js';
 
@@ -30,6 +30,22 @@ describe('askChoice', () => {
         buttons[1].dispatchEvent(new Event('click', { bubbles: true }));
 
         expect(await promise).toBe('replace');
+    });
+
+    it.each([
+        ['a finger', true, '40px'],
+        ['a mouse', false, '1.875rem'],
+    ])('%s: every choice is at least %s tall', (_name, coarse, height) => {
+        vi.stubGlobal('matchMedia', (query) => ({ matches: coarse && query === '(pointer: coarse)' }));
+        askChoice({
+            title: 'T',
+            choices: [
+                { value: 'a', label: 'A', tone: 'primary' },
+                { value: 'b', label: 'B', tone: 'danger' },
+            ],
+        });
+        for (const button of document.body.querySelectorAll('button')) expect(button.style.minHeight).toBe(height);
+        vi.unstubAllGlobals();
     });
 
     test('removes the dialog from the DOM after resolving', async () => {
@@ -176,5 +192,25 @@ describe('askChoice checkboxes', () => {
         expect(go.disabled).toBe(false);
         go.click();
         expect(await promise).toBe('go');
+    });
+});
+
+describe('a choice already in force, and a caller that gives up', () => {
+    test('focuses the named choice, and aborting answers as a dismissal does', async () => {
+        const leaving = new AbortController();
+        const promise = askChoice({
+            title: 'Which?',
+            choices: [
+                { value: 'a', label: 'A' },
+                { value: 'b', label: 'B' },
+            ],
+            focus: 'b',
+            signal: leaving.signal,
+        });
+        expect(document.activeElement.textContent).toBe('B');
+
+        leaving.abort();
+        await expect(promise).resolves.toBeNull();
+        expect(document.body.children).toHaveLength(0);
     });
 });

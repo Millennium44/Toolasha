@@ -63,7 +63,7 @@ import { getProductionCostDetailed } from '../../utils/enhancement-pricing.js';
 import { applyLoadoutLevelToGameLines } from '../../utils/loadout-tooltip-rewrite.js';
 import { getAlchemyOutputShopValue } from '../../utils/alchemy-shop-value.js';
 import { patientTickPrice } from '../../utils/patient-tick.js';
-import { isIronCowCharacter } from '../../utils/ironcow-valuation.js';
+import { cannotBuy, isIronCowCharacter } from '../../utils/ironcow-valuation.js';
 import { currentPricingSideChoice } from '../../utils/pricing-side-select.js';
 import { explainAbilityCost } from '../../utils/ability-cost-calculator.js';
 import { resolveItemPrice, calculatePriceAfterTax, calculateValueAfterTax } from '../../utils/profit-helpers.js';
@@ -2471,7 +2471,7 @@ class TooltipPrices {
             }
         }
 
-        if (config.getSetting('itemTooltip_ownUseCompare')) {
+        if (config.getSetting('itemTooltip_ownUseCompare') && !cannotBuy()) {
             // The producing action, for the multi-output gate; a lookup that
             // cannot run (no game data yet) skips the gate rather than the line
             const ownUseAction = dataManager.getActionDetails?.(profitData.actionHrid) ?? null;
@@ -2581,7 +2581,7 @@ class TooltipPrices {
         const ask = resolveItemPrice(upgradeHrid, { mode: 'ask', side: 'buy' });
         const bid = resolveItemPrice(upgradeHrid, { mode: 'bid', side: 'buy' });
         const row = {
-            itemName: `Buy ${upgradeDetails.name}`,
+            itemName: cannotBuy() ? upgradeDetails.name : `Buy ${upgradeDetails.name}`,
             amount: 1,
             askPrice: quotedPrice(ask),
             bidPrice: quotedPrice(bid),
@@ -2761,7 +2761,7 @@ class TooltipPrices {
                     // Nothing to buy it at and nothing to craft it from: unpriced, not free
                     return {
                         ...material,
-                        itemName: `Buy ${material.itemName}`,
+                        itemName: cannotBuy() ? material.itemName : `Buy ${material.itemName}`,
                         askPrice,
                         bidPrice,
                         askUnpriced: !(askPrice > 0),

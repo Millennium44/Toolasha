@@ -196,7 +196,7 @@ class MarketPricingControls {
         }
         this.craftButton.textContent = config.getSetting(CRAFT_SETTING) ? 'Craft: On' : 'Craft: Off';
 
-        const showPricing = Boolean(config.getSetting(SHOW_PRICING_SETTING));
+        const showPricing = Boolean(config.getSetting(SHOW_PRICING_SETTING)) && !locked;
         const showCraft = Boolean(config.getSetting(SHOW_CRAFT_SETTING));
         this.buySelect.style.display = showPricing ? '' : 'none';
         this.sellSelect.style.display = showPricing ? '' : 'none';

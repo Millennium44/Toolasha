@@ -516,7 +516,8 @@ describe('combining presets', () => {
         expect(mocks.storageWrites.length).toBe(1);
         const [, stored] = mocks.storageWrites[0];
         // The record also names the save that wrote it; the rest is the before-values
-        const { __id: savedBy, ...snapshot } = stored;
+        const { __id: savedBy, __own: own, ...snapshot } = stored;
+        expect(own).toBe(true);
         expect(typeof savedBy).toBe('string');
         expect(snapshot).toEqual(before);
         expect(mocks.settingsMap.guildRoster.isTrue).toBe(false);

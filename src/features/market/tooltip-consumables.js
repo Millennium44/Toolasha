@@ -10,6 +10,7 @@ import { numberFormatter } from '../../utils/formatters.js';
 import { getItemPriceInfo } from '../../utils/market-data.js';
 import dom from '../../utils/dom.js';
 import tooltipObserver from '../../core/tooltip-observer.js';
+import { cannotBuy } from '../../utils/ironcow-valuation.js';
 
 /**
  * TooltipConsumables class handles injecting consumable stats into item tooltips
@@ -323,7 +324,8 @@ class TooltipConsumables {
         if (stats.costPerPoint > 0) {
             const mark = stats.buyEstimated ? '~' : '';
             const title = stats.buyEstimated ? ' title="Estimated from the game value map, not a live listing"' : '';
-            html += `<div${title}>Cost: ${mark}${numberFormatter(stats.costPerPoint, 1)} per ${stats.restoreType} (buy)</div>`;
+            const perPoint = `${mark}${numberFormatter(stats.costPerPoint, 1)} per ${stats.restoreType}`;
+            html += `<div${title}>${cannotBuy() ? `Value: ${perPoint}` : `Cost: ${perPoint} (buy)`}</div>`;
         } else if (stats.buyPrice === 0) {
             html += `<div style="color: gray; font-style: italic;">Cost: No market data</div>`;
         }

@@ -32,7 +32,7 @@
 
 import dataManager from '../../core/data-manager.js';
 import { stateKey } from '../../utils/account-state.js';
-import { getIronCowValuationMode } from '../../utils/ironcow-valuation.js';
+import { cannotBuy, getIronCowValuationMode } from '../../utils/ironcow-valuation.js';
 import { buildGameDataPayload, calculateSimRevenue } from './combat-sim-adapter.js';
 import { getMaxWorkers, runSimulation } from './combat-sim-runner.js';
 import { TASK_DAMAGE_OFF } from './engine/task-damage-mode.js';
@@ -369,7 +369,6 @@ function coinsOf(runs, gameData, priceCache) {
  */
 export function stageRates(stage, { gameData = buildGameDataPayload(), priceCache = new Map() } = {}) {
     assertLiveCharacter(stage.characterId);
-    const isIronCow = String(dataManager.getCurrentCharacterGameMode?.() || '').includes('ironcow');
     return stage.fights.map(({ runs, ...row }) => {
         const rates = { xp: null, totalXp: null, deaths: null, encounters: null, coins: null, warnings: [] };
         const over = (read) => figure(runs.map((run) => read(run) / run.hours));
@@ -384,7 +383,7 @@ export function stageRates(stage, { gameData = buildGameDataPayload(), priceCach
             encounters: over((run) => run.encounters),
             coins: {
                 ...coinsOf(runs, gameData, priceCache),
-                valuedAt: isIronCow ? getIronCowValuationMode() : null,
+                valuedAt: cannotBuy() ? getIronCowValuationMode() : null,
             },
             warnings: [...new Set(runs.flatMap((run) => run.warnings))],
         };

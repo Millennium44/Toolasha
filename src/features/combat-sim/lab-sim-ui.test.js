@@ -35,6 +35,7 @@ import config from '../../core/config.js';
 // The real module — never mocked in this file, unlike combat-sim-ui.test.js,
 // so a `guild shrine guild-allowed cap` test spies on individual exports
 // rather than replacing the whole module.
+import combatSimUI from './combat-sim-ui.js';
 import * as upgradeAdvisor from './upgrade-advisor.js';
 // Real too; the trigger tuning tests spy on its runner
 import * as labTriggerOptimizer from './lab-trigger-optimizer.js';
@@ -109,7 +110,10 @@ const rowActions = vi.hoisted(() => ({ wired: [] }));
 vi.mock('../../core/config.js', () => ({
     default: {
         Z_FLOATING_PANEL: 100,
-        getSetting: (key) => (key === 'combatSim_rememberUpgradeResults' ? game.rememberUpgradeResults : false),
+        getSetting: (key) => {
+            if (key === 'ironCow_enabled') return game.ironCow === true;
+            return key === 'combatSim_rememberUpgradeResults' ? game.rememberUpgradeResults : false;
+        },
         getSettingValue: (_key, fallback) => fallback,
         setSetting: () => {},
         setSettingValue: () => {},
@@ -4723,6 +4727,25 @@ describe('the budget plan when nothing is picked', () => {
             }),
         ]);
         expect(out).toContain('+ guild tokens not priced');
+    });
+
+    test.each([
+        [false, true],
+        [true, false],
+    ])('Iron Cow Mode %s: the plan offers the marketplace %s', (ironCow, offered) => {
+        game.ironCow = ironCow;
+        const bought = { itemHrid: '/items/bow', enhancementLevel: 7, quantity: 1 };
+        vi.spyOn(combatSimUI, 'upgradeRowPurchase').mockReturnValueOnce(bought);
+        ui._allFightsBudget = 500_000_000;
+        const host = document.createElement('div');
+        const pick = result('Bow', {
+            cost: 3_000,
+            candidate: { type: 'tier', slot: '/equipment_types/two_hand', upgradeHrid: '/items/bow', upgradeLevel: 7 },
+        });
+        host.innerHTML = ui._renderBudgetPlan([pick], baseline);
+        ui._allFightsBudget = 0;
+        game.ironCow = false;
+        expect(Boolean(host.querySelector('#mwi-labsim-budget-market'))).toBe(offered);
     });
 
     test('a fully priced plan does not', () => {

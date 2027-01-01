@@ -102,18 +102,17 @@ vi.mock('../../core/config.js', () => ({
         isSettingsReloading: () => Boolean(world.reloading),
         saveSettings: async () => world.settingsSaved !== false,
         settingsMap: {
-            invWorth: { type: 'checkbox', isTrue: true },
             market_showOrderTotals: { type: 'checkbox', isTrue: true },
             market_listingDateFormat: { type: 'select', value: 'MM-DD' },
             market_listingTimeFormat: { type: 'select', value: '24hour' },
             market_listingAge: { type: 'select', value: 'both' },
             inv_valueBadges: { type: 'select', value: 'alwaysAsk' },
-            itemTooltip_selfUseAlchemy: { type: 'checkbox', isTrue: true },
+            itemTooltip_alchemyInsteadOfBuying: { type: 'checkbox', isTrue: true },
             sellQueue: { type: 'checkbox', isTrue: true },
             market_itemHop: { type: 'checkbox', isTrue: false },
             guildCreditExchangeAdvisor: { type: 'checkbox', isTrue: true },
             actionPanel_showPricingMode: { type: 'checkbox', isTrue: true },
-            actionPanel_showCraftToggle: { type: 'checkbox', isTrue: false },
+            actions_missingMaterialsButton: { type: 'checkbox', isTrue: false },
             actionPanel_showSellTaxToggle: { type: 'checkbox', isTrue: true },
         },
         getSetting: () => world.enabled !== false,
@@ -141,10 +140,10 @@ describe('iron cow mode — the snapshot key survives a mid-teardown character s
     test('disable() leaves both characters alone when one arrives while the snapshot is read', async () => {
         world.switchOnRead = true;
         world.store.set('settings::toolasha_ironCowSnapshot_char1', {
-            invWorth: { type: 'checkbox', value: true },
+            market_showOrderTotals: { type: 'checkbox', value: true },
         });
         world.store.set('settings::toolasha_ironCowSnapshot_char2', {
-            invWorth: { type: 'checkbox', value: false },
+            market_showOrderTotals: { type: 'checkbox', value: false },
         });
 
         await ironCowMode.disable();
@@ -154,16 +153,18 @@ describe('iron cow mode — the snapshot key survives a mid-teardown character s
         expect(world.enabled).toBe(true);
         expect(world.deleted).toEqual([]);
         expect(world.store.get('settings::toolasha_ironCowSnapshot_char1')).toEqual({
-            invWorth: { type: 'checkbox', value: true },
+            market_showOrderTotals: { type: 'checkbox', value: true },
         });
     });
 
     test('disable() clears the snapshot it restored from to null, so a pull cannot bring it back', async () => {
-        world.store.set('settings::toolasha_ironCowSnapshot_char1', { invWorth: { type: 'checkbox', value: true } });
+        world.store.set('settings::toolasha_ironCowSnapshot_char1', {
+            market_showOrderTotals: { type: 'checkbox', value: true },
+        });
 
         expect(await ironCowMode.disable()).toBe(true);
 
-        expect(world.restored).toEqual([['invWorth', true]]);
+        expect(world.restored).toEqual([['market_showOrderTotals', true]]);
         expect(world.enabled).toBe(false);
         expect(world.store.get('settings::toolasha_ironCowSnapshot_char1')).toBeNull();
     });
@@ -171,7 +172,7 @@ describe('iron cow mode — the snapshot key survives a mid-teardown character s
 
 describe('iron cow mode never loses the original settings to a failed read or save', () => {
     const KEY = 'settings::toolasha_ironCowSnapshot_char1';
-    const originals = { invWorth: { type: 'checkbox', value: true } };
+    const originals = { market_showOrderTotals: { type: 'checkbox', value: true } };
 
     beforeEach(() => {
         Object.assign(world, {
@@ -278,7 +279,7 @@ describe('iron cow mode never loses the original settings to a failed read or sa
         world.store.set(KEY, { ...originals, sellQueue: { type: 'checkbox', value: true } });
         world.order = [];
         await ironCowMode.disable();
-        expect(world.order).toEqual(['invWorth', 'sellQueue', 'ironCow_enabled']);
+        expect(world.order).toEqual(['market_showOrderTotals', 'sellQueue', 'ironCow_enabled']);
     });
 
     test('the snapshot is not cleared until the restored settings are saved', async () => {
@@ -291,7 +292,7 @@ describe('iron cow mode never loses the original settings to a failed read or sa
 
         const turningOff = ironCowMode.disable({ onOff });
         await vi.waitFor(() => expect(onOff).toHaveBeenCalledTimes(1));
-        expect(world.restored).toEqual([['invWorth', true]]);
+        expect(world.restored).toEqual([['market_showOrderTotals', true]]);
         expect(world.store.get(KEY)).toEqual(originals);
 
         land();
@@ -309,7 +310,7 @@ describe('iron cow mode never loses the original settings to a failed read or sa
 
     test('a snapshot another tab stored during the save is not cleared', async () => {
         world.store.set(KEY, originals);
-        const theirs = { invWorth: { type: 'checkbox', value: false } };
+        const theirs = { market_showOrderTotals: { type: 'checkbox', value: false } };
         world.saveGate = Promise.resolve().then(() => world.store.set(KEY, theirs));
         await ironCowMode.disable();
         expect(world.store.get(KEY)).toEqual(theirs);
@@ -319,7 +320,7 @@ describe('iron cow mode never loses the original settings to a failed read or sa
         world.enabled = false;
         expect(await ironCowMode.enable()).toBe(true);
         const first = world.store.get(KEY);
-        expect(first.invWorth).toBeDefined();
+        expect(first.market_showOrderTotals).toBeDefined();
         // While this tab waits for its save, another turns the mode on with the settings as they were put back.
         // This one has not heard: its own copy of the switch still says off
         let theirs;
@@ -330,7 +331,7 @@ describe('iron cow mode never loses the original settings to a failed read or sa
         };
         world.saveGate = { then: (done, fail) => theyTurnItOn().then(done, fail) };
         await ironCowMode.disable();
-        expect(theirs.invWorth).toEqual(first.invWorth);
+        expect(theirs.market_showOrderTotals).toEqual(first.market_showOrderTotals);
         expect(world.store.get(KEY)).toEqual(theirs);
     });
 
@@ -370,20 +371,20 @@ describe('iron cow mode never loses the original settings to a failed read or sa
         world.enabled = false;
         world.onWrite = () => {
             world.enabled = true;
-            config.settingsMap.invWorth.isTrue = false;
+            config.settingsMap.market_showOrderTotals.isTrue = false;
         };
         try {
             expect(await ironCowMode.enable()).toBeNull();
-            expect(world.store.get(KEY).invWorth.value).toBe(true);
+            expect(world.store.get(KEY).market_showOrderTotals.value).toBe(true);
             expect(world.restored).toEqual([]);
         } finally {
-            config.settingsMap.invWorth.isTrue = true;
+            config.settingsMap.market_showOrderTotals.isTrue = true;
         }
     });
 
     describe('a readable snapshot left behind while the mode is off', () => {
         const left = {
-            invWorth: { type: 'checkbox', value: true },
+            market_showOrderTotals: { type: 'checkbox', value: true },
             market_listingAge: { type: 'select', value: 'both' },
             market_itemHop: { type: 'checkbox', value: false },
         };
@@ -392,11 +393,11 @@ describe('iron cow mode never loses the original settings to a failed read or sa
             settingsMap = (await import('../../core/config.js')).default.settingsMap;
             world.enabled = false;
             world.store.set(KEY, left);
-            settingsMap.invWorth.isTrue = false;
+            settingsMap.market_showOrderTotals.isTrue = false;
             settingsMap.market_listingAge.value = 'off';
         });
         afterEach(() => {
-            settingsMap.invWorth.isTrue = true;
+            settingsMap.market_showOrderTotals.isTrue = true;
             settingsMap.market_listingAge.value = 'both';
             settingsMap.sellQueue.isTrue = true;
         });
@@ -404,7 +405,7 @@ describe('iron cow mode never loses the original settings to a failed read or sa
         test('its originals are kept when everything it would change is still forced', async () => {
             expect(await ironCowMode.enable()).toBe(true);
             const stored = world.store.get(KEY);
-            expect(stored.invWorth.value).toBe(true);
+            expect(stored.market_showOrderTotals.value).toBe(true);
             expect(stored.market_listingAge.value).toBe('both');
             // A setting it says nothing about is the player's own, as they have it now
             expect(stored.sellQueue.value).toBe(true);
@@ -420,14 +421,14 @@ describe('iron cow mode never loses the original settings to a failed read or sa
             expect(await ironCowMode.enable()).toBe(true);
             const stored = world.store.get(KEY);
             expect(stored.sellQueue.value).toBe(false);
-            expect(stored.invWorth.value).toBe(true);
+            expect(stored.market_showOrderTotals.value).toBe(true);
         });
 
         test('it is replaced once the player has settings of their own again', async () => {
             settingsMap.market_listingAge.value = 'both';
             expect(await ironCowMode.enable()).toBe(true);
             // Turned off by the player since: the stale copy does not bring it back
-            expect(world.store.get(KEY).invWorth.value).toBe(false);
+            expect(world.store.get(KEY).market_showOrderTotals.value).toBe(false);
         });
     });
 
@@ -474,22 +475,16 @@ describe('iron cow mode turns the merged market dropdowns off, not to their defa
         world.enabled = true;
     });
 
-    test('the listing-age and value-badge rows are forced to their off value', async () => {
+    test('the listing-age row is forced to their off value', async () => {
         world.enabled = false;
         await ironCowMode.enable();
 
         const written = Object.fromEntries(world.restored);
         expect(written.market_listingAge).toBe('off');
-        expect(written.inv_valueBadges).toBe('off');
     });
 
-    test('and both are managed by the mode in the first place', () => {
+    test('and it is managed by the mode in the first place', () => {
         expect(IRON_COW_SETTINGS.has('market_listingAge')).toBe(true);
-        expect(IRON_COW_SETTINGS.has('inv_valueBadges')).toBe(true);
-    });
-
-    test('the self-use Keep chip is locked off with the features it serves', () => {
-        expect(IRON_COW_SETTINGS.has('itemTooltip_selfUseKeepChip')).toBe(true);
     });
 
     test('marketplace-only buttons are locked off too', () => {
@@ -538,7 +533,7 @@ describe('iron cow mode leaves the date and time display formats alone', () => {
 // character has nothing for them to say; hidden the same way as the multi-action
 // profit line. The mode forces the setting only while it is on and keeps the
 // player's own value in the snapshot for when it is turned off.
-describe('iron cow mode hides the self-use alchemy tooltip lines', () => {
+describe('iron cow mode hides the alchemy instead-of tooltip lines', () => {
     beforeEach(() => {
         world.characterId = 'char1';
         world.store = new Map();
@@ -548,17 +543,17 @@ describe('iron cow mode hides the self-use alchemy tooltip lines', () => {
         world.enabled = true;
     });
 
-    test('the setting is managed alongside the multi-action profit line', () => {
-        expect(IRON_COW_SETTINGS.has('itemTooltip_multiActionProfit')).toBe(true);
-        expect(IRON_COW_SETTINGS.has('itemTooltip_selfUseAlchemy')).toBe(true);
+    test('the setting is managed alongside the instead-of-selling line', () => {
+        expect(IRON_COW_SETTINGS.has('itemTooltip_alchemyInsteadOfSelling')).toBe(true);
+        expect(IRON_COW_SETTINGS.has('itemTooltip_alchemyInsteadOfBuying')).toBe(true);
     });
 
     test('enabling the mode forces it off and snapshots the player own value', async () => {
         world.enabled = false;
         await ironCowMode.enable();
 
-        expect(Object.fromEntries(world.restored).itemTooltip_selfUseAlchemy).toBe(false);
-        expect(world.store.get('settings::toolasha_ironCowSnapshot_char1').itemTooltip_selfUseAlchemy).toEqual({
+        expect(Object.fromEntries(world.restored).itemTooltip_alchemyInsteadOfBuying).toBe(false);
+        expect(world.store.get('settings::toolasha_ironCowSnapshot_char1').itemTooltip_alchemyInsteadOfBuying).toEqual({
             type: 'checkbox',
             value: true,
         });
@@ -566,12 +561,12 @@ describe('iron cow mode hides the self-use alchemy tooltip lines', () => {
 
     test('disabling the mode puts the player own value back', async () => {
         world.store.set('settings::toolasha_ironCowSnapshot_char1', {
-            itemTooltip_selfUseAlchemy: { type: 'checkbox', value: true },
+            itemTooltip_alchemyInsteadOfBuying: { type: 'checkbox', value: true },
         });
 
         await ironCowMode.disable();
 
-        expect(world.restored).toEqual([['itemTooltip_selfUseAlchemy', true]]);
+        expect(world.restored).toEqual([['itemTooltip_alchemyInsteadOfBuying', true]]);
     });
 
     test('a snapshot that was cleared reads as absent: disabling again restores nothing and writes nothing', async () => {
@@ -606,16 +601,16 @@ describe('iron cow mode already on when a setting joins its list', () => {
     test('startup records the new setting as the player left it and forces it off', async () => {
         // A snapshot written by a build that did not manage the self-use lines yet
         world.store.set('settings::toolasha_ironCowSnapshot_char1', {
-            invWorth: { type: 'checkbox', value: false },
+            market_showOrderTotals: { type: 'checkbox', value: false },
         });
 
         await ironCowMode.reconcile();
 
         const snapshot = world.store.get('settings::toolasha_ironCowSnapshot_char1');
-        expect(snapshot.itemTooltip_selfUseAlchemy).toEqual({ type: 'checkbox', value: true });
+        expect(snapshot.itemTooltip_alchemyInsteadOfBuying).toEqual({ type: 'checkbox', value: true });
         // What was already snapshotted keeps the player's original, not the forced value
-        expect(snapshot.invWorth).toEqual({ type: 'checkbox', value: false });
-        expect(Object.fromEntries(world.restored).itemTooltip_selfUseAlchemy).toBe(false);
+        expect(snapshot.market_showOrderTotals).toEqual({ type: 'checkbox', value: false });
+        expect(Object.fromEntries(world.restored).itemTooltip_alchemyInsteadOfBuying).toBe(false);
     });
 
     test('nothing is written when every managed setting is already snapshotted', async () => {
@@ -640,12 +635,14 @@ describe('iron cow mode already on when a setting joins its list', () => {
 
     test('an unreadable snapshot is left alone, not rebuilt from the forced values', async () => {
         world.readFails = true;
-        world.store.set('settings::toolasha_ironCowSnapshot_char1', { invWorth: { type: 'checkbox', value: false } });
+        world.store.set('settings::toolasha_ironCowSnapshot_char1', {
+            market_showOrderTotals: { type: 'checkbox', value: false },
+        });
 
         await ironCowMode.reconcile();
 
         expect(world.store.get('settings::toolasha_ironCowSnapshot_char1')).toEqual({
-            invWorth: { type: 'checkbox', value: false },
+            market_showOrderTotals: { type: 'checkbox', value: false },
         });
         expect(world.restored).toEqual([]);
     });
@@ -656,7 +653,7 @@ describe('iron cow mode already on when a setting joins its list', () => {
 
         await ironCowMode.reconcile();
 
-        expect(world.store.get('settings::toolasha_ironCowSnapshot_char1').itemTooltip_selfUseAlchemy).toEqual({
+        expect(world.store.get('settings::toolasha_ironCowSnapshot_char1').itemTooltip_alchemyInsteadOfBuying).toEqual({
             type: 'checkbox',
             value: true,
         });
@@ -731,7 +728,9 @@ describe('iron cow mode locks the marketplace-screen tools', () => {
 
     test('a mode already on at upgrade snapshots the newly locked tools before forcing them, and restores them', async () => {
         // Snapshot written by a build whose list lacked the marketplace tools
-        world.store.set('settings::toolasha_ironCowSnapshot_char1', { invWorth: { type: 'checkbox', value: false } });
+        world.store.set('settings::toolasha_ironCowSnapshot_char1', {
+            market_showOrderTotals: { type: 'checkbox', value: false },
+        });
 
         await ironCowMode.reconcile();
 
@@ -750,7 +749,7 @@ describe('iron cow mode locks the marketplace-screen tools', () => {
 });
 
 describe('iron cow mode locks the skill-page pricing buttons', () => {
-    const BUTTONS = ['actionPanel_showPricingMode', 'actionPanel_showCraftToggle', 'actionPanel_showSellTaxToggle'];
+    const BUTTONS = ['actionPanel_showPricingMode', 'actions_missingMaterialsButton', 'actionPanel_showSellTaxToggle'];
 
     beforeEach(() => {
         world.characterId = 'char1';
@@ -773,7 +772,7 @@ describe('iron cow mode locks the skill-page pricing buttons', () => {
         await ironCowMode.enable();
         const snapshot = world.store.get('settings::toolasha_ironCowSnapshot_char1');
         expect(snapshot.actionPanel_showPricingMode).toEqual({ type: 'checkbox', value: true });
-        expect(snapshot.actionPanel_showCraftToggle).toEqual({ type: 'checkbox', value: false });
+        expect(snapshot.actions_missingMaterialsButton).toEqual({ type: 'checkbox', value: false });
         const forced = Object.fromEntries(world.restored);
         for (const id of BUTTONS) expect(forced[id], id).toBe(false);
 
@@ -781,12 +780,14 @@ describe('iron cow mode locks the skill-page pricing buttons', () => {
         await ironCowMode.disable();
         const back = Object.fromEntries(world.restored);
         expect(back.actionPanel_showPricingMode).toBe(true);
-        expect(back.actionPanel_showCraftToggle).toBe(false);
+        expect(back.actions_missingMaterialsButton).toBe(false);
         expect(back.actionPanel_showSellTaxToggle).toBe(true);
     });
 
     test('a mode already on at upgrade snapshots the buttons before forcing them, and restores them', async () => {
-        world.store.set('settings::toolasha_ironCowSnapshot_char1', { invWorth: { type: 'checkbox', value: false } });
+        world.store.set('settings::toolasha_ironCowSnapshot_char1', {
+            market_showOrderTotals: { type: 'checkbox', value: false },
+        });
 
         await ironCowMode.reconcile();
 
@@ -801,5 +802,122 @@ describe('iron cow mode locks the skill-page pricing buttons', () => {
         const back = Object.fromEntries(world.restored);
         expect(back.actionPanel_showPricingMode).toBe(true);
         expect(back.actionPanel_showSellTaxToggle).toBe(true);
+    });
+});
+
+describe('iron cow mode gives back a setting that left its list', () => {
+    const KEY = 'settings::toolasha_ironCowSnapshot_char1';
+    const box = (value) => ({ type: 'checkbox', value });
+    const level = (value) => ({ type: 'select', value });
+    // What an older build left: net worth forced off, the player's values in the snapshot beside a locked one
+    const LOCKED = { market_showOrderTotals: box(true) };
+
+    let config;
+
+    beforeEach(async () => {
+        config = (await import('../../core/config.js')).default;
+        Object.assign(world, {
+            characterId: 'char1',
+            store: new Map(),
+            restored: [],
+            switchOnRead: false,
+            switchOnWrite: false,
+            enabled: true,
+            settingsSaved: true,
+            saveGate: null,
+        });
+    });
+    afterEach(() => {
+        delete config.settingsMap.networth;
+        delete config.settingsMap.networth_highEnhancementMinLevel;
+        world.settingsSaved = true;
+    });
+
+    const seed = (id, current, original) => {
+        config.settingsMap[id] =
+            typeof current === 'boolean' ? { type: 'checkbox', isTrue: current } : { type: 'select', value: current };
+        const entry = typeof original === 'boolean' ? box(original) : level(original);
+        world.store.set(KEY, original === undefined ? { ...LOCKED } : { ...LOCKED, [id]: entry });
+    };
+
+    test.each([
+        ['was on', 'networth', false, true, [['networth', true]]],
+        ['was off', 'networth', false, false, []],
+        ['has no entry', 'networth', false, undefined, []],
+        ['was changed since', 'networth', true, false, []],
+        [
+            'a non-default number',
+            'networth_highEnhancementMinLevel',
+            13,
+            15,
+            [['networth_highEnhancementMinLevel', 15]],
+        ],
+        [
+            'a released dropdown',
+            'actionQueue_valueMode',
+            'profit',
+            'estimated_value',
+            [['actionQueue_valueMode', 'estimated_value']],
+        ],
+    ])('%s', async (_name, id, current, original, written) => {
+        seed(id, current, original);
+
+        await ironCowMode.reconcile();
+
+        expect(world.restored.filter(([key]) => key === id)).toEqual(written);
+        expect(world.store.get(KEY)).not.toHaveProperty(id);
+        expect(world.store.get(KEY).market_showOrderTotals).toEqual(LOCKED.market_showOrderTotals);
+
+        world.restored = [];
+        await ironCowMode.reconcile();
+        expect(world.restored.filter(([key]) => key === id)).toEqual([]);
+    });
+
+    test('keeps the entry when the restored value could not be saved', async () => {
+        seed('networth', false, true);
+        world.settingsSaved = false;
+
+        await ironCowMode.reconcile();
+
+        expect(world.store.get(KEY).networth).toEqual(box(true));
+    });
+
+    test("the player's own change drops an entry that could not be dropped", async () => {
+        const listeners = {};
+        config.onSettingChange = (id, callback) => {
+            listeners[id] = callback;
+            return () => delete listeners[id];
+        };
+        seed('networth', false, true);
+        world.settingsSaved = false;
+        await ironCowMode.reconcile();
+        world.settingsSaved = true;
+
+        await listeners.networth(false);
+
+        expect(world.store.get(KEY)).not.toHaveProperty('networth');
+        delete config.onSettingChange;
+    });
+
+    test.each(['inventoryDoubleClickMarket', 'actions_arbitrageBoard', 'market_itemFinder'])(
+        'records %s before locking it for a player already in the mode',
+        async (id) => {
+            config.settingsMap[id] = { type: 'checkbox', isTrue: true };
+            world.store.set(KEY, { ...LOCKED });
+
+            await ironCowMode.reconcile();
+
+            expect(world.store.get(KEY)[id]).toEqual(box(true));
+            expect(world.restored).toContainEqual([id, false]);
+            delete config.settingsMap[id];
+        }
+    );
+
+    test('turning the mode off before the reconcile still gives it back', async () => {
+        seed('networth', false, true);
+
+        await ironCowMode.disable();
+
+        expect(world.restored).toContainEqual(['networth', true]);
     });
 });

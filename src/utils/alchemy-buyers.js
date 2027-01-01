@@ -20,7 +20,7 @@ import dataManager from '../core/data-manager.js';
 import marketAPI from '../api/marketplace.js';
 import { treasureTracker } from './bundle-bridge.js';
 import { formatKMB } from './formatters.js';
-import { isIronCowCharacter } from './ironcow-valuation.js';
+import { cannotBuy } from './ironcow-valuation.js';
 import { getItemPriceInfo, getPricingMode } from './market-data.js';
 import { MIN_BUYER_PERCENT } from './profit-constants.js';
 import { calculatePriceAfterTax, calculateValueAfterTax } from './profit-helpers.js';
@@ -137,11 +137,11 @@ export function makeBuyerPricing() {
 /**
  * The prices one pass over alchemy figures judges its sales by.
  * @returns {{listed: Object, offered: Object}|null} Null where the rule does not apply: a player who sells into buy
- *   offers, an Iron Cow, who sells nothing on the market, or prices not loaded yet, which say nothing about buyers
+ *   offers, an Iron Cow or Iron Cow Mode, who sell nothing on the market, or prices not loaded yet, which say nothing about buyers
  */
 export function saleBuyers() {
     try {
-        return isIronCowCharacter() || marketAPI.isLoaded?.() === false ? null : makeBuyerPricing();
+        return cannotBuy() || marketAPI.isLoaded?.() === false ? null : makeBuyerPricing();
     } catch (error) {
         console.error('[AlchemyBuyers] Reading the buy offers failed:', error);
         return null;

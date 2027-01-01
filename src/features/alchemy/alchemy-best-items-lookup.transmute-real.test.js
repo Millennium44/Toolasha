@@ -32,7 +32,7 @@ const books = vi.hoisted(() => ({
 
 vi.mock('../../core/config.js', () => ({
     default: {
-        getSetting: (key) => (Object.hasOwn(settings.values, key) ? settings.values[key] : true),
+        getSetting: (key) => (Object.hasOwn(settings.values, key) ? settings.values[key] : key !== 'ironCow_enabled'),
         getSettingValue: (key, fallback) => settings.values[key] ?? fallback,
         setSettingValue: (key, value) => {
             settings.values[key] = value;
@@ -755,7 +755,7 @@ describe('transmute rows through the real lookup', () => {
         await want(25);
         unfoldBox();
         const text = box().textContent + [...box().querySelectorAll('[title]')].map((n) => n.title).join(' ');
-        expect(text).toMatch(/market value/);
+        expect(text).toMatch(/\bvalue\b/i);
         expect(text).not.toMatch(/buying|bought|Buy prices/i);
     });
 });

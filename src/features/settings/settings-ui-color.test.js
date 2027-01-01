@@ -84,10 +84,13 @@ describe('SettingsUI typed hex color', () => {
     });
 
     test('a locked color setting reverts the typed box and shows nothing unsaved', async () => {
-        const inputHTML = settingsUI.generateSettingInput('color_invBadge_ask', { type: 'color', default: '#112233' });
+        const inputHTML = settingsUI.generateSettingInput('color_queueLength_known', {
+            type: 'color',
+            default: '#112233',
+        });
         document.body.innerHTML = `<div class="toolasha-setting" data-type="color">${inputHTML}</div>`;
-        const lockedPicker = document.getElementById('color_invBadge_ask');
-        const lockedText = document.getElementById('color_invBadge_ask_text');
+        const lockedPicker = document.getElementById('color_queueLength_known');
+        const lockedText = document.getElementById('color_queueLength_known_text');
         const spy = vi.spyOn(ironCowMode, 'isEnabled').mockReturnValue(true);
         try {
             lockedText.value = 'F80';
