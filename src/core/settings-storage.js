@@ -2460,10 +2460,10 @@ class SettingsStorage {
      *   defaults rather than anyone's choice
      * @private
      */
-    _keepIronCowMode(source, before, modeManagedIds) {
+    _keepIronCowMode(source, before, modeManagedIds, alsoHold = []) {
         const sourceOn = valueOf(source.ironCow_enabled);
         const targetOn = valueOf(before?.ironCow_enabled);
-        const held = ['ironCow_enabled', ...(sourceOn || targetOn ? modeManagedIds : [])];
+        const held = ['ironCow_enabled', ...(sourceOn || targetOn ? modeManagedIds : []), ...alsoHold];
         // A target with no map takes the defaults, so a first run does not read the held ids as new to it. One
         // with a map keeps lacking what it lacked: the loader answers those, pinning what an older player had
         const local = before ?? {};
@@ -2600,9 +2600,11 @@ class SettingsStorage {
      *
      * @param {string} sourceId - The character to copy settings from
      * @param {Iterable<string>} [modeManagedIds] - The settings Iron Cow mode holds (see `_keepIronCowMode`)
+     * @param {(map: Object, snapshot: Object|null, key: string) => {map: Object, hold: string[]}} [ownValues] - The source map with
+     *   the mode's released settings as its player had them, given a `tryGet` of the source's snapshot
      * @returns {Promise<boolean>} True when a map was found and written
      */
-    async copySettingsFromCharacter(sourceId, modeManagedIds = []) {
+    async copySettingsFromCharacter(sourceId, modeManagedIds = [], ownValues = null) {
         if (!sourceId || !this.currentCharacterId || String(sourceId) === String(this.currentCharacterId)) {
             return false;
         }
@@ -2619,9 +2621,12 @@ class SettingsStorage {
             console.warn('[SettingsStorage] Settings not copied: the character changed while the source map loaded');
             return false;
         }
+        const snapshotKey = `toolasha_ironCowSnapshot_${sourceId}`;
+        const snapshot = ownValues && (await storage.tryGet(snapshotKey, this.storageArea));
         const { readable, map: before } = await this._readMap(destinationKey);
-        if (!readable) return false;
-        const { map, filled } = this._keepIronCowMode(sourceMap, before, modeManagedIds);
+        if (!readable || this.getCharacterStorageKey() !== destinationKey) return false;
+        const source = ownValues ? ownValues(sourceMap, snapshot, snapshotKey) : { map: sourceMap, hold: [] };
+        const { map, filled } = this._keepIronCowMode(source.map, before, modeManagedIds, source.hold);
         const options = { absentIsChange: true, fillOnly: filled };
         if (!(await this._writeMapWithStamps(destinationKey, map, before, options))) return false;
         // The map is the source character's; the migration record left behind is

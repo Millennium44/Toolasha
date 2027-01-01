@@ -317,6 +317,8 @@ class InventoryBadgeManager {
             'expectedValue_respectPricingMode',
             // A chest tile is its contents less the key, priced this way
             'profitCalc_keyPricingMode',
+            // How an iron cow's items are valued
+            'profitCalc_ironCowValuation',
             // Token values (and every other market-priced tile) are taken net of tax under this one
             'invSort_netOfTax',
             // Guild credit tiles are valued only while this is on

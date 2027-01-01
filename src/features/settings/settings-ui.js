@@ -1930,6 +1930,8 @@ class SettingsUI {
                 }
             }
             repaint();
+            // A leftover snapshot gives released settings back on turn-on
+            if (turnedOn) this._syncPanelToIronCow(ironCowMode.givenBackOnEnable);
         } catch (error) {
             console.error('[SettingsUI] Toggling a mode failed:', error);
         } finally {

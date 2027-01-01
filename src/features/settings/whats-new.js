@@ -47,7 +47,7 @@ import {
     unofferedSettingIds,
     markOffered,
 } from './whats-new-core.js';
-import { pricingRowsLocked, IRON_COW_SETTINGS } from './iron-cow-mode.js';
+import { pricingRowsLocked, IRON_COW_SETTINGS, ownValuesOfCopied } from './iron-cow-mode.js';
 import { registerFloatingPanel, unregisterFloatingPanel, bringPanelToFront } from '../../utils/panel-z-index.js';
 import { applyTouchTarget } from '../../utils/touch-target.js';
 import { openSettings } from '../ui/command-palette.js';
@@ -921,7 +921,7 @@ class WhatsNew {
         if (!sourceId) {
             return false;
         }
-        const result = await config.copySettingsFromCharacter(sourceId, IRON_COW_SETTINGS);
+        const result = await config.copySettingsFromCharacter(sourceId, IRON_COW_SETTINGS, ownValuesOfCopied);
         if (!result?.success) {
             if (result?.notKept) showToast(result.error, { kind: 'error', duration: 0 });
             return false;

@@ -234,6 +234,99 @@ export const IRON_COW_UNLOCKED_PRICED = new Set([
 ]);
 
 /**
+ * Settings the mode forced off in released builds and no longer locks. In data an older build wrote with the mode
+ * on, their values are the mode's, not the player's.
+ */
+export const IRON_COW_RELEASED = new Set([
+    'actionPanel_foragingTotal',
+    'actionPanel_hideNegativeProfit',
+    'actionPanel_showCraftToggle',
+    'actionPanel_showProfitDetail',
+    'actionPanel_showProfitPerHour_gathering',
+    'actionPanel_showProfitPerHour_production',
+    'actionQueue_showValue',
+    'actionQueue_valueMode',
+    'alchemy_openBestAction',
+    'alchemy_profitDisplay',
+    'color_invBadge_ask',
+    'color_invBadge_bid',
+    'enhanceSim_planBestProtection',
+    'expectedValue_respectPricingMode',
+    'expectedValue_showDrops',
+    'guildTrialTmAbilities',
+    'invCategoryTotals',
+    'invWorth',
+    'inv_valueBadges',
+    'itemTooltip_detailedProfit',
+    'itemTooltip_expectedValue',
+    'itemTooltip_multiActionProfit',
+    'itemTooltip_prices',
+    'itemTooltip_profit',
+    'itemTooltip_selfUseAlchemy',
+    'itemTooltip_selfUseKeepChip',
+    'labyrinthShopPrices',
+    'market_showPhiloCalculator',
+    'networkAlert',
+    'networth',
+    'networth_abilityBooksAsInventory',
+    'networth_highEnhancementMinLevel',
+    'networth_highEnhancementUseCost',
+    'networth_historyChart',
+    'networth_includeCowbells',
+    'networth_includeGuildCredits',
+    'networth_includeGuildTokens',
+    'networth_includeLabyrinthTokens',
+    'networth_includeTaskTokens',
+    'profitCalc_keyPricingMode',
+    'shopTokenValues',
+    'taskProfitCalculator',
+]);
+
+/** Every setting the mode forces or has forced */
+export const IRON_COW_EVER_FORCED = new Set([...IRON_COW_SETTINGS, ...IRON_COW_RELEASED]);
+
+/**
+ * When this device first gave this character its released settings back: a settings history copy from before then
+ * holds the mode's values for them. Device-local, as the history is.
+ * @param {string} characterId
+ * @returns {string}
+ */
+const ownSinceKey = (characterId) => `toolasha_local_ironCowOwnSince_${characterId}`;
+
+/**
+ * @param {string} characterId
+ * @returns {Promise<number|null>} Epoch ms, or null when not known
+ */
+export async function ironCowOwnSince(characterId) {
+    const at = await storage.get?.(ownSinceKey(characterId), 'settings', null);
+    return Number.isFinite(at) ? at : null;
+}
+
+/**
+ * Settings to copy from another character, with the released ones as its player had them. An older build's snapshot
+ * still holds their originals; with the mode on and no readable snapshot they cannot be told from the mode's, and
+ * are left out of the copy.
+ * @param {Object} map - The source's stored map
+ * @param {{found: boolean, value: *}|null} read - `tryGet` of the source's snapshot
+ * @returns {{map: Object, hold: string[]}} The map to copy, and the ids the target keeps its own values of
+ */
+export function ownValuesOfCopied(map, read, key) {
+    const on = map[IRON_COW_ENABLED_SETTING];
+    if (!(on?.isTrue ?? on?.value)) return { map, hold: [] };
+    const snapshot = read?.found ? storage.parseJSON(read.value, key, null) : null;
+    if (!snapshot || typeof snapshot !== 'object') return { map, hold: [...IRON_COW_RELEASED] };
+    const own = { ...map };
+    for (const id of IRON_COW_RELEASED) {
+        const entry = map[id];
+        const original = snapshot[id];
+        if (!entry || !original || typeof original !== 'object') continue;
+        const field = Object.hasOwn(entry, 'value') ? 'value' : 'isTrue';
+        if (entry[field] === getIronCowDisabledValue(id)) own[id] = { ...entry, [field]: original.value };
+    }
+    return { map: own, hold: [] };
+}
+
+/**
  * Dropped from the locked set before a dropped id got its value back. Their rows have been unlocked since, so a
  * value at the forced one may be the player's own by now, and an old snapshot must not write over it.
  */
@@ -274,9 +367,21 @@ function getIronCowDisabledValue(settingId) {
     return false;
 }
 
+/**
+ * @param {string} settingId
+ * @param {*} value
+ * @returns {boolean} Whether this is the value the mode forces
+ */
+export function isIronCowForcedValue(settingId, value) {
+    return value === getIronCowDisabledValue(settingId);
+}
+
 class IronCowMode {
     /** Unsubscribers of {@link IronCowMode#_dropOnOwnChange} */
     _offOwnChange = [];
+
+    /** Released settings the last {@link IronCowMode#enable} wrote back */
+    givenBackOnEnable = [];
 
     /**
      * Per-character snapshot storage key.
@@ -340,7 +445,20 @@ class IronCowMode {
             (id) => stored[id] && typeof stored[id] === 'object' && stored[id].value !== getIronCowDisabledValue(id)
         );
         if (moved.some((id) => current[id].value !== getIronCowDisabledValue(id))) return {};
-        return Object.fromEntries(moved.map((id) => [id, stored[id]]));
+        const originals = Object.fromEntries(moved.map((id) => [id, stored[id]]));
+        // A released setting's original is only there too; carried over, it is given back once the mode is on
+        const released = Object.keys(stored).filter((id) => {
+            const entry = config.settingsMap[id];
+            if (!IRON_COW_RELEASED.has(id) || !entry || !stored[id] || typeof stored[id] !== 'object') return false;
+            return stored[id].value !== getIronCowDisabledValue(id);
+        });
+        const forced = (id) => {
+            const entry = config.settingsMap[id];
+            const value = entry.type === 'checkbox' ? (entry.isTrue ?? false) : entry.value;
+            return value === getIronCowDisabledValue(id);
+        };
+        if (released.every(forced)) for (const id of released) originals[id] = stored[id];
+        return originals;
     }
 
     /**
@@ -366,6 +484,7 @@ class IronCowMode {
         const key = this._snapshotKey();
         // The map holds nothing, or defaults standing in for settings that could not be read
         if (config.isSettingsReloading?.()) return false;
+        let written = null;
         try {
             const read = await storage.tryGet(key, 'settings');
             if (this._settingsGone(key) || this.isEnabled()) return null;
@@ -377,7 +496,7 @@ class IronCowMode {
                 if (!put?.written) return false;
             }
             let saved = false;
-            const found = { unrestored: null };
+            const found = { unrestored: null, written: null };
             const takenBy = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
             // The settings stay editable until the mode is on, so one changed while the snapshot was being
             // written is taken in by another
@@ -390,8 +509,10 @@ class IronCowMode {
                         found.unrestored ??= this._unrestoredOriginals(current, raw);
                         const snapshot = { ...current, [TAKEN_BY]: takenBy };
                         for (const [id, original] of Object.entries(found.unrestored)) {
-                            if (current[id]?.value === getIronCowDisabledValue(id)) snapshot[id] = original;
+                            if (!current[id] || current[id].value === getIronCowDisabledValue(id))
+                                snapshot[id] = original;
                         }
+                        found.written = snapshot;
                         return snapshot;
                     },
                     'settings'
@@ -401,6 +522,7 @@ class IronCowMode {
                 saved = JSON.stringify(this._captureManaged()) === JSON.stringify(current);
             }
             if (!saved) return false;
+            written = found.written;
         } catch (error) {
             console.error('[IronCowMode] Saving the snapshot failed:', error);
             return false;
@@ -418,7 +540,22 @@ class IronCowMode {
                 config.setSettingValue(id, val);
             }
         }
+        this.givenBackOnEnable = (await this._giveBack(key, written)).restored;
         return true;
+    }
+
+    /**
+     * Write back the released settings a stored snapshot still holds, and take those entries out of it.
+     * @param {string} key - `_snapshotKey()` the snapshot was read under
+     * @param {Object|null} stored - The stored snapshot, parsed
+     * @returns {Promise<{restored: string[], dropped: string[], left: number}>} `left`: entries still in it
+     */
+    async _giveBack(key, stored) {
+        const { held, restored } = this._restoreReleased(stored);
+        if (!held.length) return { restored, dropped: [], left: 0 };
+        if ((await this._dropReleased(key, stored, held)) === 'written') return { restored, dropped: held, left: 0 };
+        this._dropOnOwnChange(key, stored, held);
+        return { restored, dropped: [], left: held.length };
     }
 
     /**
@@ -477,7 +614,8 @@ class IronCowMode {
      * @param {string} key - `_snapshotKey()` when the change started
      * @param {Object} from - The snapshot restored from
      * @param {string[]} ids - The released ids it held
-     * @returns {Promise<boolean>} Whether they are gone
+     * @returns {Promise<'written'|'stale'|false>} `written` when they are gone, `stale` when the stored snapshot is no
+     *   longer this one, false when it could not be done
      */
     async _dropReleased(key, from, ids) {
         if (!(await this._settingsLanded(key, true))) return false;
@@ -494,7 +632,8 @@ class IronCowMode {
             },
             'settings'
         );
-        return Boolean(outcome?.written);
+        if (!outcome) return false;
+        return outcome.written ? 'written' : 'stale';
     }
 
     /**
@@ -508,8 +647,8 @@ class IronCowMode {
     _dropOnOwnChange(key, from, ids) {
         for (const id of ids) {
             const off = config.onSettingChange?.(id, async () => {
-                off?.();
-                if (!this._settingsGone(key)) await this._dropReleased(key, from, [id]);
+                // Kept on a failed write, so the next change tries again
+                if (this._settingsGone(key) || (await this._dropReleased(key, from, [id]))) off?.();
             });
             if (off) this._offOwnChange.push(off);
         }
@@ -526,7 +665,10 @@ class IronCowMode {
     async reconcile() {
         // Waits from an earlier pass; this one sets its own
         for (const off of this._offOwnChange.splice(0)) off();
-        if (!this.isEnabled()) return;
+        if (!this.isEnabled()) {
+            await this._markOwnSince();
+            return;
+        }
         const key = this._snapshotKey();
         // tryGet, not getJSON: an unreadable snapshot must not look absent, or it would be
         // rebuilt from the forced values and the player's originals lost
@@ -537,14 +679,8 @@ class IronCowMode {
         if (this._settingsGone(key) || !this.isEnabled()) return;
         const stored = read.found ? storage.parseJSON(read.value, key, null) : null;
         const snapshot = stored && typeof stored === 'object' ? { ...stored } : {};
-        const { held, restored } = this._restoreReleased(snapshot);
-        if (held.length) {
-            if (await this._dropReleased(key, stored, held)) {
-                for (const id of held) delete snapshot[id];
-            } else {
-                this._dropOnOwnChange(key, stored, held);
-            }
-        }
+        const { restored, dropped, left } = await this._giveBack(key, stored);
+        for (const id of dropped) delete snapshot[id];
         if (this._settingsGone(key) || !this.isEnabled()) return;
         let added = false;
         for (const id of IRON_COW_SETTINGS) {
@@ -557,13 +693,36 @@ class IronCowMode {
                     : { type: entry.type, value: entry.value };
             added = true;
         }
-        if (!added) return restored;
+        // Values given back but still in the snapshot have not landed: what a load shows next may be the mode's
+        if (!added) {
+            if (!left) await this._markOwnSince();
+            return restored;
+        }
         // Forcing a setting the stored snapshot does not hold would lose the player's value
         if ((await storage.setJSON(key, snapshot, 'settings', true)) === false) return restored;
         // The arriving character's settings are not this snapshot's; its own load reconciles them
         if (this._snapshotKey() !== key) return;
         this.reapply();
+        if (!left) await this._markOwnSince();
         return restored;
+    }
+
+    /**
+     * Record, once, when this character's released settings became the player's own here.
+     * @returns {Promise<void>}
+     */
+    async _markOwnSince() {
+        const cid = dataManager.getCurrentCharacterId?.();
+        if (!cid || config.isSettingsReloading?.()) return;
+        try {
+            await storage.update?.(
+                ownSinceKey(cid),
+                (at) => (Number.isFinite(at) ? undefined : Date.now()),
+                'settings'
+            );
+        } catch (error) {
+            console.error('[IronCowMode] Recording the release moment failed:', error);
+        }
     }
 
     /**
