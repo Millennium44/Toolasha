@@ -61,6 +61,7 @@ vi.mock('../../core/config.js', () => ({
     default: {
         getSetting: (id) => {
             if (id === 'skillbook') return settings.skillbook ?? true;
+            if (id === 'ironCow_enabled') return false;
             if (id === 'itemTooltip_hideInEnhanceSelector') return settings.hideInEnhanceSelector;
             if (id === 'itemTooltip_loadoutMarks') return settings.loadoutMarksEnabled;
             if (id === 'itemTooltip_selfUseAlchemy') return settings.selfUseAlchemy;

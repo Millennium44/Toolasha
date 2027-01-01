@@ -304,8 +304,8 @@ const schema = {
         title: 'Market',
         icon: '💰',
         settings: {
-            itemTooltip_profit: {
-                id: 'itemTooltip_profit',
+            market_showOrderTotals: {
+                id: 'market_showOrderTotals',
                 label: 'Profit in tooltips',
                 type: 'checkbox',
                 default: true,
@@ -319,8 +319,8 @@ const schema = {
             },
             // Both Iron-Cow-locked AND gated by a parent, the combination the two
             // painting passes used to fight over
-            invWorth: {
-                id: 'invWorth',
+            market_showQueueFillTime: {
+                id: 'market_showQueueFillTime',
                 label: 'Net worth breakdown',
                 type: 'checkbox',
                 default: true,
@@ -632,7 +632,7 @@ const { IRON_COW_SETTINGS } = await import('./iron-cow-mode.js');
 const { CHARACTER_MODES_KEY } = await import('./character-modes.js');
 
 /** The market settings this cut-down schema shares with the real Iron Cow list. */
-const LOCKED_IDS = ['itemTooltip_profit', 'invWorth'].filter((id) => IRON_COW_SETTINGS.has(id));
+const LOCKED_IDS = ['market_showOrderTotals', 'market_showQueueFillTime'].filter((id) => IRON_COW_SETTINGS.has(id));
 
 /**
  * Draw the panel into the document, the way the tab injection does.
@@ -1017,7 +1017,7 @@ describe('presets combine', () => {
         applyTicked('combat', 'market');
         await settle();
         expect(mocks.settingsMap.combatSim.isTrue).toBe(true);
-        expect(mocks.settingsMap.itemTooltip_profit.isTrue).toBe(true);
+        expect(mocks.settingsMap.market_showOrderTotals.isTrue).toBe(true);
     });
 
     test('a Restore beside the presets appears after an apply and undoes it, hiding both Restores', async () => {
@@ -1110,8 +1110,8 @@ describe('a mode stacks with a preset', () => {
 
         // The preset wrote true, and the mode's reapply put it straight back
         // off — Iron Cow wins now, not on its next enable
-        expect(mocks.settingsMap.itemTooltip_profit.isTrue).toBe(false);
-        expect(row('itemTooltip_profit').dataset.ironCowLocked).toBe('true');
+        expect(mocks.settingsMap.market_showOrderTotals.isTrue).toBe(false);
+        expect(row('market_showOrderTotals').dataset.ironCowLocked).toBe('true');
         expect(chip().getAttribute('aria-pressed')).toBe('true');
     });
 
@@ -1730,7 +1730,7 @@ describe('the search box', () => {
 
         expect(row('networth').style.display).toBe('flex');
         expect(row('actionBar_enabled').style.display).toBe('none');
-        expect(row('itemTooltip_profit').style.display).toBe('none');
+        expect(row('market_showOrderTotals').style.display).toBe('none');
     });
 
     test('the match is case-insensitive and a substring, not a whole word', async () => {
@@ -1749,7 +1749,7 @@ describe('the search box', () => {
         await typeSearch('stash');
 
         expect(row('networth').style.display).toBe('flex');
-        expect(row('itemTooltip_profit').style.display).toBe('none');
+        expect(row('market_showOrderTotals').style.display).toBe('none');
     });
 
     test('a section heading matches, and takes its whole section with it', async () => {
@@ -1760,7 +1760,7 @@ describe('the search box', () => {
         const market = card.querySelector('.toolasha-settings-group[data-group="market"]');
         expect(market.style.display).toBe('block');
         expect(row('networth').style.display).toBe('flex');
-        expect(row('itemTooltip_profit').style.display).toBe('flex');
+        expect(row('market_showOrderTotals').style.display).toBe('flex');
         expect(card.querySelector('.toolasha-settings-group[data-group="general"]').style.display).toBe('none');
     });
 
@@ -1967,7 +1967,7 @@ describe('injecting the tab into a panel React may take away', () => {
 
 describe('a panel load that predates an Iron Cow reconcile', () => {
     test('takes the runtime value of a managed setting over the stale stored one', async () => {
-        const id = 'itemTooltip_selfUseAlchemy';
+        const id = 'itemTooltip_alchemyInsteadOfBuying';
         mocks.settingsMap[id] = { id, type: 'checkbox', isTrue: false, value: false };
         // The stored read was captured before the reconcile forced the setting off
         mocks.loadResult = { ...mocks.settingsMap, [id]: { id, type: 'checkbox', isTrue: true, value: true } };
@@ -2120,7 +2120,7 @@ describe('Iron Cow catches up with settings it came to manage later', () => {
 describe('an open panel follows an Iron Cow reconcile', () => {
     test('the working copy and the input take the value the reconcile forced', async () => {
         const { default: ironCowMode } = await import('./iron-cow-mode.js');
-        const id = 'itemTooltip_selfUseAlchemy';
+        const id = 'itemTooltip_alchemyInsteadOfBuying';
         mocks.settingsMap[id] = { id, type: 'checkbox', isTrue: true, value: true };
         settingsUI.currentSettings = { [id]: { isTrue: true } };
         document.body.innerHTML = `<div class="toolasha-setting" data-setting-id="${id}">
@@ -2813,15 +2813,15 @@ describe('a row Iron Cow locks that a parent also gates', () => {
     test('switching Iron Cow off leaves the row greyed while its parent is off', () => {
         mocks.settingsMap['ironCow_enabled'].isTrue = true;
         drawPanel();
-        expect(row('invWorth').style.opacity).toBe('0.35');
+        expect(row('market_showQueueFillTime').style.opacity).toBe('0.35');
 
         // The mode goes off and the snapshot restores a parent that was off
         mocks.settingsMap['ironCow_enabled'].isTrue = false;
         mocks.settingsMap['networth'].isTrue = false;
         settingsUI.applyDisabledByState();
 
-        expect(row('invWorth').style.opacity).toBe('0.4');
-        expect(row('invWorth').style.pointerEvents).toBe('none');
+        expect(row('market_showQueueFillTime').style.opacity).toBe('0.4');
+        expect(row('market_showQueueFillTime').style.pointerEvents).toBe('none');
     });
 
     test('with the parent on, switching Iron Cow off returns the row to normal', () => {
@@ -2832,8 +2832,8 @@ describe('a row Iron Cow locks that a parent also gates', () => {
         mocks.settingsMap['networth'].isTrue = true;
         settingsUI.applyDisabledByState();
 
-        expect(row('invWorth').style.opacity).toBe('');
-        expect(row('invWorth').style.pointerEvents).toBe('');
+        expect(row('market_showQueueFillTime').style.opacity).toBe('');
+        expect(row('market_showQueueFillTime').style.pointerEvents).toBe('');
     });
 
     test('while the mode is on, its lock outranks the parent rather than being overwritten', () => {
@@ -2841,7 +2841,7 @@ describe('a row Iron Cow locks that a parent also gates', () => {
         mocks.settingsMap['networth'].isTrue = false;
         drawPanel();
 
-        expect(row('invWorth').style.opacity).toBe('0.35');
+        expect(row('market_showQueueFillTime').style.opacity).toBe('0.35');
     });
 });
 

@@ -29,7 +29,7 @@ import { parseShorthandAmount } from '../../utils/number-parser.js';
 import { navigateToMarketplace } from '../../utils/marketplace-tabs.js';
 import { patientTickPrice } from '../../utils/patient-tick.js';
 import { registerCommand, unregisterCommand } from '../../utils/command-registry.js';
-import { ironCowBook } from '../../utils/ironcow-valuation.js';
+import { cannotBuy, ironCowBook } from '../../utils/ironcow-valuation.js';
 import { getCustomPrice } from '../settings/custom-price-overrides.js';
 import { getAlchemyOutputShopValue } from '../../utils/alchemy-shop-value.js';
 import {
@@ -2515,6 +2515,10 @@ class PhiloCalculator {
                 switch (col.key) {
                     case 'name':
                         td.textContent = row.unpricedOutputs?.length ? `${value} †` : value;
+                        if (cannotBuy()) {
+                            if (row.unpricedOutputs?.length) td.title = 'A floor: an output has no price.';
+                            break;
+                        }
                         // The rest of the modal is about this item; the name is
                         // the way to it. Same pattern as the ledger's rows.
                         td.style.cursor = 'pointer';

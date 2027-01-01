@@ -21,6 +21,7 @@ import {
     combatAssignmentPanel,
     isTrialMaxxingInstalled,
 } from '../../utils/trialmaxxing-dom.js';
+import { cannotBuy } from '../../utils/ironcow-valuation.js';
 
 const SETTING = 'guildTrialTmAbilities';
 const DIM = '#9aa0c8';
@@ -46,9 +47,10 @@ export function unlearnedAssignedAbilities(panel) {
         const hrid = `/abilities/${fragment}`;
         if (!Object.hasOwn(details, hrid) || known.has(hrid)) continue;
         const { bookHrid, books, held } = explainAbilityCost(hrid, 1, { heldBooks: heldBookCount(hrid) });
-        let cost = 0;
+        // Nobody to buy from: no cost to state
+        let cost = cannotBuy() ? null : 0;
         let estimated = false;
-        if (books > 0) {
+        if (books > 0 && !cannotBuy()) {
             // What buying it costs in the player's pricing mode; 0 is no quote, not a free book
             const info = getItemPriceInfo(bookHrid, { context: 'profit', side: 'buy', marketQuote: true });
             cost = info.price > 0 ? books * info.price : null;
@@ -64,6 +66,7 @@ export function unlearnedAssignedAbilities(panel) {
  * @returns {string} The total line, or '' when nothing left to buy has a price
  */
 export function totalText(rows) {
+    if (cannotBuy()) return '';
     const buying = rows.filter((row) => !row.held);
     const priced = buying.filter((row) => row.cost !== null);
     // A total of nothing priced says nothing the rows do not
@@ -83,7 +86,7 @@ function text(value, style) {
 
 /** One ability: a button to its book's market page, or plain where the market would refuse */
 function abilityRow(row) {
-    const canOpen = navigateToMarketplace.canOpen?.(row.bookHrid) !== false;
+    const canOpen = !cannotBuy() && navigateToMarketplace.canOpen?.(row.bookHrid) !== false;
     const el = document.createElement(canOpen ? 'button' : 'div');
     el.dataset.ability = row.hrid;
     el.style.cssText =
@@ -99,7 +102,9 @@ function abilityRow(row) {
     const value = row.held
         ? 'you have the book, read it'
         : row.cost === null
-          ? 'no price'
+          ? cannotBuy()
+              ? ''
+              : 'no price'
           : `${formatKMB(row.cost)}${row.estimated ? ' (estimate)' : ''}`;
     el.append(
         spriteIcon(row.hrid, 22, 'abilities'),
@@ -157,8 +162,10 @@ class GuildTrialTmAbilities {
             this.unregister.push(() => dataManager.off?.(event, refresh));
         }
         this.unregister.push(onProfitPriceInputsChange(refresh));
-        const off = config.onSettingChange?.(SETTING, refresh);
-        if (typeof off === 'function') this.unregister.push(off);
+        for (const key of [SETTING, 'ironCow_enabled']) {
+            const off = config.onSettingChange?.(key, refresh);
+            if (typeof off === 'function') this.unregister.push(off);
+        }
         this.refresh();
     }
 

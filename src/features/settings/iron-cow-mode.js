@@ -31,7 +31,6 @@ const TAKEN_BY = '_takenBy';
  */
 export const IRON_COW_SETTINGS = new Set([
     // Market UI (all market_* keys + related)
-    'networkAlert',
     'marketFilter',
     'marketSort',
     'fillMarketOrderPrice',
@@ -61,7 +60,6 @@ export const IRON_COW_SETTINGS = new Set([
     // means disable() skips them in any snapshot an older build already wrote.
     'market_showOrderTotals',
     'market_showHistoryViewer',
-    'market_showPhiloCalculator',
     'market_showQueueLength',
     'market_showQueueFillTime',
     'market_enhanceProfitPerHour',
@@ -77,45 +75,18 @@ export const IRON_COW_SETTINGS = new Set([
     'profitCalc_patientTickBuy',
     'profitCalc_patientTickSell',
     'profitCalc_pricingNaming',
-    'actionPanel_showProfitPerHour_gathering',
-    'actionPanel_showProfitPerHour_production',
-    'actionPanel_showProfitDetail',
-    'actionPanel_foragingTotal',
-    'actionPanel_hideNegativeProfit',
     // Skill-page buttons that flip the pricing, craft-upgrade and sell-tax settings Iron Cow already locks
     'actionPanel_showPricingMode',
-    'actionPanel_showCraftToggle',
     'actionPanel_showSellTaxToggle',
-    'actionQueue_showValue',
-    'actionQueue_valueMode',
-    'alchemy_profitDisplay',
-    'alchemy_openBestAction',
-    'itemTooltip_profit',
-    'itemTooltip_detailedProfit',
-    'itemTooltip_multiActionProfit',
-    'itemTooltip_selfUseAlchemy',
     'itemTooltip_alchemyInsteadOfBuying',
     'itemTooltip_alchemyInsteadOfSelling',
     'itemTooltip_craftInsteadOfSelling',
-    'itemTooltip_selfUseKeepChip',
-    'taskProfitCalculator',
-    'profitCalc_keyPricingMode', // Prices in tooltips / UI
-    'itemTooltip_prices',
-    'itemTooltip_expectedValue',
-    'expectedValue_showDrops',
-    'expectedValue_respectPricingMode',
-    'labyrinthShopPrices',
-    'shopTokenValues',
     'dungeonShopPlanner',
     // Inventory value display
-    'invWorth',
-    'invCategoryTotals',
-    'inv_valueBadges',
     'invSort_netOfTax',
     // Missing materials marketplace button
     'actions_missingMaterialsButton',
     'actions_missingMaterialsButton_ignoreQueue',
-    'enhanceSim_planBestProtection',
     // Marketplace-screen and trading tools: they only act on the marketplace screen, on a buy or sell dialog,
     // or on your own listings, so a character with no marketplace has nothing for them to do
     'sellQueue',
@@ -137,12 +108,13 @@ export const IRON_COW_SETTINGS = new Set([
     'chestKeyMarketButton',
     'guildCreditExchangeAdvisor',
     // Books an Iron Cow character cannot buy
-    'guildTrialTmAbilities',
     // Color settings for market-only UI elements
-    'color_invBadge_ask',
-    'color_invBadge_bid',
     'color_queueLength_known',
     'color_queueLength_estimated',
+    // Opens the marketplace, or compares prices to buy at
+    'inventoryDoubleClickMarket',
+    'actions_arbitrageBoard',
+    'market_itemFinder',
 ]);
 
 /**
@@ -203,8 +175,6 @@ export const IRON_COW_UNLOCKED_PRICED = new Set([
     'alchemy_bestItems_volumeCap',
     'alchemy_bestItems_retransmute',
     'alchemy_bestItems_selfUse',
-    'market_itemFinder',
-    'actions_arbitrageBoard',
     'actions_craftEnhance',
     'itemTooltip_ownUseCompare',
     'itemTooltip_heldCraftCompare',
@@ -228,6 +198,39 @@ export const IRON_COW_UNLOCKED_PRICED = new Set([
     'treasureTracker_popup',
     'watchlist',
     'watchlist_inventoryDots',
+    // Figures about what the character holds, makes and does, which need no marketplace
+    'inv_valueBadges',
+    'invCategoryTotals',
+    'invWorth',
+    'alchemy_profitDisplay',
+    'actionPanel_showProfitDetail',
+    'actionPanel_showProfitPerHour_gathering',
+    'actionPanel_showProfitPerHour_production',
+    'actionPanel_foragingTotal',
+    'actionPanel_hideNegativeProfit',
+    'itemTooltip_expectedValue',
+    'expectedValue_showDrops',
+    'expectedValue_respectPricingMode',
+    'itemTooltip_multiActionProfit',
+    'itemTooltip_prices',
+    'itemTooltip_profit',
+    'itemTooltip_detailedProfit',
+    'actionQueue_showValue',
+    'actionQueue_valueMode',
+    'shopTokenValues',
+    'taskProfitCalculator',
+    'networkAlert',
+    'color_invBadge_ask',
+    'color_invBadge_bid',
+    'itemTooltip_selfUseAlchemy',
+    'itemTooltip_selfUseKeepChip',
+    'market_showPhiloCalculator',
+    'enhanceSim_planBestProtection',
+    'alchemy_openBestAction',
+    'actionPanel_showCraftToggle',
+    'profitCalc_keyPricingMode',
+    'labyrinthShopPrices',
+    'guildTrialTmAbilities',
 ]);
 
 /**
@@ -492,6 +495,23 @@ class IronCowMode {
     }
 
     /**
+     * For entries given back but not taken out of the snapshot: once the player changes one of those settings
+     * themselves, drop its entry, so a later load cannot put the old value over their choice.
+     * @param {string} key - `_snapshotKey()` when the reconcile started
+     * @param {Object} from - The snapshot restored from
+     * @param {string[]} ids - The ids still in it
+     * @returns {void}
+     */
+    _dropOnOwnChange(key, from, ids) {
+        for (const id of ids) {
+            const off = config.onSettingChange?.(id, async () => {
+                off?.();
+                if (!this._settingsGone(key)) await this._dropReleased(key, from, [id]);
+            });
+        }
+    }
+
+    /**
      * Bring a mode switched on by an older build up to the current list. A setting added to
      * {@link IRON_COW_SETTINGS} after the mode was enabled is in no snapshot and was never
      * forced, so its row would read locked while it stays on. Record its current value — still
@@ -512,8 +532,12 @@ class IronCowMode {
         const stored = read.found ? storage.parseJSON(read.value, key, null) : null;
         const snapshot = stored && typeof stored === 'object' ? { ...stored } : {};
         const { held, restored } = this._restoreReleased(snapshot);
-        if (held.length && (await this._dropReleased(key, stored, held))) {
-            for (const id of held) delete snapshot[id];
+        if (held.length) {
+            if (await this._dropReleased(key, stored, held)) {
+                for (const id of held) delete snapshot[id];
+            } else {
+                this._dropOnOwnChange(key, stored, held);
+            }
         }
         if (this._settingsGone(key) || !this.isEnabled()) return;
         let added = false;

@@ -78,12 +78,16 @@ describe('turning Iron Cow mode off, with the real settings saves', () => {
         world.store = new Map();
         world.failReads = 0;
         await config.loadSettings();
-        config.setSetting('invWorth', true);
+        config.setSetting('market_showOrderTotals', true);
         config.setSetting('sellQueue', true);
         await settingsStorage.whenSaved();
         expect(await ironCowMode.enable()).toBe(true);
         await settingsStorage.whenSaved();
-        expect([stored('ironCow_enabled'), stored('invWorth'), stored('sellQueue')]).toEqual([true, false, false]);
+        expect([stored('ironCow_enabled'), stored('market_showOrderTotals'), stored('sellQueue')]).toEqual([
+            true,
+            false,
+            false,
+        ]);
     });
     afterEach(() => {
         config.clearSettingsCache();
@@ -92,14 +96,22 @@ describe('turning Iron Cow mode off, with the real settings saves', () => {
 
     test('the originals are stored by the time the snapshot is cleared', async () => {
         expect(await ironCowMode.disable()).toBe(true);
-        expect([stored('ironCow_enabled'), stored('invWorth'), stored('sellQueue')]).toEqual([false, true, true]);
+        expect([stored('ironCow_enabled'), stored('market_showOrderTotals'), stored('sellQueue')]).toEqual([
+            false,
+            true,
+            true,
+        ]);
         expect(world.store.get(SNAPSHOT)).toBeNull();
     });
 
     test('a save refused on the way is carried by the last one, and the snapshot still cleared', async () => {
         world.failReads = 3;
         expect(await ironCowMode.disable()).toBe(true);
-        expect([stored('ironCow_enabled'), stored('invWorth'), stored('sellQueue')]).toEqual([false, true, true]);
+        expect([stored('ironCow_enabled'), stored('market_showOrderTotals'), stored('sellQueue')]).toEqual([
+            false,
+            true,
+            true,
+        ]);
         expect(world.store.get(SNAPSHOT)).toBeNull();
     });
 
@@ -108,7 +120,7 @@ describe('turning Iron Cow mode off, with the real settings saves', () => {
         expect(await ironCowMode.disable()).toBe(true);
         world.failReads = 0;
         // What a reload would find: the mode on, and the originals to put back
-        expect([stored('ironCow_enabled'), stored('invWorth')]).toEqual([true, false]);
-        expect(world.store.get(SNAPSHOT).invWorth.value).toBe(true);
+        expect([stored('ironCow_enabled'), stored('market_showOrderTotals')]).toEqual([true, false]);
+        expect(world.store.get(SNAPSHOT).market_showOrderTotals.value).toBe(true);
     });
 });

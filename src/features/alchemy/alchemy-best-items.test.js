@@ -101,7 +101,7 @@ vi.mock('../../core/config.js', () => ({
     default: {
         // 'alchemy_bestItems' and other gates default to on; keys tests care
         // about (the pricing mode, naming and per-side ticks) read back whatever was written.
-        getSetting: (key) => (Object.hasOwn(settings.values, key) ? settings.values[key] : true),
+        getSetting: (key) => (Object.hasOwn(settings.values, key) ? settings.values[key] : key !== 'ironCow_enabled'),
         COLOR_ACCENT: '#abcdef',
         getSettingValue: (key, fallback) => settings.values[key] ?? fallback,
         getPricingModeLabel: (mode) => `label:${mode}`,

@@ -572,9 +572,9 @@ export const MODE_PRESETS = [
         label: 'Iron Cow Mode',
         icon: '🐄',
         description:
-            'Disable all market & profit features for a no-marketplace playthrough. Unlike a preset this stays ' +
-            'on until you turn it off, and the settings it owns stay locked while it is. Net worth tracking keeps your setting.',
-        activeNote: 'ACTIVE — market features locked.',
+            'Turns off marketplace tools, buy buttons and pricing modes for a no-marketplace playthrough; net worth, ' +
+            'item values and profit figures keep your settings. Stays on until you turn it off.',
+        activeNote: 'ACTIVE — marketplace tools locked.',
     },
 ];
 

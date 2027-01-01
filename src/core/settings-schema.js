@@ -25,7 +25,7 @@ export const settingsGroups = {
                 type: 'checkbox',
                 default: false,
                 hidden: true,
-                help: 'Disable market and profit features for a no-marketplace playthrough. Net worth tracking keeps your setting.',
+                help: 'Turns off marketplace tools, buy buttons and pricing modes for a no-marketplace playthrough. Net worth, item values, profit figures and tooltips keep your settings.',
             },
         },
     },

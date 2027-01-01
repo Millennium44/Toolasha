@@ -18,7 +18,10 @@ for (const group of Object.values(settingsGroups)) {
 
 describe('iron cow mode accounts for every priced setting', () => {
     test('every setting Iron Cow locks declares needsPrices', () => {
-        const unflagged = [...IRON_COW_SETTINGS].filter((id) => !flagged.has(id));
+        // Locked for opening the marketplace, not for showing a price, so Essentials still holds it
+        const unflagged = [...IRON_COW_SETTINGS].filter(
+            (id) => !flagged.has(id) && id !== 'inventoryDoubleClickMarket'
+        );
         expect(
             unflagged,
             `IRON_COW_SETTINGS lists ${unflagged.join(', ')} without \`needsPrices: true\` in settings-schema.js. ` +
