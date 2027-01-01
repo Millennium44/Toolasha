@@ -222,6 +222,7 @@ vi.mock('../../core/config.js', () => ({
         getSetting: (key, fallback = false) => {
             if (key === 'combatSim_upgradeSkipSkillingRooms') return mocks.skipSkillingRooms;
             if (key === 'combatSim_partyFinder') return mocks.partyFinder;
+            if (key === 'ironCow_enabled') return mocks.ironCow === true;
             if (key === 'combatSim_talismanLineRanking') return mocks.talismanRanking;
             return fallback;
         },
@@ -6995,6 +6996,16 @@ describe('upgrade row handoff', () => {
             cost: 4_000_000,
             label: 'Dojo Lv5',
         });
+    });
+
+    test('Iron Cow Mode keeps Save and draws no Market or Watch', () => {
+        mocks.ironCow = true;
+        onTestFinished(() => (mocks.ironCow = false));
+        const row = candidate({ upgradeHrid: '/items/plate', upgradeLevel: 7, type: 'tier' });
+        const html = upgradeRowActionsHtml(row);
+        expect(html).toContain('Save for this');
+        expect(html).not.toContain('data-buy-action="market"');
+        expect(html).not.toContain('data-buy-action="watch"');
     });
 
     test('a row that buys nothing draws no buttons', () => {

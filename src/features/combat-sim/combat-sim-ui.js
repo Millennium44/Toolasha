@@ -247,7 +247,7 @@ import {
     wearsNoBelt,
 } from './talisman-upgrade-candidates.js';
 import { planNewTalismans } from './talisman-new-talismans.js';
-import { isIronCowCharacter } from '../../utils/ironcow-valuation.js';
+import { cannotBuy, isIronCowCharacter } from '../../utils/ironcow-valuation.js';
 import { makeOrbSolver } from '../talismans/talisman-ranking-view.js';
 import { getBeltSlotCount } from '../../utils/talisman-bonuses.js';
 import {
@@ -3899,6 +3899,8 @@ const ROW_ACTION_STYLE =
  * bill and goes through the missing-materials tabs, the same machinery a house
  * level's bill uses.
  *
+ * A player who cannot buy gets no Market and no Watch: only Save, and Enhance.
+ *
  * @param {Object} result - A row from the upgrade analysis, or a budget pick
  * @returns {string} HTML, empty for rows that buy nothing
  */
@@ -3911,6 +3913,8 @@ export function upgradeRowActionsHtml(result) {
     // while books are still needed: no level goal to save for, nothing at cost 0
     const checkedAbility = Boolean(result?.candidate?.checkedAbility);
     if (checkedAbility && !(result.cost == null || result.cost > 0)) return '';
+
+    const noMarket = cannotBuy();
 
     const attrs =
         `data-buy-hrid="${buy.itemHrid || ''}" data-buy-level="${buy.enhancementLevel}" ` +
@@ -3928,7 +3932,7 @@ export function upgradeRowActionsHtml(result) {
             data-house-cost="${cost}" data-house-label="${escapeAttribute(buy.house.label)}"
             title="Save towards ${escapeAttribute(buy.house.label)} in Equipment Savings"
             style="${ROW_ACTION_STYLE}">Save for this</button>`;
-        if (!buy.itemHrid) return saveHouse;
+        if (!buy.itemHrid || noMarket) return saveHouse;
         // The whole bill rides the button, so the click can open every line at
         // once through the missing-materials tabs; the single-item attributes
         // stay as the fallback when that module is not loaded
@@ -3957,6 +3961,9 @@ export function upgradeRowActionsHtml(result) {
             title="Save towards ${escapeAttribute(buy.ability.label)} in Equipment Savings"
             style="${ROW_ACTION_STYLE}">Save for this</button>`;
     }
+
+    // Enhance opens the game's Enhancing screen, not the market, so it stays
+    if (noMarket && (buy.routeMaterials || buy.refineMaterials || !buy.selfEnhance)) return save;
 
     // A row priced by a Craft or Mirror route buys that route's inputs, not the item: Market opens them
     // (a craft through its missing-materials list, which counts what you hold), and there is no Watch, as
