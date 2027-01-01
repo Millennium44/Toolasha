@@ -2681,7 +2681,9 @@ describe('rebuilding history from the chat log', () => {
         }
     }
 
-    const year = new Date().getFullYear();
+    // Chat lines carry no year: the tracker reads them as the latest August 4 already past
+    const thisYear = new Date().getFullYear();
+    const year = new Date() < new Date(thisYear, 7, 5) ? thisYear - 1 : thisYear;
     const at = (h, m, s) => new Date(year, 7, 4, h, m, s, 0);
 
     test('a key-to-key pair becomes a run, dated and named', async () => {
