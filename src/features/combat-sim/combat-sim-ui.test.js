@@ -379,7 +379,7 @@ vi.mock('../../core/data-manager.js', () => ({
         getSkills: () => [],
         getCurrentCharacterId: () => mocks.characterId,
         getCurrentCharacterName: () => mocks.characterName ?? 'Me',
-        getCurrentCharacterGameMode: () => 'standard',
+        getCurrentCharacterGameMode: () => mocks.gameMode ?? 'standard',
         getLearnedAbilities: () => mocks.learned || [],
         getInitClientData: () => ({
             levelExperienceTable: Array.from({ length: 201 }, (_, level) => 1000 * level),
@@ -6349,6 +6349,35 @@ describe('the all-zones table', () => {
             expect(zoneCell('Fly').textContent).not.toContain('[D]');
             const headers = [...ui.panel.querySelectorAll('#mwi-csim-results th')].map((th) => th.dataset.col);
             expect(headers).not.toEqual(expect.arrayContaining(['clearsPerDay', 'failsPerDay', 'avgClearTime']));
+        });
+
+        it.each([
+            ['a real Iron Cow', 'ironcow', false, 'totalXP'],
+            ['Iron Cow Mode', 'standard', true, 'totalXP'],
+            ['neither', 'standard', false, 'score'],
+        ])('%s: the unpicked All Zones sort, the Revenue heading and the cost note', async (_n, mode, on, col) => {
+            mocks.gameMode = mode;
+            mocks.ironCow = on;
+            onTestFinished(() => {
+                mocks.gameMode = undefined;
+                mocks.ironCow = false;
+            });
+            const valued = col === 'totalXP';
+            ui._allZonesSortCol = 'score';
+            ui._allZonesSortPicked = false;
+
+            await ui._displayAllZonesResults([zoneResult('Fly')], 1, {});
+
+            expect(ui._allZonesSortCol).toBe(col);
+            expect(ui.panel.querySelector('th[data-col="revenue"]').textContent).toContain(
+                valued ? 'Drop value' : 'Rev/hr'
+            );
+            expect(ui.upgradeCostNoteHtml().includes('not a cost')).toBe(valued);
+
+            // A picked sort wins
+            ui.panel.querySelector('th[data-col="score"]').click();
+            await Promise.resolve();
+            expect(ui._allZonesSortCol).not.toBe('totalXP');
         });
 
         test('a saved sort on a now-hidden dungeon column falls back to the default Score sort', async () => {

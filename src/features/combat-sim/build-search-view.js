@@ -1309,7 +1309,7 @@ export class BestBuildSection {
             size,
             objective,
             budget,
-            ironCow: isIronCowCharacter(),
+            ironCow: cannotBuy(),
             baseLabel,
             baseName,
             notWorn,

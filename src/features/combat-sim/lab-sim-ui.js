@@ -10185,7 +10185,7 @@ class LabSimUI {
         sharedStyles.redraw = redrawAll;
         if (!checked) html += this._renderAllFightsLevelSection(levelSorted, sharedStyles);
         if (!checked) html += this._renderAllFightsTokenSection(tokenResults, sharedStyles);
-        container.innerHTML = html;
+        container.innerHTML = (combatSimUI.upgradeCostNoteHtml?.() ?? '') + html;
         this._registerViewRedraw(checked ? 'checked-combat' : 'combat', container, redrawAll);
         this._wireLabCards(container);
         if (checked) this._wireCheckedHeading('combat', container);
@@ -11680,7 +11680,7 @@ class LabSimUI {
             if (tokenResults.length > 0) html += asCards ? renderTokenCards() : renderTokenTable();
             if (communityResults.length > 0) html += asCards ? renderCommunityCards() : renderCommunityTable();
             if (goldResults.length > 0) html += asCards ? renderGoldCards() : renderGoldTable();
-            container.innerHTML = html;
+            container.innerHTML = (combatSimUI.upgradeCostNoteHtml?.() ?? '') + html;
             this._registerViewRedraw('single', container, renderAll);
             // Re-wired on every render: a sort rebuilds the table, and buttons
             // wired to the elements it threw away do nothing at all
@@ -13784,7 +13784,7 @@ class LabSimUI {
             if (guildRows.length > 0) html += asCards ? renderGuildCards() : renderGuildTable();
             if (communityRows.length > 0) html += asCards ? renderCommunityCards() : renderCommunityTable();
             if (goldRows.length > 0) html += asCards ? renderGoldCards() : renderGoldTable();
-            container.innerHTML = html;
+            container.innerHTML = (combatSimUI.upgradeCostNoteHtml?.() ?? '') + html;
             this._registerViewRedraw(checked ? 'checked-skilling' : 'skilling', container, renderAll);
             // Re-wired on every render: a sort rebuilds the tables, and buttons
             // wired to the elements it threw away do nothing at all
