@@ -24,6 +24,9 @@ vi.mock('../../utils/overlay-rows.js', () => ({
     registerRow: (definition) => {
         game.rows[definition.key] = definition;
     },
+    unregisterRow: (key) => {
+        delete game.rows[key];
+    },
 }));
 
 vi.mock('./index.js', () => ({
@@ -60,6 +63,7 @@ vi.mock('../../utils/ability-books.js', () => ({
 }));
 
 await import('./networth-rows.js');
+const { default: config } = await import('../../core/config.js');
 
 /** The three tiles that are a field of net worth and open its chart */
 const CHART_TILES = ['coins', 'marketListings', 'inventoryValue'];
@@ -259,4 +263,12 @@ describe('the next ability book tile', () => {
         expect(container.textContent).not.toContain('shop');
         expect(container.title).not.toContain('Tester');
     });
+});
+
+test('the Market Listings tile is withdrawn while Iron Cow Mode is on, and comes back', () => {
+    const set = (on) => config.setSetting('ironCow_enabled', on);
+    set(true);
+    expect(game.rows.marketListings).toBeUndefined();
+    set(false);
+    expect(game.rows.marketListings.name).toBe('Market Listings');
 });

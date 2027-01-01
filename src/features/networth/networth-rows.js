@@ -21,7 +21,8 @@
  * Toolasha's own.
  */
 
-import { registerRow } from '../../utils/overlay-rows.js';
+import config from '../../core/config.js';
+import { registerRow, unregisterRow } from '../../utils/overlay-rows.js';
 import { abilityBookPanel, abilityPlans } from '../abilities/ability-book-panel.js';
 import { cheapestNextLevel } from '../../utils/ability-books.js';
 import { formatLargeNumber, formatWithSeparator } from '../../utils/formatters.js';
@@ -98,7 +99,7 @@ registerRow({
     onOpen: openHistoryChart,
 });
 
-registerRow({
+const LISTINGS_ROW = {
     key: 'marketListings',
     empty: 'No listings',
     name: 'Market Listings',
@@ -115,7 +116,21 @@ registerRow({
         container.title = 'What your open market listings are worth.\nDouble-click for the net worth history chart.';
     },
     onOpen: openHistoryChart,
-});
+};
+registerRow(LISTINGS_ROW);
+
+// A player in Iron Cow Mode has no listings, so the tile is withdrawn while it is on
+let listingsWithdrawn = false;
+function syncListingsRow() {
+    const withdraw = config.getSetting('ironCow_enabled') === true;
+    if (withdraw === listingsWithdrawn) return;
+    listingsWithdrawn = withdraw;
+    if (withdraw) unregisterRow(LISTINGS_ROW.key);
+    else registerRow(LISTINGS_ROW);
+}
+config.onSettingChange?.('ironCow_enabled', syncListingsRow);
+config.onSettingsLoaded?.(syncListingsRow);
+syncListingsRow();
 
 registerRow({
     key: 'inventoryValue',
