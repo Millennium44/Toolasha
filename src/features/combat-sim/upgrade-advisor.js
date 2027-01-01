@@ -5664,7 +5664,8 @@ export function lowerStartRoutes({ itemHrid, level, worn = [], keep = false, loc
               : [];
         const levelOf = (route) => (lowerLock ? route.fromLevel : route.upgradeBaseLevel);
         const owned = routes.filter((route) => route.baseAcquisition === 'owned');
-        let match = owned.find((route) => levelOf(route) === lock.level);
+        // A lower copy still to be bought is not one already held
+        let match = lowerLock && !lock.owned ? undefined : owned.find((route) => levelOf(route) === lock.level);
         // A copy enhanced since is still the one the lower route is run on. A copy below the locked level is another
         if (!match && lowerLock && lock.owned) {
             match = owned.filter((route) => levelOf(route) > lock.level).sort((a, b) => levelOf(b) - levelOf(a))[0];

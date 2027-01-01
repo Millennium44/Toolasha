@@ -2148,6 +2148,26 @@ describe('routes that start from another copy', () => {
                 },
             ],
             [
+                'a bought +4 lock does not take the +4 already held',
+                () => {
+                    own(TARGET, 4);
+                    lockLower(false);
+                    says('Buy: Refined Spear +4 0/1');
+                    neverSays('Enhance your +4');
+                },
+            ],
+            [
+                'a bought +4 lock does not take a locked +4 either',
+                () => {
+                    own(TARGET, 4);
+                    game.locked = new Set([`${TARGET}:4`]);
+                    lockLower(false);
+                    says('Buy: Refined Spear +4 0/1');
+                    neverSays('Enhance your +4');
+                    game.locked = null;
+                },
+            ],
+            [
                 'a spare enhanced is not a craft, even once the base is sold',
                 () => {
                     own(TARGET, 2);
@@ -2190,7 +2210,7 @@ describe('routes that start from another copy', () => {
                     game.inventory.find((item) => item.itemHrid === TARGET).itemLocationHrid =
                         '/item_locations/market_listing';
                     made();
-                    says('No Refined Spear you can enhance is in hand');
+                    says('No Refined Spear you can enhance is in hand', 'Counted along Craft');
                     neverSays('Enhance your +', '+0 or better');
                 },
             ],

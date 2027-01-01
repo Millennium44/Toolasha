@@ -262,8 +262,10 @@ export function lockedRow(rows, lock, { quote, add, enhancing, ownsBase, fromLev
     const same = (row, level, owned, crafted) =>
         from(row)?.level === level && from(row).owned === owned && Boolean(from(row).crafted) === Boolean(crafted);
     // The copy held comes first (the one locked, or the one since bought), else got the way it was locked
+    // A copy held when a lower copy was to be bought is not the bought one (a bought base is taken once it is held)
+    const held = lock.owned || lock.route === 'craft';
     let row =
-        rows.find((entry) => from(entry)?.level === lock.level && from(entry).owned) ||
+        (held && rows.find((entry) => from(entry)?.level === lock.level && from(entry).owned)) ||
         (lock.owned ? undefined : rows.find((entry) => same(entry, lock.level, false, lock.crafted)));
     if (!row && quote) {
         const level = quote.fromLevel ?? quote.baseLevel;
@@ -448,8 +450,9 @@ function ordersFor(itemHrid, level) {
 }
 
 /** A purchase counted from the bag and what is bought, for the routes with no recipe bill */
-function ownLine(itemHrid, level, required) {
-    const inBag = (dataManager.getInventory?.() || [])
+function ownLine(itemHrid, level, required, fresh = false) {
+    // `fresh`: a copy still to buy, so none in the bag counts
+    const inBag = (fresh ? [] : dataManager.getInventory?.() || [])
         .filter(
             (item) =>
                 item.itemHrid === itemHrid &&
@@ -588,7 +591,8 @@ function methodSteps(target, context) {
         const done = rows.every((row) => row.missing === 0);
         step(`Buy: ${text.join(' · ')}`, done, short ? open(short) : null);
     };
-    const single = (hrid, level) => buyStep(purchases([ownLine(hrid, level, 1)]), () => market(hrid, level));
+    const single = (hrid, level, fresh) =>
+        buyStep(purchases([ownLine(hrid, level, 1, fresh)]), () => market(hrid, level));
     const label = (row) => `Next: buy ${name(row.itemHrid, row.level)}`;
 
     if (target.craftMade) {
@@ -655,7 +659,8 @@ function methodSteps(target, context) {
         if (target.start?.landing?.finish > 0) step(`Enhance it to +${enhancementLevel}`, false);
     } else if (route === 'lower' && target.start) {
         const { fromLevel, owned } = target.start;
-        if (!owned) single(itemHrid, fromLevel);
+        // A bought lock whose copy had arrived would be in force as owned
+        if (!owned) single(itemHrid, fromLevel, target.lock?.route === 'lower');
         const got = owned || steps[0]?.done;
         step(
             `Enhance ${owned ? 'your' : 'it from'} +${fromLevel} to +${enhancementLevel}`,
@@ -746,6 +751,9 @@ export function lockNote(context) {
 
 /** The part of {@link lockNote} about the pin itself */
 function pinNote({ pin, stored, lock, missed, unavailable, applies, chosen, itemHrid, baseHrid, nameOf }) {
+    if (stored?.made !== undefined && !lock) {
+        return `No copy to enhance is in hand. Counted along ${chosen?.label || 'no route'} meanwhile.`;
+    }
     const copyHrid = lock?.route === 'craft' ? baseHrid : itemHrid;
     const label = lockLabel(pin, stored);
     const meanwhile = ` Counted along ${chosen?.label || 'no route'} meanwhile.`;
