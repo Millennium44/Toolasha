@@ -11,6 +11,8 @@ const SNAPSHOT = 'toolasha_ironCowSnapshot_char1';
 
 const world = vi.hoisted(() => ({
     store: new Map(),
+    /** Run once right after the next read of the snapshot: what another tab does meanwhile */
+    afterSnapshotRead: null,
     /** How many of the next reads of the settings map fail; each refuses the save that made it */
     failReads: 0,
 }));
@@ -27,7 +29,12 @@ vi.mock('../../core/storage.js', () => {
                 return null;
             }
             const found = world.store.get(key) != null;
-            return { found, value: found ? copy(world.store.get(key)) : null };
+            const answer = { found, value: found ? copy(world.store.get(key)) : null };
+            if (key === SNAPSHOT && world.afterSnapshotRead) {
+                world.afterSnapshotRead();
+                world.afterSnapshotRead = null;
+            }
+            return answer;
         },
         get: async (key, _store, fallback = null) => copy(world.store.get(key)) ?? fallback,
         getJSON: async (key, _store, fallback = null) => copy(world.store.get(key)) ?? fallback,
@@ -122,5 +129,27 @@ describe('turning Iron Cow mode off, with the real settings saves', () => {
         // What a reload would find: the mode on, and the originals to put back
         expect([stored('ironCow_enabled'), stored('market_showOrderTotals')]).toEqual([true, false]);
         expect(world.store.get(SNAPSHOT).market_showOrderTotals.value).toBe(true);
+    });
+
+    test.each([
+        ['taken anew by another tab: left as it is', { takenBy: 'new' }, false],
+        ['cleared by another tab: stays cleared', null, false],
+        ['filled in by another tab: both additions kept', {}, true],
+    ])('a snapshot %s', async (_name, change, addsMissing) => {
+        const full = world.store.get(SNAPSHOT);
+        const mark = Object.keys(full).find((key) => typeof full[key] === 'string');
+        const { sellQueue: _missing, ...older } = full;
+        world.store.set(SNAPSHOT, older);
+        const theirs = change && {
+            ...older,
+            ...(change.takenBy ? { [mark]: change.takenBy } : {}),
+            market_showOrderTotals: { type: 'checkbox', value: false },
+        };
+        world.afterSnapshotRead = () => world.store.set(SNAPSHOT, theirs);
+
+        await ironCowMode.reconcile();
+        const { sellQueue, ...rest } = world.store.get(SNAPSHOT) ?? {};
+        expect(rest).toEqual(theirs ?? {});
+        expect(Boolean(sellQueue)).toBe(addsMissing);
     });
 });

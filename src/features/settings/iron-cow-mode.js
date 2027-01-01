@@ -687,24 +687,29 @@ class IronCowMode {
         const { restored, dropped, left } = await this._giveBack(key, stored);
         for (const id of dropped) delete snapshot[id];
         if (this._settingsGone(key) || !this.isEnabled()) return;
-        let added = false;
-        for (const id of IRON_COW_SETTINGS) {
-            if (Object.prototype.hasOwnProperty.call(snapshot, id)) continue;
-            const entry = config.settingsMap[id];
-            if (!entry) continue;
-            snapshot[id] =
-                entry.type === 'checkbox'
-                    ? { type: 'checkbox', value: entry.isTrue ?? false }
-                    : { type: entry.type, value: entry.value };
-            added = true;
-        }
+        const added = Object.fromEntries(
+            Object.entries(this._captureManaged()).filter(([id]) => !Object.hasOwn(snapshot, id))
+        );
         // Values given back but still in the snapshot have not landed: what a load shows next may be the mode's
-        if (!added) {
+        if (!Object.keys(added).length) {
             if (!left) await this._markOwnSince();
             return restored;
         }
+        // Added to what is stored now, and only while that is the snapshot read above: one another tab took or
+        // cleared meanwhile holds the originals, or says the mode went off there
+        const outcome = await storage.update(
+            key,
+            (raw) => {
+                const current = raw == null ? null : storage.parseJSON(raw, key, null);
+                const now = current && typeof current === 'object' ? current : null;
+                if (Boolean(now) !== Boolean(stored && typeof stored === 'object')) return undefined;
+                if (now?.[TAKEN_BY] !== stored?.[TAKEN_BY]) return undefined;
+                return { ...added, ...now };
+            },
+            'settings'
+        );
         // Forcing a setting the stored snapshot does not hold would lose the player's value
-        if ((await storage.setJSON(key, snapshot, 'settings', true)) === false) return restored;
+        if (!outcome?.written) return restored;
         // The arriving character's settings are not this snapshot's; its own load reconciles them
         if (this._snapshotKey() !== key) return;
         this.reapply();
