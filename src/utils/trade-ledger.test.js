@@ -575,6 +575,12 @@ describe('repairOverRecorded with a trim from a count now known to be too low', 
         }
     });
 
+    test('two trims of one fill whose original is gone count once, and leave the later fill whole', () => {
+        // Short of the cap of 30 even so: nothing real may be cut for the second copy
+        const rows = [trim(1, 16), trim(1, 7), fillRow(2, 10)];
+        expect(repairOverRecorded(rows, cap(30)).records).toEqual([trim(1, 16), fillRow(2, 10)]);
+    });
+
     test('two originals at one millisecond beside a trim of one of them: both come back, up to the cap', () => {
         const { records } = repairOverRecorded([fillRow(1, 3), fillRow(1, 2), trim(1, 1)], cap(4));
         expect(records.map((row) => row.quantity)).toEqual([3, 1]);
