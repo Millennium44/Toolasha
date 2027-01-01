@@ -550,6 +550,18 @@ describe('the built-in loadout mark', () => {
         expect(rules.actableEntries(without, 'rest', options)).toEqual([RING, X]);
     });
 
+    test('a piece that is also picked in the same tab is never walked, and the other picks are', () => {
+        const mixed = {
+            tabs: [
+                hand('gear', [RING, X], { rule: 'loadouts', ruleAt: 5, ruleMore: { at: 5, also: [], picks: true } }),
+            ],
+        };
+        const options = { live: rules.liveRules(), topTabPriority: true };
+        world.inv = [stack(1)];
+        expect(rules.actableEntries(mixed, 'gear', options)).toEqual([X]);
+        expect(rules.splitEntries(mixed, 'gear', options)).toEqual([RING]);
+    });
+
     test('its copies are never sold or walked', () => {
         const options = { live: rules.liveRules(), topTabPriority: true };
         expect(rules.tabSellSets(config, 'gear', options).tabItems.has(RING)).toBe(false);

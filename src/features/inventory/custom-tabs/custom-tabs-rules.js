@@ -257,7 +257,13 @@ export function resolveRuleTabs(config, rules, topTabPriority) {
                 marked.map((key) => [key, countFor(supplied, key)]).filter(([, count]) => count !== null)
             );
             const gear = supplied.find((rule) => rule.id === LOADOUT_RULE_ID);
-            const gearKeys = new Set(marked.filter((key) => gear?.items.includes(key)));
+            // A loadout's piece that is also a pick stays a pick, and is protected all the same
+            const gearKeys = new Set(
+                (gear?.items ?? [])
+                    .filter((key) => marked.includes(key) || (isPick(key) && countFor([gear], key) !== 0))
+                    .flatMap((key) => [key, otherKey(key)])
+                    .filter(Boolean)
+            );
             const missing = supplied.length < marks.size;
             return {
                 ...tab,
@@ -391,7 +397,7 @@ function tabEntries(config, tabId, rules, topTabPriority, bag) {
         tab.gearKeys?.has(key) || (untold && Boolean(dataManager.getItemDetails?.(getBaseHrid(key))?.equipmentDetail));
     const whole = shown.filter((key) => !shares.has(key) && !shares.has(otherKey(key)));
     const entries = whole.filter((key) => !gear(key));
-    const left = untold ? whole.filter(gear) : [];
+    const left = whole.filter((key) => gear(key) && (bag.has(key) || bag.has(otherKey(key))));
     for (const [key, share] of shares) {
         const units = share.units.get(tabId);
         if (!units) continue;
