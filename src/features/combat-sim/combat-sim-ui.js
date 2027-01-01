@@ -11723,9 +11723,12 @@ class CombatSimUI {
                   )
                 : sweepRuns.flatMap(entriesFor);
 
-            this._allZonesSortCol = 'score';
-            this._allZonesSortAsc = false;
-            this._allZonesSortPicked = false;
+            // Who cannot buy starts on XP, not Score, so a header they picked is kept for later runs
+            if (!this._allZonesSortPicked || !cannotBuy()) {
+                this._allZonesSortCol = 'score';
+                this._allZonesSortAsc = false;
+                this._allZonesSortPicked = false;
+            }
             await this._displayAllZonesResults(zoneResults, hours, gameData, playerHrid, { newRun: true, saleTaxRate });
             if (!this._isCurrentRun(ownerId, startToken)) return;
 

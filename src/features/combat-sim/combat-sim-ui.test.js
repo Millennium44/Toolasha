@@ -4793,6 +4793,38 @@ describe('runs waiting for live player profiles', () => {
             .mockReturnValue([{ zoneHrid: '/actions/combat/fly', name: 'Fly', difficultyTier: 0 }]);
     };
 
+    it.each([
+        ['Iron Cow Mode', true, 'score'],
+        ['outside the mode', false, 'score'],
+    ])('%s: a picked All Zones sort holds for the next run', async (_name, on, picked) => {
+        mocks.ironCow = on;
+        onTestFinished(() => (mocks.ironCow = false));
+        mocks.allZonesResult = [
+            {
+                zone: { name: 'Fly', difficultyTier: 0, zoneHrid: '/actions/combat/fly' },
+                simResult: mocks.simResult,
+            },
+        ];
+        mocks.buildPlayerDTOs = async () => profileResult();
+        configureAllZones();
+        const header = () => ui.panel.querySelector('#mwi-csim-results th[data-col="score"]');
+        const drawn = vi.spyOn(ui, '_displayAllZonesResults');
+        const run = async (times) => {
+            ui.panel.querySelector('#mwi-csim-run').click();
+            await vi.waitFor(() => expect(drawn.mock.calls.filter((call) => call[4]?.newRun)).toHaveLength(times));
+            await vi.waitFor(() => expect(ui.isRunning || ui._runStarting).toBeFalsy());
+        };
+
+        await run(1);
+        header().click();
+        await Promise.resolve();
+        if (ui._allZonesSortCol !== picked) header().click();
+        await run(2);
+
+        expect(ui._allZonesSortCol).toBe(picked);
+        expect(header().textContent).toMatch(/[▲▼]/);
+    });
+
     test('openSeek fills the Seek tab for the item finder and starts nothing', () => {
         ui._seekItems = [{ itemHrid: '/items/cheese', name: 'Cheese' }];
         expect(ui.openSeek('/items/cheese')).toBe(true);
