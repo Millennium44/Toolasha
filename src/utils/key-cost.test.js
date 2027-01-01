@@ -49,13 +49,14 @@ const buffs = vi.hoisted(() => ({ actionStats: { actionTime: 60, totalEfficiency
 const player = vi.hoisted(() => ({ id: 'char-1', artisan: 0 }));
 
 /** The Iron Cow valuation in force: 'market' for a market character, 'vendor' values items at their vendor price */
-const ironCow = vi.hoisted(() => ({ mode: 'market' }));
+const ironCow = vi.hoisted(() => ({ mode: 'market', real: false, modeOn: false }));
 
 vi.mock('./ironcow-valuation.js', async (importOriginal) => {
     const vendorOf = (hrid) => (ironCow.mode === 'vendor' ? game.itemDetails[hrid]?.sellPrice || null : null);
     return {
         ...(await importOriginal()),
         getIronCowValuationMode: () => ironCow.mode,
+        cannotBuy: () => ironCow.real || ironCow.modeOn,
         ironCowBook: (hrid) => {
             const price = vendorOf(hrid);
             return price ? { ask: price, bid: price, source: 'vendor' } : null;
@@ -186,6 +187,8 @@ beforeEach(() => {
     player.id = 'char-1';
     player.artisan = 0;
     ironCow.mode = 'market';
+    ironCow.real = false;
+    ironCow.modeOn = false;
     invalidateKeyCostCache();
     buffs.actionStats = { actionTime: 60, totalEfficiency: 0 };
 
@@ -738,6 +741,16 @@ describe('getKeyUnitCost', () => {
         settings.keyPricingMode = 'synced';
         settings.pricingMode = 'patientBuy';
         expect(getKeyUnitCost(CHEST_KEY)).toBe(4000);
+    });
+
+    test.each([
+        ['a real Iron Cow', { real: true }, 5000],
+        ['Iron Cow Mode', { modeOn: true }, 5000],
+        ['neither', {}, 8000],
+    ])('%s: a stored ask setting costs the key at', (_name, flags, cost) => {
+        Object.assign(ironCow, flags);
+        expect(getKeyUnitCost(CHEST_KEY)).toBe(cost);
+        expect(settings.keyPricingMode).toBe('ask');
     });
 
     test('is the craft cost on the craft basis', () => {

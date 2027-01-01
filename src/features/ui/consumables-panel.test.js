@@ -49,7 +49,7 @@ vi.mock('../../utils/background-work.js', () => ({
 vi.mock('../../core/config.js', () => ({
     default: {
         Z_FLOATING_PANEL: 1100,
-        getSetting: (key) => settings.values[key] ?? true,
+        getSetting: (key) => settings.values[key] ?? key !== 'ironCow_enabled',
         // Unknown keys keep answering 'compact' for the overlay's density
         getSettingValue: (key, fallback) =>
             settings.values[key] ?? (String(key).startsWith('market_') ? fallback : 'compact'),

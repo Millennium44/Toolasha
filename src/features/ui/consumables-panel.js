@@ -66,7 +66,7 @@ import { getItemPrices } from '../../utils/market-data.js';
 import { showToast } from '../../utils/toast.js';
 import { currentTarget, cycleTarget, loadTarget } from '../../utils/consumable-target.js';
 import { navigateToMarketplace } from '../../utils/marketplace-tabs.js';
-import { isIronCowCharacter } from '../../utils/ironcow-valuation.js';
+import { cannotBuy, isIronCowCharacter } from '../../utils/ironcow-valuation.js';
 import { onServerNotice, SALE_REFUSAL_KEYS } from '../../utils/server-notices.js';
 import {
     MODAL_SELECTOR,
@@ -1014,7 +1014,9 @@ class ConsumablesPanel {
      * @returns {HTMLElement}
      */
     _keyPricingChip() {
-        const mode = this._keyPricingMode();
+        // Nothing to buy means keys are always costed by crafting, whatever is stored
+        const noMarket = cannotBuy();
+        const mode = noMarket ? 'craft' : this._keyPricingMode();
         const chip = document.createElement('button');
         styleGameButton(chip, 'quiet', true);
         chip.textContent = `⚙ keys: ${KEY_PRICING_LABELS[mode] || mode}`;
@@ -1022,6 +1024,11 @@ class ConsumablesPanel {
             `Key pricing: ${KEY_PRICING_LABELS[mode] || mode}. Click to cycle.\n\n` +
             'This is the global "Key pricing mode" setting, not a setting for this card — changing it here ' +
             'also changes your net worth, item tooltips, combat income and the dungeon ROI board.';
+        if (noMarket) {
+            chip.title = 'Keys are costed by crafting them: nothing is bought on the market.';
+            chip.disabled = true;
+            return chip;
+        }
         chip.addEventListener('click', (event) => {
             event.stopPropagation();
             this._cycleKeyPricingMode();

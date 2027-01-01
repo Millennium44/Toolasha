@@ -62,7 +62,7 @@ import dataManager from '../core/data-manager.js';
 import marketAPI from '../api/marketplace.js';
 import { describeDirectCraft } from '../features/crafting-plan/craft-arbitrage-adapter.js';
 import { getItemPriceInfo, getPricingMode } from './market-data.js';
-import { getIronCowValuationMode, ironCowBook } from './ironcow-valuation.js';
+import { cannotBuy, getIronCowValuationMode, ironCowBook } from './ironcow-valuation.js';
 import { isPatientTickOn, patientTickPrice } from './patient-tick.js';
 import { coinFormatter, timeReadable } from './formatters.js';
 import { absurdAsksHeld } from './market-values.js';
@@ -102,6 +102,8 @@ const DEFAULT_KEY_PRICING_MODE = 'ask';
  * side for the same reason `synced` does — the user expressed a basis
  * preference there and none here.
  *
+ * A player who cannot buy (`cannotBuy`) is costed by crafting whatever is stored; the stored value is left alone.
+ *
  * An unrecognised stored value falls back to `ask` rather than being passed
  * through. Five features value keys through this; a typo in a hand-edited
  * profile must not take all five out.
@@ -112,7 +114,9 @@ export function resolveKeyPricing() {
     const stored = config.getSettingValue(KEY_PRICING_SETTING);
     const setting = KEY_PRICING_MODES.includes(stored) ? stored : DEFAULT_KEY_PRICING_MODE;
 
-    if (setting === 'ask' || setting === 'bid') {
+    const noMarket = cannotBuy();
+
+    if (!noMarket && (setting === 'ask' || setting === 'bid')) {
         return { setting, priceSide: setting, basis: 'market' };
     }
 
@@ -120,7 +124,7 @@ export function resolveKeyPricing() {
     // equivalent of; a key is bought at one side or the other, so anything that
     // is not 'bid' buys at the ask.
     const side = getPricingMode('profit', 'buy') === 'bid' ? 'bid' : 'ask';
-    return { setting, priceSide: side, basis: setting === 'craft' ? 'craft' : 'market' };
+    return { setting, priceSide: side, basis: noMarket || setting === 'craft' ? 'craft' : 'market' };
 }
 
 /**
@@ -191,7 +195,7 @@ function buyPriceFor(keyHrid, mode, followsGlobal = false) {
  * @returns {boolean}
  */
 function followsGlobalMode(resolved, mode) {
-    return (resolved.setting === 'synced' || resolved.setting === 'craft') && mode === resolved.priceSide;
+    return (resolved.setting === 'synced' || resolved.basis === 'craft') && mode === resolved.priceSide;
 }
 
 /**
@@ -400,7 +404,7 @@ export function getKeyCostInfo(keyHrid) {
     // The tick is in the key for the same reason the side is: toggling it must miss
     const tick = isPatientTickOn('buy') ? 'tick' : '';
     // And the Iron Cow valuation, which reprices the recipe's materials without moving anything else here
-    const cacheKey = `${keyHrid}|${priceSide}|${tick}|${dataManager.getCurrentCharacterId?.() ?? '?'}|${getIronCowValuationMode()}${absurdAsksHeld() ? '|held' : ''}`;
+    const cacheKey = `${keyHrid}|${priceSide}|${tick}|${dataManager.getCurrentCharacterId?.() ?? '?'}|${getIronCowValuationMode()}${cannotBuy() ? '|nobuy' : ''}${absurdAsksHeld() ? '|held' : ''}`;
     const cached = craftCostCache.get(cacheKey);
     if (cached && Date.now() - cached.at < CRAFT_COST_TTL_MS) {
         return { unitCost: cached.unitCost, estimated: Boolean(cached.estimated) };
@@ -489,7 +493,9 @@ export function formatKeyCostNote(cost, options = {}) {
         cost.craftCost !== null && cost.craftCost !== undefined
             ? `craft ${money(cost.craftCost)}${cost.craftSeconds ? ` (${time(cost.craftSeconds)})` : ''}`
             : null;
-    const buyPart = cost.buyPrice !== null && cost.buyPrice !== undefined ? `buy ${money(cost.buyPrice)}` : null;
+    // No buy figure beside a craft cost for a player who cannot buy
+    const quoted = cost.buyPrice !== null && cost.buyPrice !== undefined && !(craftPart && cannotBuy());
+    const buyPart = quoted ? `buy ${money(cost.buyPrice)}` : null;
 
     if (craftPart && buyPart) {
         const using = cost.cheaper === 'craft' ? 'crafted' : 'bought';
@@ -509,7 +515,7 @@ export function formatKeyCostNote(cost, options = {}) {
         const otherWord = actuallyCheaper === 'craft' ? 'crafting' : 'buying';
         return `${craftPart} ea vs ${buyPart} — using ${using}, ${otherWord} would save ${money(cost.savings)} ea`;
     }
-    if (craftPart) return `${craftPart} ea — not on the market, using crafted`;
+    if (craftPart) return `${craftPart} ea — ${cannotBuy() ? 'crafted' : 'not on the market, using crafted'}`;
     return `${buyPart} ea — no recipe, using bought`;
 }
 
