@@ -1258,55 +1258,6 @@ describe('the loadout selection is remembered', () => {
         expect(settings.values.get('simEditorLoadoutName') ?? null).toBe(stored);
     });
 
-    it.each([
-        { to: 'another loadout', next: 'Mage', edit: false, worn: 'Mage' },
-        { to: 'blank', next: '', edit: false, worn: '' },
-        { to: 'another, over an edit', next: 'Mage', edit: true, worn: 'Tank' },
-    ])('a reopened editor follows the setting changed to $to', async ({ next, edit, worn }) => {
-        bridge.snapshots = [named('Tank'), named('Mage')];
-        settings.values.delete('simEditorLoadoutName');
-        let value = 'Tank';
-        const spy = vi
-            .spyOn(config, 'getSettingValue')
-            .mockImplementation((key, fallback) => (key === 'combatSim_defaultLoadout' ? value : fallback));
-        const { editor } = await openEditor();
-        if (edit) editor.getEditedDTOs().player1.attackLevel = 150;
-        value = next;
-
-        editor.refreshFromGame();
-        await new Promise((resolve) => setTimeout(resolve, 0));
-        spy.mockRestore();
-
-        expect(editor.getSelectedLoadoutName()).toBe(worn);
-        expect(settings.values.get('simEditorLoadoutName') ?? null).toBeNull();
-    });
-
-    const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
-    const settingIs = (name) =>
-        vi
-            .spyOn(config, 'getSettingValue')
-            .mockImplementation((key, fallback) => (key === 'combatSim_defaultLoadout' ? name : fallback));
-
-    it.each(['[data-reset-players="self"]', '[data-reset-players="party"]', '#mwi-csim-reset'])(
-        'a reopened editor leaves %s alone while the setting is unchanged',
-        async (button) => {
-            bridge.snapshots = [named('Tank')];
-            settings.values.delete('simEditorLoadoutName');
-            const spy = settingIs('Tank');
-            const { el, editor } = await openEditor();
-            // Reset to Party's button is off without a party: its method is what it calls
-            if (button.includes('party')) await editor.resetToParty({ fromButton: true });
-            else el.querySelector(button).click();
-            await settle();
-
-            editor.refreshFromGame();
-            await settle();
-            spy.mockRestore();
-
-            expect(editor.getSelectedLoadoutName()).toBe('');
-        }
-    );
-
     test("a build opened while the saved pick is being read is not given this character's loadout", async () => {
         bridge.snapshots = [named('Tank')];
         settings.values.set('simEditorLoadoutName', 'Tank');

@@ -394,9 +394,11 @@ export function injectBestZoneButton(menu, host) {
     const node = document.createElement('button');
     node.type = 'button';
     node.textContent = 'Best zone';
-    // The menu's rows are its full-width buttons; a small one (an amount preset) may come first
+    // The menu's rows are its full-width buttons; the amount presets before them are full-width too, and small
     const buttons = [...menu.querySelectorAll('button')].filter((other) => !other.className.includes('mwi-'));
-    const row = buttons.find((other) => other.className.includes('Button_fullWidth')) || buttons[0];
+    const row =
+        buttons.find((o) => o.className.includes('Button_fullWidth') && !o.className.includes('Button_small')) ||
+        buttons[0];
     node.className = row?.className || '';
     node.classList.add(BEST_ZONE_BUTTON_CLASS);
     node.addEventListener('click', (event) => {

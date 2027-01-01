@@ -100,7 +100,7 @@ describe('the item menu', () => {
         const menu = document.createElement('div');
         menu.innerHTML =
             '<svg><use href="/static/items_sprite.svg#fang"></use></svg>' +
-            '<button class="Button_small__a">1</button><button class="Button_fullWidth__b">Sell</button>';
+            '<button class="Button_small__a Button_fullWidth__a">1</button><button class="Button_fullWidth__b">Sell</button>';
         document.body.appendChild(menu);
         injectBestZoneButton(menu, combatSimUI);
 
@@ -164,18 +164,6 @@ describe('after Fight', () => {
         await flush();
 
         expect(box().textContent).toContain('Could not open Alpha');
-    });
-
-    test('a finished run keeps the reopened panel from changing the build', () => {
-        combatSimUI.buildPanel();
-        const refresh = vi.spyOn(combatSimUI._editor, 'refreshFromGame').mockImplementation(() => false);
-        vi.spyOn(combatSimUI._editor, 'isInitialized').mockReturnValue(true);
-        combatSimUI.show();
-        const { canFollow } = refresh.mock.calls.at(-1)[0];
-        expect(canFollow()).toBe(true);
-        combatSimUI._seekResults = [];
-        expect(canFollow()).toBe(false);
-        combatSimUI.destroy();
     });
 
     test('a named loadout with snapshots off is said in the gear line', async () => {

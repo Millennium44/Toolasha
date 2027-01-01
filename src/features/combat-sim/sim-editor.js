@@ -324,8 +324,6 @@ export class SimEditor {
         // fetch was started for, so a reply that lands after the user has
         // moved on cannot overwrite what they moved on to.
         this._scenarioToken = 0;
-        // The "Default loadout" setting's value last applied, or reset over: a reopening follows only a change from it
-        this._defaultSeen = null;
         // The token the last initEditor build made (see resetToParty)
         this._builtToken = 0;
         // Combat mode only (see the checkbox in renderEditor()): when on, a run
@@ -797,9 +795,8 @@ export class SimEditor {
      *
      * @returns {boolean} True when something moved and the editor was redrawn
      */
-    refreshFromGame({ canFollow = () => true } = {}) {
+    refreshFromGame() {
         if (!this._editorInitialized) return false;
-        this._followDefaultLoadout(canFollow);
         const moved = this._syncSelfFromGame();
         // The party is checked here too, and deliberately only redrawn rather
         // than reloaded: the loaded players are the user's scenario, and a panel
@@ -1153,50 +1150,6 @@ export class SimEditor {
     }
 
     /**
-     * A reset asked for worn gear: the setting as it stands is not put back over it.
-     * @private
-     */
-    _resetOverDefault() {
-        this._defaultSeen = config.getSettingValue('combatSim_defaultLoadout', '') || '';
-    }
-
-    /**
-     * Put on a changed "Default loadout" setting's loadout when the panel is opened again, under the rules of a first
-     * opening: nothing ever picked, and nothing edited.
-     * @private
-     * @param {() => boolean} canFollow - False while the build must not move under a run or its results
-     */
-    async _followDefaultLoadout(canFollow) {
-        if (this.labMode || this.skillingMode) return;
-        const name = config.getSettingValue('combatSim_defaultLoadout', '') || '';
-        if (name === this._defaultSeen || !canFollow()) return;
-        const owner = dataManager.getCurrentCharacterId?.() ?? null;
-        const scenario = this._scenarioToken;
-        try {
-            const picked = await readScoped(LOADOUT_MEMORY_KEY, 'settings', null);
-            if ((dataManager.getCurrentCharacterId?.() ?? null) !== owner) return;
-            if (this._scenarioToken !== scenario || picked !== null || !this._isUntouchedParty()) return;
-            if (!canFollow()) return;
-            this._defaultSeen = name;
-            const self = this._selfHrid;
-            if (this._loadoutFromSetting && this._originalDTOs?.[self]) {
-                this._editedDTOs[self] = structuredClone(this._originalDTOs[self]);
-                this._selectedLoadoutName = '';
-                this._forgetAppliedLoadouts(self);
-                this._loadoutFromSetting = false;
-                this._recomputeLevelGapDebuffs();
-                this.renderEditor();
-            }
-            this._onOwnTab(() => {
-                this._applySettingLoadout();
-                return true;
-            });
-        } catch (error) {
-            console.error('[SimEditor] Failed to follow the default loadout:', error);
-        }
-    }
-
-    /**
      * Run a loadout apply on this character's own player, whatever tab is shown: the restores wait on reads, and a
      * party member's tab opened meanwhile is where an apply would otherwise land.
      * @private
@@ -1221,10 +1174,8 @@ export class SimEditor {
      * @private
      */
     _applySettingLoadout() {
-        const name = config.getSettingValue('combatSim_defaultLoadout', '') || '';
-        if (!this._remembersLoadout()) return;
-        this._defaultSeen = name;
-        if (!name) return;
+        const name = config.getSettingValue('combatSim_defaultLoadout', '');
+        if (!name || !this._remembersLoadout()) return;
         const store = loadoutSnapshot() || bundledLoadoutSnapshot;
         const putOn = () => {
             const snap = savedCombatLoadout(store.getAllSnapshots?.(), name);
@@ -2434,7 +2385,6 @@ export class SimEditor {
 
         this.renderEditor();
         this._saveLoadoutReset();
-        this._resetOverDefault();
         return true;
     }
 
@@ -2480,7 +2430,6 @@ export class SimEditor {
             this._adoptPartyLoadoutAndZone({ withZone: fromButton });
         }
         this._saveLoadoutReset();
-        this._resetOverDefault();
     }
 
     /**
@@ -5826,7 +5775,6 @@ export class SimEditor {
                 this._editedDTOs = structuredClone(this._originalDTOs);
                 this._selectedLoadoutName = '';
                 this._forgetAppliedLoadouts();
-                this._resetOverDefault();
                 this.renderEditor();
             });
         }
