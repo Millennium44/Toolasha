@@ -562,6 +562,21 @@ describe('the built-in loadout mark', () => {
         expect(rules.splitEntries(mixed, 'gear', options)).toEqual([RING]);
     });
 
+    test.each([
+        ['a hand tab', () => hand('above', [RING, X])],
+        ['a counted mark', () => ruled('above', 'flip')],
+    ])('a loadout piece that %s above takes first is not walked there', (_name, above) => {
+        world.inv = [stack(1)];
+        rules.setRules('c1', [{ id: 'flip', label: 'F', glyph: '', items: [RING, X], counts: { [RING]: 1 } }]);
+        const tabs = [above(), ruled('gear', 'loadouts')];
+        const options = { live: rules.liveRules(), topTabPriority: true };
+        expect(rules.actableEntries({ tabs }, 'above', options)).toEqual([X]);
+        expect(rules.splitEntries({ tabs }, 'above', options)).toEqual([RING]);
+        // With no tab for the loadouts, as before
+        expect(rules.actableEntries({ tabs: [tabs[0]] }, 'above', options)).toEqual([RING, X]);
+        rules.setRules('c1', null);
+    });
+
     test('its copies are never sold or walked', () => {
         const options = { live: rules.liveRules(), topTabPriority: true };
         expect(rules.tabSellSets(config, 'gear', options).tabItems.has(RING)).toBe(false);

@@ -383,8 +383,8 @@ const fillsByLoadouts = (tabs) =>
 
 /**
  * The entries a tab's walk may act on under one set of rules, and those left out: a pile the tab holds only part of
- * (a walk acts on a whole stack), copies held for a loadout, and all gear while a tab keeps the loadouts' copies and
- * which those are cannot be told.
+ * (a walk acts on a whole stack), and, while any tab keeps the loadouts' copies, every piece a loadout needs, whichever
+ * tab it shows in. All gear counts as needed while the loadouts cannot be told.
  */
 function tabEntries(config, tabId, rules, topTabPriority, bag) {
     const view = resolveRuleTabs(config, rules, topTabPriority);
@@ -392,9 +392,13 @@ function tabEntries(config, tabId, rules, topTabPriority, bag) {
     if (!tab) return { entries: [], left: [] };
     const shown = shownTabEntries(view, tab, { topTabPriority });
     const shares = shareOut(view, bag, topTabPriority);
-    const untold = !rules?.has(LOADOUT_RULE_ID) && fillsByLoadouts(config.tabs);
-    const gear = (key) =>
-        tab.gearKeys?.has(key) || (untold && Boolean(dataManager.getItemDetails?.(getBaseHrid(key))?.equipmentDetail));
+    const loadouts = rules?.get(LOADOUT_RULE_ID);
+    const needed = (key) => loadouts.items.includes(key) && loadouts.counts?.[key] !== 0;
+    const gear = !fillsByLoadouts(config.tabs)
+        ? () => false
+        : loadouts
+          ? (key) => needed(key) || needed(otherKey(key))
+          : (key) => Boolean(dataManager.getItemDetails?.(getBaseHrid(key))?.equipmentDetail);
     const whole = shown.filter((key) => !shares.has(key) && !shares.has(otherKey(key)));
     const entries = whole.filter((key) => !gear(key));
     const left = whole.filter((key) => gear(key) && (bag.has(key) || bag.has(otherKey(key))));
