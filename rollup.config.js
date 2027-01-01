@@ -318,6 +318,7 @@ const utilsExternalGlobals = new Map([
     // since they were made to share one level-gap reading
     [normalize(join(__dirname, 'src/utils/dungeon-chest-luck.js')), 'Toolasha.Utils.dungeonChestLuck'],
     [normalize(join(__dirname, 'src/utils/equipment-savings.js')), 'Toolasha.Utils.equipmentSavings'],
+    [normalize(join(__dirname, 'src/utils/equipment-savings-lock.js')), 'Toolasha.Utils.equipmentSavingsLock'],
     [normalize(join(__dirname, 'src/utils/game-server.js')), 'Toolasha.Utils.gameServer'],
     [normalize(join(__dirname, 'src/utils/tester-shop.js')), 'Toolasha.Utils.testerShop'],
     // A party member's cached-profile age and gear check, read by the sim bundle (the in-game

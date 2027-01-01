@@ -70,6 +70,8 @@ vi.mock('../../core/data-manager.js', () => ({
         getActionDrinkSlots: () => game.drinks,
         getEquipment: () => game.equipment,
         getItemDetails: (hrid) => game.details[hrid],
+        getActionDetails: (hrid) => game.actions[hrid],
+        getCurrentActions: () => [],
         getLearnedAbilities: () => game.abilities,
         getHouseRooms: () => game.houseRooms,
         // The picker builds its list from the whole item map, which is the same
@@ -218,7 +220,10 @@ vi.mock('../../utils/market-data.js', () => ({
 }));
 // The real one resolves a loadout and parses teas; what this file cares about
 // is that the saving reaches the recipe, whatever produced it
-vi.mock('../../utils/material-calculator.js', () => ({ calculateArtisanBonus: () => game.artisan }));
+vi.mock('../../utils/material-calculator.js', async (importOriginal) => ({
+    ...(await importOriginal()),
+    calculateArtisanBonus: () => game.artisan,
+}));
 
 // The card resolves its bench through the shared resolver now, rather than reaching for
 // `getAutoDetectedParams` itself. This suite is about the card's arithmetic and its rendering,
@@ -1526,7 +1531,7 @@ describe('crafting rather than buying', () => {
         toggleCrafting('/items/refined_spear');
         equipmentSavingsPanel.show();
 
-        expect(text()).toContain('Next: buy Shard');
+        expect(text()).toContain('Next: buy Plain Spear');
     });
 
     test('an unpriced ingredient leaves the craft unpriced rather than cheap', () => {

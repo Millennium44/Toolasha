@@ -315,6 +315,15 @@ describe('the savings route', () => {
         expect(lists.setSavingsRoute(ME, SWORD, 5, null).was).toEqual({ route: 'lower', ladder: false });
     });
 
+    test('undoing a route change puts the lock back', () => {
+        watchTarget(SWORD, 5);
+        setRoutePin(SWORD, 5, 'lower', { owned: true, level: 3 });
+        const { was } = lists.setSavingsRoute(ME, SWORD, 5, null);
+        expect(was.lock).toMatchObject({ route: 'lower', owned: true, level: 3 });
+        expect(lists.setSavingsRoute(ME, SWORD, 5, was.route, was.ladder, was.lock).now).toEqual(was);
+        expect(lists.version).toBe(1);
+    });
+
     test('says so when the target is not on the list or the route is none it knows', () => {
         expect(lists.setSavingsRoute(ME, SWORD, 5, 'buy')).toEqual({ ok: false, why: 'not on the list' });
         watchTarget(SWORD, 5);

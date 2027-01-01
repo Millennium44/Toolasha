@@ -42,6 +42,7 @@ import * as enhancementConfig from '../utils/enhancement-config.js';
 import * as enhancementGearDetector from '../utils/enhancement-gear-detector.js';
 import * as reactInput from '../utils/react-input.js';
 import * as materialCalculator from '../utils/material-calculator.js';
+import * as equipmentSavingsLock from '../utils/equipment-savings-lock.js';
 // Artisan rounding for every shopping list: material-calculator (utils) and the
 // crafting plan (actions) both size runs with it
 import * as artisanMaterialMode from '../utils/artisan-material-mode.js';
@@ -266,6 +267,7 @@ toolashaRoot.Utils = {
     enhancementGearDetector,
     reactInput,
     materialCalculator,
+    equipmentSavingsLock,
     artisanMaterialMode,
     tokenValuation,
     cleanupRegistry,
