@@ -42,6 +42,8 @@ const dm = vi.hoisted(() => {
     return {
         charId: 'char1',
         characterItems: [],
+        settings: {},
+        getInventory: () => dm.characterItems,
         getCurrentCharacterId: () => dm.charId,
         getCurrentCharacterName: () => null,
         getCurrentCharacterGameMode: () => 'standard',
@@ -67,7 +69,7 @@ vi.mock('../../../core/storage.js', () => ({ default: storageMock }));
 vi.mock('../../../core/data-manager.js', () => ({ default: dm }));
 vi.mock('../../../core/config.js', () => ({
     default: {
-        getSetting: () => false,
+        getSetting: (key) => dm.settings[key] === true,
         getSettingValue: (_key, fallback) => fallback,
         onSettingChange: () => () => {},
     },
@@ -298,6 +300,31 @@ describe('the Fill with boxes of the editor', () => {
         press(0);
         expect(ticked()).toEqual([true, false, false]);
         expect(tab().items).toEqual([`${SWORD}+5`, SHIELD, HAT]);
+    });
+
+    test('a tab with loadouts can fill by In loadouts and by nothing else, its loadouts and picks kept', async () => {
+        dm.settings = { loadoutSnapshot: true };
+        loadoutSnapshotMock.getAllSnapshots = () => [];
+        try {
+            setRules('char1', [{ id: 'craft', label: 'Craft', glyph: '', items: [] }]);
+            await start();
+            const { loadoutBindings, items } = structuredClone(tab());
+            open();
+            expect(words()).toEqual(['Items I pick', 'Craft', '\u2694 In loadouts']);
+            expect(boxes().map((box) => box.disabled)).toEqual([false, true, false]);
+
+            press(2);
+            press(0);
+            expect([marksOf(tab()), picksShown(tab()), ticked()]).toEqual([['loadouts'], false, [false, false, true]]);
+            expect([tab().loadoutBindings, tab().items]).toEqual([loadoutBindings, items]);
+
+            press(2);
+            expect([marksOf(tab()), ticked()]).toEqual([[], [true, false, false]]);
+            expect([tab().loadoutBindings, tab().items]).toEqual([loadoutBindings, items]);
+        } finally {
+            dm.settings = {};
+            delete loadoutSnapshotMock.getAllSnapshots;
+        }
     });
 
     test('a press changes its own box only, on the fill a pull brought in since the boxes were drawn', async () => {

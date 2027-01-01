@@ -14,6 +14,9 @@ import { otherBeltHrid, resolveStoredHrid } from '../../../utils/talisman-belt-a
 
 const STORAGE_KEY = 'inventoryTabs_config';
 const STORE = 'settings';
+
+/** The mark that fills a tab with the gear the loadouts wear (`custom-tabs-loadout-mark.js`) */
+export const LOADOUT_RULE_ID = 'loadouts';
 const CONFIG_VERSION = 1;
 
 export const LINEBREAK_HRID = '__linebreak__';
@@ -1895,7 +1898,8 @@ export function setTabSellButton(config, tabId, on) {
 /**
  * Fill a tab by marks, by the items the player picked, or both. Stored as `rule` (the first mark's id) and, where there
  * is more to say, `ruleMore` (`marksOf`); no mark is no field at all. The picked items stay stored either way. A tab
- * with loadout bindings takes no new mark; one that got marks too, through a sync, can still give them up one by one.
+ * with loadout bindings takes no new mark but the loadout one, whose bindings go on keeping its picks up to date; one
+ * that got others too, through a sync, can still give them up one by one.
  * @param {Object} config
  * @param {string} tabId
  * @param {string[]} markIds
@@ -1913,7 +1917,8 @@ export function setTabFill(config, tabId, markIds, picks) {
         const bound = Object.keys(result.tab.loadoutBindings ?? {}).length > 0;
         // An id already stored is not judged again: one this build cannot read must not refuse the other ticks
         const held = marksOf(result.tab);
-        if (![first, ...also].every((id) => held.includes(id) || (!bound && isRuleId(id)))) return c;
+        const allowed = (id) => held.includes(id) || (bound ? id === LOADOUT_RULE_ID : isRuleId(id));
+        if (![first, ...also].every(allowed)) return c;
         result.tab.rule = first;
     } else {
         if (result.tab.rule === undefined) return c;
