@@ -467,6 +467,7 @@ const UNLABELED_HOLDERS = [
     ['taskWalk:', 'a task walk'],
     ['budgetCalculator', 'the budget calculator'],
     ['missingMats', 'the missing materials panel'],
+    ['equipmentWatch:', 'a locked Equipment Watch card'],
 ];
 
 /**

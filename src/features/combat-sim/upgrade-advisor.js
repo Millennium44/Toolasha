@@ -79,7 +79,9 @@ import bundledLabyrinthClearRate from '../combat/labyrinth-clear-rate.js';
 import { labyrinthClearRate, craftingPlanCalculator } from '../../utils/bundle-bridge.js';
 import { outputTaxRate, resolveItemPrice } from '../../utils/profit-helpers.js';
 import { cannotBuy } from '../../utils/ironcow-valuation.js';
-import { reservedElsewhere } from '../../utils/inventory-reservations.js';
+import { allReservations, reservedElsewhere } from '../../utils/inventory-reservations.js';
+import { CARD_OWNERS, cardOwner } from '../../utils/equipment-savings-lock.js';
+import { targetKey } from '../../utils/equipment-savings.js';
 import { getCustomPrice } from '../settings/custom-price-overrides.js';
 import { MARKET_TAX } from '../../utils/profit-constants.js';
 import { priceAtLevel, priceBase, priceMirror } from '../../utils/enhancement-input-pricing.js';
@@ -5601,6 +5603,7 @@ export function lowerStartRoutes(
         type: 'equipment',
         upgradeHrid: itemHrid,
         upgradeLevel: level,
+        forCard: true,
         removedItems: worn.map((piece) => ({ hrid: piece.itemHrid, enhancementLevel: piece.enhancementLevel || 0 })),
     };
     // Every rule of the shared scope but the one on several replaced pieces: a two-hander over a weapon and an
@@ -5789,6 +5792,11 @@ function sharedRouteInputs(candidate, itemHrid, gameData, craftDepth = 'cheapest
     const hrids = new Set(
         [itemHrid, recipe?.upgradeItemHrid, ...removedPieces(candidate).map((piece) => piece.hrid)].filter(Boolean)
     );
+    // A locked Equipment Watch card claims the copy its route starts from: it is this same target's here. A card being
+    // costed leaves every card's claim out, since a copy two of them want is settled where they claim it
+    const cards = candidate.forCard
+        ? Object.keys(allReservations()).filter((owner) => owner.startsWith(CARD_OWNERS))
+        : [cardOwner(targetKey(itemHrid, level))];
     const copies = [];
     for (const hrid of hrids) {
         const marked = markTakenCopies(
@@ -5805,7 +5813,7 @@ function sharedRouteInputs(candidate, itemHrid, gameData, craftDepth = 'cheapest
         const spokenFor = (copy) => {
             if (copy.equipped || (hrid !== recipe?.upgradeItemHrid && hrid !== itemHrid)) return false;
             // Missing Materials, opened from this very row, claims the base it is about to use
-            const reserved = reservedElsewhere(hrid, copy.level, { excludeOwner: 'missingMats' });
+            const reserved = reservedElsewhere(hrid, copy.level, { excludeOwner: ['missingMats', ...cards] });
             return reserved > 0 && bagAt(copy.level) <= reserved;
         };
         const isKept = (copy) =>

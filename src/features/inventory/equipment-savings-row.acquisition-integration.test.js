@@ -80,7 +80,7 @@ vi.mock('../../core/data-manager.js', () => ({
         }),
         // Gear targets are one character's, so the module keys on the character
         // and listens for the switch
-        getCurrentCharacterId: () => 'char1',
+        getCurrentCharacterId: () => game.who || 'char1',
         getCurrentCharacterGameMode: () => game.gameMode || 'standard',
         getGuildBuildingLevel: () => 0,
         getBuffStateVersion: () => 0,
@@ -101,7 +101,16 @@ const settingChangeCallbacks = vi.hoisted(() => ({}));
 vi.mock('../../core/config.js', () => ({
     default: {
         Z_FLOATING_PANEL: 1100,
-        getSetting: (key) => (key === 'actionPanel_craftingPlanGoldPerHour' ? game.goldRate || 0 : false),
+        getSetting: (key) =>
+            key === 'actionPanel_craftingPlanGoldPerHour'
+                ? game.goldRate || 0
+                : key === 'inventoryReservations'
+                  ? game.holding === true
+                  : false,
+        setSetting: (key, value) => {
+            if (key === 'inventoryReservations') game.holding = value;
+            for (const callback of settingChangeCallbacks[key] || []) callback(value);
+        },
         isFeatureEnabled: () => false,
         onSettingChange: (key, callback) => {
             (settingChangeCallbacks[key] ||= []).push(callback);
@@ -133,11 +142,31 @@ vi.mock('../../core/storage.js', () => ({
         getJSON: async () => null,
         setJSON: async () => {},
         get: async (_k, _s, fallback = null) => fallback,
-        tryGet: async () =>
-            game.stored ? { found: true, value: structuredClone(game.stored) } : { found: false, value: null },
-        set: async (key, value) => {
+        // `game.disk` keeps what was written, and folds a write against it as the real store does
+        tryGet: async (key) => {
+            const value = game.disk ? game.disk.get(key) : game.stored;
+            return value ? { found: true, value: structuredClone(value) } : { found: false, value: null };
+        },
+        set: async (key, value, _store, _immediate, options = {}) => {
             game.writes.push({ key, value });
+            // Refused now, and put back in the queue by the store: it lands when `game.land` is called
+            if (game.refuse && key.startsWith('equipmentSavings')) {
+                game.land = () => {
+                    game.disk.set(key, structuredClone(options.fold(structuredClone(game.disk.get(key)), value)));
+                    options.onLanded();
+                };
+                return false;
+            }
+            const next = options.fold && game.disk ? options.fold(structuredClone(game.disk.get(key)), value) : value;
+            game.disk?.set(key, structuredClone(next ?? value));
             return true;
+        },
+        update: async (key, mutate) => {
+            const next = mutate(structuredClone(game.disk?.get(key)), Boolean(game.disk?.has(key)));
+            if (next === undefined) return { written: false, value: structuredClone(game.disk?.get(key)) };
+            game.writes.push({ key, value: next });
+            game.disk?.set(key, structuredClone(next));
+            return { written: true, value: structuredClone(next) };
         },
         delete: async () => true,
         getAllKeys: async () => [],
@@ -401,6 +430,8 @@ const { explainUpgradeCost, calculateUpgradeCost, explainLabCandidateCost, price
 const upgradeAdvisorModule = await import('../combat-sim/upgrade-advisor.js');
 const { actionStartEligibility } = await import('../../utils/craft-start-eligibility.js');
 const { calculateMaterialRequirements } = await vi.importActual('../../utils/material-calculator.js');
+const { allReservations, reservedElsewhere, _resetReservations } =
+    await import('../../utils/inventory-reservations.js');
 const M = 1_000_000;
 const TARGET = '/items/refined_spear';
 const BASE = '/items/plain_spear';
@@ -544,6 +575,7 @@ describe('integrated acquisition routes', () => {
             1,
             {
                 upgradeItemLevel: 13,
+                claimedBy: [`equipmentWatch:${TARGET}::13`],
                 upgradeBaseAcquisition: { kind: 'buy', itemHrid: BASE, startLevel: 13, targetLevel: 13 },
             },
         ]);
@@ -1301,6 +1333,7 @@ describe('routes that start from another copy', () => {
             1,
             {
                 upgradeItemLevel: 10,
+                claimedBy: [`equipmentWatch:${TARGET}::7`],
                 upgradeBaseAcquisition: { kind: 'buy', itemHrid: BASE, startLevel: 10, targetLevel: 10 },
             },
         ]);
@@ -2083,6 +2116,335 @@ describe('routes that start from another copy', () => {
             );
             chip().click();
             expect(stored().lock).toBeUndefined();
+        });
+
+        describe('holding what a locked card needs', () => {
+            const CARD = `equipmentWatch:${TARGET}::7`;
+            const RECORD = 'equipmentSavings_char1';
+            const held = (owner = CARD) =>
+                allReservations()[owner]?.lines.map((line) => [line.itemHrid, line.enhancementLevel || 0, line.count]);
+            const ledgerWrites = () => game.writes.filter(({ key }) => key.startsWith('inventoryReservationLedger'));
+            const settle = () => vi.advanceTimersByTimeAsync(6000);
+            const bagMoved = async () => {
+                changed();
+                await settle();
+            };
+            const MATS = [
+                [BASE, 10, 1],
+                [SHARD, 0, 20],
+            ];
+
+            beforeEach(async () => {
+                vi.useFakeTimers();
+                _resetReservations();
+                game.disk = new Map();
+                game.holding = true;
+                own(SHARD, 0, { count: 1200 });
+            });
+            afterEach(async () => {
+                game.holding = false;
+                for (const target of savingsTargets()) unwatchTarget(target.itemHrid, target.enhancementLevel);
+                await settle();
+                game.disk = null;
+                game.who = null;
+                vi.useRealTimers();
+            });
+
+            test.each([
+                ['a craft from a held +10', lockOwn, MATS],
+                [
+                    'one of three held +10s',
+                    () => {
+                        lockOwn();
+                        own(BASE, 10, { count: 2 });
+                    },
+                    MATS,
+                ],
+                [
+                    'a craft from a +10 still to buy, nothing in the bag',
+                    () => {
+                        game.inventory = [{ itemHrid: '/items/coin', count: 5, itemLocationHrid: BAG }];
+                        game.prices[BASE + ':10'] = { ask: 100 * M, bid: 90 * M };
+                        row('craft').click();
+                    },
+                    MATS,
+                ],
+                [
+                    'the copy an enhancing run starts from',
+                    () => {
+                        own(TARGET, 4);
+                        game.prices[TARGET + ':4'] = { ask: 60 * M, bid: 50 * M };
+                        setRoutePin(TARGET, 7, 'lower', { owned: true, level: 4 });
+                    },
+                    [[TARGET, 4, 1]],
+                ],
+                ['a piece to buy', () => setRoutePin(TARGET, 7, 'buy'), undefined],
+                [
+                    'a mirror from a held +6 and a bought +5',
+                    () => {
+                        const mirror = '/items/philosophers_mirror';
+                        game.details[mirror] = { name: "Philosopher's Mirror" };
+                        game.prices[mirror + ':0'] = { ask: 5 * M, bid: 4 * M };
+                        game.prices[TARGET + ':5'] = { ask: 10 * M, bid: 9 * M };
+                        game.prices[TARGET + ':6'] = { ask: 20 * M, bid: 18 * M };
+                        own(TARGET, 6, { count: 3 });
+                        setRoutePin(TARGET, 7, 'mirror');
+                    },
+                    [
+                        ['/items/philosophers_mirror', 0, 1],
+                        [TARGET, 5, 1],
+                        [TARGET, 6, 1],
+                    ],
+                ],
+                [
+                    'a held +0 enhanced all the way',
+                    () => {
+                        own(TARGET, 0);
+                        game.prices[TARGET + ':0'] = { ask: 60 * M, bid: 50 * M };
+                        setRoutePin(TARGET, 7, 'lower', { owned: true, level: 0 });
+                    },
+                    [[TARGET, 0, 1]],
+                ],
+            ])(
+                '%s: only the amount needed, and the card does not count it against itself',
+                async (_label, lock, lines) => {
+                    lock();
+                    await settle();
+                    expect(held()).toEqual(lines);
+                    const writes = ledgerWrites().length;
+                    expect(writes).toBe(lines ? 1 : 0);
+                    expect(watch()).toMatchObject({ inForce: true });
+                    await bagMoved();
+                    expect(held()).toEqual(lines);
+                    expect(ledgerWrites()).toHaveLength(writes);
+                    if (lines === MATS) {
+                        expect(reservedElsewhere(SHARD)).toBe(20);
+                        expect(allReservations()[CARD].label).toBe('Refined Spear +7 (Equipment Watch)');
+                    }
+                }
+            );
+
+            test('two cards on one copy: each holds its shards, the first holds the copy, both stay in force', async () => {
+                watchTarget(TARGET, 6);
+                ownAndBought();
+                for (const level of [6, 7]) setRoutePin(TARGET, level, 'craft', { owned: true, level: 10 });
+                await settle();
+                const other = `equipmentWatch:${TARGET}::6`;
+                expect(reservedElsewhere(SHARD)).toBe(40);
+                expect(reservedElsewhere(BASE, 10)).toBe(1);
+                const before = [held(), held(other)];
+                expect(watchedTargets().map((target) => target.inForce)).toEqual([true, true]);
+                await bagMoved();
+                expect([held(), held(other)]).toEqual(before);
+
+                // 30 for two bills of 20: the first on the list has its 20, the next what that leaves
+                game.inventory.find((item) => item.itemHrid === SHARD).count = 30;
+                await bagMoved();
+                expect(card().textContent).toContain('Shard 10/20');
+                expect(card().textContent.match(/Shard 20\/20/g)).toHaveLength(1);
+            });
+
+            describe('cards sharing a part crafted for them', () => {
+                const INGOT = '/items/ingot';
+                const ids = (levels) => levels.map((level) => `equipmentWatch:${TARGET}::${level}`);
+                const claimed = (levels) =>
+                    ids(levels).map((owner) =>
+                        Object.fromEntries(
+                            (held(owner) || [])
+                                .filter(([hrid]) => hrid === INGOT || hrid === RAW)
+                                .map(([hrid, , count]) => [hrid, count])
+                        )
+                    );
+                const stock = (itemHrid, count) => {
+                    drop(itemHrid);
+                    if (count) own(itemHrid, 0, { count });
+                };
+                const recount = async () => {
+                    settingChangeCallbacks.inventoryReservations.forEach((callback) => callback(true));
+                    await settle();
+                };
+
+                beforeEach(() => {
+                    game.details[INGOT] = { name: 'Ingot', isTradable: true };
+                    const craft = (name, inputHrid, count, outputHrid) => ({
+                        hrid: `/actions/${name}`,
+                        name,
+                        type: '/action_types/crafting',
+                        levelRequirement: { skillHrid: '/skills/crafting', level: 1 },
+                        inputItems: [{ itemHrid: inputHrid, count }],
+                        outputItems: [{ itemHrid: outputHrid, count: 1 }],
+                    });
+                    game.actions['/actions/plain'] = craft('plain', INGOT, 10, BASE);
+                    game.actions['/actions/ingot'] = craft('ingot', RAW, 1, INGOT);
+                    game.prices[BASE + ':0'] = { ask: 60 * M, bid: 50 * M };
+                    game.prices[INGOT + ':0'] = { ask: 9 * M, bid: 9 * M };
+                    game.prices[RAW + ':0'] = { ask: 100_000, bid: 100_000 };
+                });
+
+                const first = { [INGOT]: 10 };
+                const later = { [RAW]: 10 };
+                test.each([
+                    ['two, enough for one', [7, 6], 10, [first, later]],
+                    ['three, enough for one', [7, 6, 5], 10, [first, later, later]],
+                    ['two, enough for one and a half', [7, 6], 15, [first, { [INGOT]: 5, [RAW]: 5 }]],
+                    ['two, enough for both until it drops', [7, 6], 20, [first, first], 10, [first, later]],
+                ])(
+                    '%s: the claims settle in one count and stay',
+                    async (_label, levels, count, lines, dropsTo, after) => {
+                        game.holding = false;
+                        for (const level of levels) {
+                            if (level !== 7) watchTarget(TARGET, level);
+                            setRoutePin(TARGET, level, 'craft', { owned: false, level: 0, crafted: true });
+                        }
+                        stock(INGOT, count);
+                        stock(RAW, 10);
+                        await settle();
+                        game.holding = true;
+                        for (const [stocked, expected] of [[count, lines], ...(after ? [[dropsTo, after]] : [])]) {
+                            stock(INGOT, stocked);
+                            await bagMoved();
+                            await recount();
+                            expect(watchedTargets().every((target) => target.inForce)).toBe(true);
+                            expect(claimed(levels)).toEqual(expected);
+                            const writes = ledgerWrites().length;
+                            for (let again = 0; again < 3; again++) {
+                                await recount();
+                                expect(claimed(levels)).toEqual(expected);
+                            }
+                            expect(ledgerWrites()).toHaveLength(writes);
+                        }
+                        // One write for the first count, and one more where the stock moved
+                        expect(ledgerWrites()).toHaveLength(after ? 2 : 1);
+                    }
+                );
+            });
+
+            test('a lock whose save was refused is claimed for once the save lands', async () => {
+                watchTarget(TARGET, 6);
+                await settle();
+                game.refuse = true;
+                lockOwn();
+                await settle();
+                expect(held()).toBeUndefined();
+                game.refuse = false;
+                game.land();
+                await vi.advanceTimersByTimeAsync(60_000);
+                expect(held()).toEqual(MATS);
+            });
+
+            test.each([
+                ['the price of a part goes', () => delete game.prices[SHARD + ':0']],
+                ['the bag has not loaded', () => (game.inventory = [])],
+                ['its copy is not found', () => drop(BASE)],
+                [
+                    'another tab still has it locked',
+                    () => {
+                        const disk = structuredClone(game.disk.get(RECORD));
+                        // The other tab's save lands after this one's
+                        const set = game.disk.set.bind(game.disk);
+                        game.disk.set = (key, value) => set(key, key === RECORD ? disk : value);
+                        unwatchTarget(TARGET, 7);
+                    },
+                ],
+            ])('the claim stays when %s', async (_label, change) => {
+                lockOwn();
+                await settle();
+                expect(held()).toEqual(MATS);
+                change();
+                await bagMoved();
+                expect(held()).toEqual(MATS);
+            });
+
+            test.each([
+                ['the card is unlocked', () => setRoutePin(TARGET, 7, null)],
+                ['the target is removed', () => unwatchTarget(TARGET, 7)],
+                [
+                    'the piece is made',
+                    () => {
+                        drop(BASE);
+                        own(TARGET, 7);
+                    },
+                ],
+                [
+                    'the card is unlocked while the setting is off',
+                    async () => {
+                        game.holding = false;
+                        setRoutePin(TARGET, 7, null);
+                        await settle();
+                        game.holding = true;
+                    },
+                ],
+            ])('the claim goes when %s', async (_label, change) => {
+                lockOwn();
+                await settle();
+                expect(held()).toEqual(MATS);
+                await change();
+                await bagMoved();
+                expect(held()).toBeUndefined();
+            });
+
+            test('a card another tab unlocked is not claimed for again', async () => {
+                game.holding = false;
+                lockOwn();
+                await settle();
+                const record = structuredClone(game.disk.get(RECORD));
+                for (const target of Object.values(record.targets)) {
+                    delete target.lock;
+                    delete target.route;
+                    delete target.craft;
+                }
+                game.disk.set(RECORD, record);
+                game.holding = true;
+                await bagMoved();
+                settingChangeCallbacks.inventoryReservations.forEach((callback) => callback(true));
+                await settle();
+                expect(held()).toBeUndefined();
+
+                // And it is not asked about for ever
+                const get = vi.spyOn(game.disk, 'get');
+                await vi.advanceTimersByTimeAsync(300_000);
+                expect(get).not.toHaveBeenCalled();
+            });
+
+            test('a card another tab locked another way keeps the claim made for that way', async () => {
+                lockOwn();
+                await settle();
+                expect(held()).toEqual(MATS);
+                // The newer choice is on disk with its claim; this tab is then left with an older one, to buy it
+                const disk = structuredClone(game.disk.get(RECORD));
+                const set = game.disk.set.bind(game.disk);
+                game.disk.set = (key, value) => set(key, key === RECORD ? disk : value);
+                setRoutePin(TARGET, 7, 'buy');
+                await bagMoved();
+                expect(held()).toEqual(MATS);
+            });
+
+            test('a count under way when the character changes writes nothing for the next one', async () => {
+                // The next character has the same piece locked, so only who asked tells the two apart
+                game.holding = false;
+                lockOwn();
+                await settle();
+                game.disk.set('equipmentSavings_char2', structuredClone(game.disk.get(RECORD)));
+                _resetReservations();
+                game.holding = true;
+                settingChangeCallbacks.inventoryReservations.forEach((callback) => callback(true));
+                // The count has started and waits for its turn to cost the card
+                vi.advanceTimersToNextTimer();
+                game.who = 'char2';
+                await settle();
+                expect(ledgerWrites()).toEqual([]);
+            });
+
+            test('the card says its items are not held, and the button holds them', async () => {
+                game.holding = false;
+                lockOwn();
+                await settle();
+                expect(card().textContent).toContain('Its items are not being held.');
+                press('Hold them');
+                await settle();
+                expect(held()).toEqual(MATS);
+                expect(card().textContent).not.toContain('Its items are not being held.');
+            });
         });
 
         const lockLower = (owned) => {

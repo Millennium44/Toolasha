@@ -6,6 +6,12 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Locked Equipment Watch cards hold their items
+
+- With "Share one inventory between plans" on, a locked card holds the items it still needs, and no more. Bulk Sell and other plans leave those alone until you have the piece or unlock the card.
+- Cards needing the same item share it in list order.
+- With the setting off, the card says its items are not held and has a Hold them button, which turns the setting on for all plans.
+
 ### Export and Import carry your Labyrinth shop upgrades and crates
 
 Export and Export Party now carry your own damage, attack speed, cast speed, crit and experience levels, so others can test your labyrinth setup. From the Lab Simulator it also carries the crates you picked there. Importing one in the Lab Simulator runs that build with its own crates and upgrades; Reset to Me brings yours back.

@@ -43,6 +43,7 @@ import * as enhancementGearDetector from '../utils/enhancement-gear-detector.js'
 import * as reactInput from '../utils/react-input.js';
 import * as materialCalculator from '../utils/material-calculator.js';
 import * as equipmentSavingsLock from '../utils/equipment-savings-lock.js';
+import * as equipmentSavingsClaims from '../utils/equipment-savings-claims.js';
 import * as marketVolumeStatsMath from '../utils/market-volume-stats-math.js';
 import * as selfUseAlchemy from '../utils/self-use-alchemy.js';
 // Artisan rounding for every shopping list: material-calculator (utils) and the
@@ -272,6 +273,7 @@ toolashaRoot.Utils = {
     reactInput,
     materialCalculator,
     equipmentSavingsLock,
+    equipmentSavingsClaims,
     marketVolumeStatsMath,
     selfUseAlchemy,
     artisanMaterialMode,

@@ -1042,10 +1042,10 @@ export const settingsGroups = {
                 type: 'checkbox',
                 default: false,
                 help:
-                    'A plan claims what it needs from your bag and other plans use what is left, so two plans ' +
-                    'needing the same logs no longer both count them. A crafting plan claims until its panel, ' +
-                    'shopping trip and walk are done, a goal until it is gone. Queued sales, budgets and missing ' +
-                    'materials claim while open.',
+                    'A plan claims what it needs from your bag; other plans use the rest. A crafting plan claims ' +
+                    'until its panel, shopping trip and walk are done, a goal until it is gone, a locked Equipment ' +
+                    'Watch card until you get the piece or unlock it. Queued sales, budgets and missing materials ' +
+                    'claim while open.',
             },
             actions_artisanMaterialMode: {
                 id: 'actions_artisanMaterialMode',

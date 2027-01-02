@@ -320,6 +320,7 @@ const utilsExternalGlobals = new Map([
     [normalize(join(__dirname, 'src/utils/dungeon-chest-luck.js')), 'Toolasha.Utils.dungeonChestLuck'],
     [normalize(join(__dirname, 'src/utils/equipment-savings.js')), 'Toolasha.Utils.equipmentSavings'],
     [normalize(join(__dirname, 'src/utils/equipment-savings-lock.js')), 'Toolasha.Utils.equipmentSavingsLock'],
+    [normalize(join(__dirname, 'src/utils/equipment-savings-claims.js')), 'Toolasha.Utils.equipmentSavingsClaims'],
     // Read by the market bundle only; it lives here to keep that one under the 2 MiB limit
     [normalize(join(__dirname, 'src/utils/market-volume-stats-math.js')), 'Toolasha.Utils.marketVolumeStatsMath'],
     // Pure helpers the market and actions bundles both read; here for the same reason
