@@ -649,8 +649,11 @@ describe('tab identity is a name, never a position', () => {
         chatHistoryExtender.initialize();
         await settle();
 
+        // A day line is drawn only for a day that is not today: the clock must not reach the line's own January 2
+        vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 5, 15) });
         const times = new ChatShortTimes((list, change) => change());
         times.observe(container.parentElement);
+        vi.useRealTimers();
         expect(node.outerHTML).toContain('data-toolasha-chat-day');
         await evict(container, node);
         await chatHistoryPersistence.flush();
