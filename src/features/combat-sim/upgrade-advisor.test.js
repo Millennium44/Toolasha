@@ -9589,6 +9589,7 @@ describe('a labyrinth combat room pays its award on a win, which the sim does no
                 monsterHrid: '/monsters/goblin',
                 roomLevel: 100,
                 crates: ['/items/wisdom_crate'],
+                tokenLevels: { labyrinthExperienceLevel: 9 },
                 hours: 1,
                 communityBuffs: { comExp: 3 },
                 labyrinthCombatBuffs: [],
@@ -9627,7 +9628,8 @@ describe('a labyrinth combat room pays its award on a win, which the sim does no
         expect(clearRate.impl.combatRoomXpMultiplier).toHaveBeenCalledWith(
             expect.objectContaining({ staminaLevel: 50 }),
             ['/items/wisdom_crate'],
-            3
+            3,
+            9
         );
         const community = results.find((r) => r.candidate.type === 'community_buff');
         expect(community.xpPerRoom).toBeCloseTo(0.5 * 5000 * 1.15, 6);
@@ -9635,7 +9637,8 @@ describe('a labyrinth combat room pays its award on a win, which the sim does no
         expect(clearRate.impl.combatRoomXpMultiplier).toHaveBeenCalledWith(
             expect.objectContaining({ staminaLevel: 50 }),
             ['/items/wisdom_crate'],
-            5
+            5,
+            9
         );
     });
 

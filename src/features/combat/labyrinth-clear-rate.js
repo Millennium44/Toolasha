@@ -1509,26 +1509,34 @@ class LabyrinthClearRate {
      *   context, such as Lab Sim's picks); null reads the live crates
      * @param {number|null} [communityLevel] - Experience community buff level to count instead of the
      *   live one; null reads the live level
+     * @param {number|null} [experienceLevel] - Labyrinth Experience upgrade level to count instead of the
+     *   live one; null reads the live level
      * @returns {number} Ratio, 0 when nothing applies
      */
-    getCombatExperienceBonus(crateHrids = null, communityLevel = null) {
-        let bonus = this.getLabyrinthUpgrades().experience * UPGRADE_STEP;
-        let crateBuffs;
-        if (Array.isArray(crateHrids)) {
-            const detail = dataManager.getInitClientData()?.labyrinthCrateDetailMap;
-            // The tea crate's wisdom belongs to skilling rooms; a fight counts coffee and food only,
-            // as `getCombatCrateBuffs` does for the live crates
-            crateBuffs = crateHrids
-                .filter((hrid) => !/_tea_crate$/.test(String(hrid)))
-                .flatMap((hrid) => (Array.isArray(detail?.[hrid]) ? detail[hrid] : []));
-        } else {
-            crateBuffs = this.getCombatCrateBuffs();
-        }
+    getCombatExperienceBonus(crateHrids = null, communityLevel = null, experienceLevel = null) {
+        let bonus = (experienceLevel ?? this.getLabyrinthUpgrades().experience) * UPGRADE_STEP;
+        const crateBuffs = Array.isArray(crateHrids)
+            ? this._combatCrateBuffsOf(crateHrids)
+            : this.getCombatCrateBuffs();
         for (const buff of crateBuffs) {
             if (buff?.typeHrid !== '/buff_types/wisdom') continue;
             bonus += (Number(buff.flatBoost) || 0) + (Number(buff.ratioBoost) || 0);
         }
         return bonus + this.getCommunityExperienceBonus(communityLevel);
+    }
+
+    /**
+     * The buffs a fight counts from a list of crates. The tea crate belongs to skilling rooms; a fight counts
+     * coffee and food only, as `getCombatCrateBuffs` does for the live crates.
+     * @param {string[]} crateHrids
+     * @returns {Array<Object>}
+     * @private
+     */
+    _combatCrateBuffsOf(crateHrids) {
+        const detail = dataManager.getInitClientData()?.labyrinthCrateDetailMap;
+        return crateHrids
+            .filter((hrid) => !/_tea_crate$/.test(String(hrid)))
+            .flatMap((hrid) => (Array.isArray(detail?.[hrid]) ? detail[hrid] : []));
     }
 
     /**
@@ -2366,10 +2374,21 @@ class LabyrinthClearRate {
      * 100 silently moved every recommendation by however far the character was
      * from it, and a level-40 character was told to skip sixty levels too high.
      *
+     * @param {Object|null} [playerDTO] - A build to read instead of the live character (one imported into the Lab)
+     * @param {string[]} [crateHrids] - The crates that build runs with
      * @returns {number|null} Effective combat level, or null when there is no
      *   character data to derive one from — callers must not invent one
      */
-    getPlayerEffectiveCombatLevel() {
+    getPlayerEffectiveCombatLevel(playerDTO = null, crateHrids = []) {
+        if (playerDTO) {
+            const built = Object.fromEntries(
+                COMBAT_SKILLS.map((name) => [name, Number(playerDTO[`${name}Level`]) || 0])
+            );
+            return (
+                computeCombatLevel(built).level +
+                this._getCrateCombatLevelBonus(built, this._combatCrateBuffsOf(crateHrids))
+            );
+        }
         const serverLevel = dataManager.characterData?.combatUnit?.combatDetails?.combatLevel;
         const levels = this._combatSkillLevels();
 
@@ -2399,10 +2418,10 @@ class LabyrinthClearRate {
      *
      * @private
      * @param {Object|null} levels - Combat skill levels, from _combatSkillLevels()
+     * @param {Array<Object>} [crateBuffs] - The crate buffs to count; the live crates' by default
      * @returns {number} Levels of combat gained, 0 when nothing applies
      */
-    _getCrateCombatLevelBonus(levels) {
-        const crateBuffs = this.getCombatCrateBuffs();
+    _getCrateCombatLevelBonus(levels, crateBuffs = this.getCombatCrateBuffs()) {
         if (crateBuffs.length === 0) return 0;
 
         let directLevelBonus = 0;

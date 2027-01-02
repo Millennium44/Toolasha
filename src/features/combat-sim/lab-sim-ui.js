@@ -3956,6 +3956,20 @@ class LabSimUI {
     }
 
     /**
+     * The combat level rooms are offered at for the build being simmed: an imported build's own, else the live one.
+     * @param {Object|null} playerDTO - The build
+     * @param {string[]|null} crates - The crates it runs with
+     * @returns {number|null}
+     * @private
+     */
+    _simmedCombatLevel(playerDTO, crates) {
+        const clearRate = labyrinthClearRate() || bundledLabyrinthClearRate;
+        return this._importedBuild && playerDTO
+            ? clearRate.getPlayerEffectiveCombatLevel(playerDTO, crates || [])
+            : clearRate.getPlayerEffectiveCombatLevel();
+    }
+
+    /**
      * Run under an imported build's crates and token levels, or go back to this character's own.
      * @param {{levels: Object|null, crates: Array<string>|null}|null} setup - Null for this character's own; a null
      *   part is one the export did not state, and keeps this character's
@@ -4456,9 +4470,7 @@ class LabSimUI {
                 // The search window follows the character rather than a fixed
                 // 20-300, so it covers every room the automation table could
                 // send them to and nothing else
-                const referenceLevel = (
-                    labyrinthClearRate() || bundledLabyrinthClearRate
-                ).getPlayerEffectiveCombatLevel();
+                const referenceLevel = this._simmedCombatLevel(selfDTO, crates);
                 const maxResult = await findMaxLabyrinthLevel(
                     {
                         gameData,
@@ -4748,9 +4760,7 @@ class LabSimUI {
             .replace(/_/g, ' ')
             .replace(/\b\w/g, (c) => c.toUpperCase());
         const barPct = ((maxResult.threshold ?? 0) * 100).toFixed(0);
-        const effectiveCombatLevel = (
-            labyrinthClearRate() || bundledLabyrinthClearRate
-        ).getPlayerEffectiveCombatLevel();
+        const effectiveCombatLevel = this._simmedCombatLevel(playerDTO, crates);
 
         let headline;
         let detail;
@@ -4770,7 +4780,8 @@ class LabSimUI {
                 // The crates, community level and build the search simmed with, not the live ones
                 crates,
                 communityLevel,
-                playerDTO
+                playerDTO,
+                this._resolvedTokenLevels()?.labyrinthExperienceLevel ?? null
             );
             // Skip is a level offset, so it only exists once there is a level
             // to offset from. It is signed: the game accepts -999..999, and a
@@ -6883,9 +6894,7 @@ class LabSimUI {
                         // own level) and this tab's fight cap, so a search probe is
                         // bounded by the same Max fights every other sim here is.
                         rankByRoomLevels: this._getRankByRoomLevels(),
-                        referenceLevel: (
-                            labyrinthClearRate() || bundledLabyrinthClearRate
-                        ).getPlayerEffectiveCombatLevel(),
+                        referenceLevel: this._simmedCombatLevel(playerDTOs[playerIndex], crates),
                         maxTrials: upgradeUncapped ? undefined : upgradeMaxFights,
                         prepareCandidates: talismans?.prepare,
                         extraCandidates: [
@@ -7235,9 +7244,7 @@ class LabSimUI {
                         communityBuffs,
                         labyrinthCombatBuffs,
                         threshold: defaultThreshold(),
-                        referenceLevel: (
-                            labyrinthClearRate() || bundledLabyrinthClearRate
-                        ).getPlayerEffectiveCombatLevel(),
+                        referenceLevel: this._simmedCombatLevel(playerDTOs[playerIndex], crates),
                     },
                     (progress) => {
                         // Stop cannot cut the search short — it has no abort of

@@ -1038,6 +1038,8 @@ describe('the community buffs the server is running reach a labyrinth room', () 
         expect(labyrinthClearRate.getCombatExperienceBonus([])).toBe(0);
         // 0.2 + 10 × 0.005 for a simulated level 11 while the live level is 0
         expect(labyrinthClearRate.getCombatExperienceBonus([], 11)).toBeCloseTo(0.25, 10);
+        // An imported build's Experience upgrade, 12 levels at 1% each
+        expect(labyrinthClearRate.getCombatExperienceBonus([], null, 12)).toBeCloseTo(0.12, 10);
     });
 
     test('a fight with no buff running is still only its labyrinth upgrade', () => {
@@ -1360,6 +1362,12 @@ describe('effective combat level', () => {
         // Melee carries the doubled term (0.6 each) and stamina only the flat
         // one (0.1 each): 6 + 1 = 7. Averaging the two +10s gave 10.
         expect(labyrinthClearRate.getPlayerEffectiveCombatLevel()).toBeCloseTo(107, 6);
+        // A build handed over is read instead of the live character, with its own crates
+        const level60 = Object.fromEntries(
+            ['stamina', 'intelligence', 'attack', 'defense', 'melee', 'ranged', 'magic'].map((k) => [`${k}Level`, 60])
+        );
+        expect(labyrinthClearRate.getPlayerEffectiveCombatLevel(level60)).toBe(60);
+        expect(labyrinthClearRate.getPlayerEffectiveCombatLevel(level60, ['/items/crate'])).toBeCloseTo(67, 6);
     });
 
     test('a direct combat_level buff still moves it one-for-one', () => {

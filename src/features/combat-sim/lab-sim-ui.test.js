@@ -381,7 +381,7 @@ vi.mock('../combat/labyrinth-clear-rate.js', () => ({
             houseRooms: { ...game.houseRooms },
             guildShrineLevels: { ...game.guildShrineLevels },
         }),
-        getPlayerEffectiveCombatLevel: () => 100,
+        getPlayerEffectiveCombatLevel: (build) => (build ? 60 : 100),
         estimateCombatXpPerHour: (...args) => {
             game.xpCalls.push(args);
             return 0;
@@ -2602,7 +2602,10 @@ describe('the skilling crate dropdowns follow the equipped crates', () => {
         ui._editor.getSelfHrid = () => self;
         ui._editor.applyLoadoutByName = vi.fn();
         let self = null;
-        const theirs = { levels: { labyrinthCombatDamageLevel: 9 }, crates: ['/items/expert_tea_crate'] };
+        const theirs = {
+            levels: { labyrinthCombatDamageLevel: 9, labyrinthExperienceLevel: 8 },
+            crates: ['/items/expert_tea_crate'],
+        };
 
         // A Sim max level found under your crates and levels is not the import's, even for the same build
         ui._storeMaxLevel('/monsters/mimic', 200);
@@ -2621,6 +2624,18 @@ describe('the skilling crate dropdowns follow the equipped crates', () => {
         typed.value = '7';
         typed.dispatchEvent(new Event('change'));
         expect(labyrinthSetup().levels.labyrinthCombatDamageLevel).toBe(7);
+
+        // Find Max reads the import's own combat level and Experience upgrade, not yours
+        ui._displayFindMaxResults(
+            { cleared: true, maxLevel: 80, winRate: 0.9, threshold: 0.9, steps: 3, minLevel: 20, maxSearched: 200 },
+            '/monsters/mimic',
+            Date.now(),
+            [],
+            0,
+            { hrid: 'player1' }
+        );
+        expect(ui.panel.querySelector('#mwi-labsim-results').textContent).toContain('Recommended skip: 21');
+        expect(game.xpCalls.at(-1)[6]).toBe(8);
 
         // Reset to live is about the build on screen; your own typed levels are still there afterwards
         ui.panel.querySelector('#mwi-labsim-buffs-reset').click();

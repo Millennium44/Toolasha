@@ -1202,6 +1202,7 @@ export const simCacheMethods = {
      * @param {number|null} [communityLevel] - The Experience community buff level the sim ran with;
      *   null reads the live level
      * @param {Object|null} [playerDTO] - The build the sim ran with; without it the build's own bonuses are left out
+     * @param {number|null} [experienceLevel] - The Labyrinth Experience upgrade level it ran with; null reads the live one
      * @returns {number} Experience per hour, 0 when the room never clears
      */
     estimateCombatXpPerHour(
@@ -1210,10 +1211,12 @@ export const simCacheMethods = {
         clearChance,
         crateHrids = null,
         communityLevel = null,
-        playerDTO = null
+        playerDTO = null,
+        experienceLevel = null
     ) {
         if (!(roomLevel > 0) || !(clearChance > 0) || !(avgFightSeconds > 0)) return 0;
-        const xpPerRoom = roomLevel * 50 * this.combatRoomXpMultiplier(playerDTO, crateHrids, communityLevel);
+        const xpPerRoom =
+            roomLevel * 50 * this.combatRoomXpMultiplier(playerDTO, crateHrids, communityLevel, experienceLevel);
         return roomXpPerHour(xpPerRoom, avgFightSeconds / clearChance, clearChance);
     },
 
@@ -1223,11 +1226,12 @@ export const simCacheMethods = {
      * @param {Object|null} playerDTO - The build that fights; null leaves its own bonuses out
      * @param {string[]|null} [crateHrids] - As `getCombatExperienceBonus` takes them
      * @param {number|null} [communityLevel] - As `getCombatExperienceBonus` takes it
+     * @param {number|null} [experienceLevel] - As `getCombatExperienceBonus` takes it
      * @returns {number} Multiplier, 1 when nothing applies
      */
-    combatRoomXpMultiplier(playerDTO, crateHrids = null, communityLevel = null) {
+    combatRoomXpMultiplier(playerDTO, crateHrids = null, communityLevel = null, experienceLevel = null) {
         const build = buildRoomExperience(playerDTO, playerDTO ? buildGameDataPayload() : null);
-        return roomXpMultiplier(this.getCombatExperienceBonus(crateHrids, communityLevel), build);
+        return roomXpMultiplier(this.getCombatExperienceBonus(crateHrids, communityLevel, experienceLevel), build);
     },
 
     /**
