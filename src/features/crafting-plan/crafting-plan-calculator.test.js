@@ -1499,6 +1499,45 @@ describe('the plan a shopping list follows', () => {
         expect(plan).toMatchObject({ strategy: 'craft', totalCost: 180 });
     });
 
+    const LOWER = '/items/plain_boots';
+    const lowerBoots = () => {
+        market.prices[LOWER] = 900;
+        game.itemDetails[LOWER] = { name: 'Plain Boots', isTradable: true };
+        game.initClientData.actionDetailMap['/actions/crafting/plain_boots'] = {
+            type: '/action_types/crafting',
+            category: '/action_categories/crafting/feet',
+            inputItems: [{ itemHrid: LEATHER, count: 2 }],
+            outputItems: [{ itemHrid: LOWER, count: 1 }],
+        };
+    };
+    const nobodySells = () => {
+        market.estimated.add(LEATHER);
+    };
+
+    // The roots are three leather and one lower piece, which is made of two more leather
+    test.each([
+        ['noProcessing buys the processed material and still crafts the lower piece', 'noProcessing', {}, 'buy craft'],
+        ['lastOnly buys every material and the base', 'lastOnly', {}, 'buy buy'],
+        ['an unknown choice is cheapest', 'someday', {}, 'craft craft'],
+        ['an unpriced material stays unpriced', 'lastOnly', { setup: () => delete market.prices[LEATHER] }, 'buy buy'],
+        ['what nobody sells is still crafted', 'lastOnly', { setup: nobodySells }, 'craft buy'],
+        ['untradable with no shop is still crafted', 'noProcessing', { untradable: true }, 'craft craft'],
+        ['Iron Cow ignores the choice', 'lastOnly', { craftOnly: true }, 'craft craft'],
+    ])('%s', (_label, craftDepth, { setup, untradable, craftOnly }, strategies) => {
+        lowerBoots();
+        setup?.();
+        if (untradable) game.itemDetails[LEATHER] = { name: 'Rough Leather', isTradable: false };
+        const plans = planListCrafts(
+            [
+                [LEATHER, 3],
+                [LOWER, 1],
+            ],
+            { craftDepth, craftOnly, baseOf: '/actions/crafting/leather_boots' }
+        );
+        expect(plans.map((plan) => plan.strategy).join(' ')).toBe(strategies);
+        if (!untradable && !(LEATHER in market.prices)) expect(plans[0].buyPrice).toBeNull();
+    });
+
     test('an item two materials need is made one way for both', () => {
         const plans = planListCrafts([
             [BOOTS, 1],

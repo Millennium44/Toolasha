@@ -7,7 +7,7 @@
 import dataManager from '../../core/data-manager.js';
 import marketPriceStore from '../market/mooket/market-price-store.js';
 import { getItemPrice, getItemPrices, isPriceEstimated } from '../../utils/market-data.js';
-import { expandCrafts } from '../../utils/acquisition-route.js';
+import { expandCrafts, isProcessingAction } from '../../utils/acquisition-route.js';
 import { getShopCoinCost } from '../../utils/game-lookups.js';
 import { findProducingAction } from '../../utils/production-index.js';
 import { artisanBonusFor } from '../../utils/artisan-bonus.js';
@@ -457,9 +457,7 @@ export function computeBestCraftingPlan(
     // Skip processing actions if flag is set
     // Processing = material conversion actions (milk → cheese, fiber → fabric, log → lumber)
     // Identified by category ending in /material or /lumber (vs equipment crafting like /feet, /crossbow)
-    const isProcessingAction =
-        production.action.category?.endsWith('/material') || production.action.category?.endsWith('/lumber');
-    if (skipProcessing && isProcessingAction) {
+    if (skipProcessing && isProcessingAction(production.action)) {
         const unitCost = buyPrice ?? Infinity;
         memo.set(memoKey, {
             strategy: 'buy',
@@ -746,6 +744,8 @@ const SAME_TOTAL = 1e-3;
  * @param {boolean} [options.accountForQueue=false] - What the queue will use is not free, as on the list, except what
  *   the plan's own crafts use of it: queueing them is following the plan
  * @param {string|null} [options.baseOf=null] - The craft the last root is the base of; null when it is a material
+ * @param {string} [options.craftDepth='cheapest'] - `noProcessing` buys what a processing action makes, `lastOnly`
+ *   buys every material and base; either still crafts what cannot be bought. Ignored with `craftOnly`
  * @returns {Array<CraftingPlanNode>} One per root, in the same order
  */
 export function planListCrafts(
@@ -758,6 +758,7 @@ export function planListCrafts(
         craftOnly = false,
         accountForQueue = false,
         baseOf = null,
+        craftDepth = 'cheapest',
     } = {}
 ) {
     const once = (read) => {
@@ -787,6 +788,12 @@ export function planListCrafts(
         const book = getItemPrices(itemHrid, 0);
         return !(book?.ask > 0) || Boolean(book.askEstimated);
     });
+    // What the player said to buy. Something nobody sells, or nothing trades, is still crafted
+    const toBuy = (itemHrid, { action }) =>
+        !craftOnly &&
+        (craftDepth === 'lastOnly' || (craftDepth === 'noProcessing' && isProcessingAction(action))) &&
+        !unsold(itemHrid) &&
+        !(priceOf(itemHrid) === null && !dataManager.getItemDetails(itemHrid)?.isTradable);
     const artisanMode = getArtisanMaterialMode();
     const bonusOf = once((type) => [getArtisanBonus(type, variant), getArtisanBonus(type, variant, 'normal')]);
     const expand = (crafted, stockOf) =>
@@ -806,7 +813,7 @@ export function planListCrafts(
     const craftable = new Set();
     const collect = (itemHrid, making) => {
         const made = making.includes(itemHrid) || craftable.has(itemHrid) ? null : makerOf(itemHrid);
-        if (!made) return;
+        if (!made || toBuy(itemHrid, made)) return;
         const parts = [...(made.action.inputItems || []).map((input) => input.itemHrid), made.action.upgradeItemHrid];
         for (const part of parts) if (part) collect(part, [...making, itemHrid]);
         craftable.add(itemHrid);

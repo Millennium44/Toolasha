@@ -154,6 +154,16 @@ export function plannedCrafts(plan) {
 }
 
 /**
+ * Whether an action turns one material into another (milk into cheese, log into lumber, fiber into fabric), by its
+ * category: as opposed to making equipment.
+ * @param {{category?: string}|null|undefined} action - From the game's action map
+ * @returns {boolean}
+ */
+export function isProcessingAction(action) {
+    return Boolean(action?.category?.endsWith('/material') || action?.category?.endsWith('/lumber'));
+}
+
+/**
  * What it takes to have some items their plan crafts, in whole crafts, down to what the plan buys.
  *
  * Stock of anything crafted on the way is used before more is made, so a craft already done is never asked for

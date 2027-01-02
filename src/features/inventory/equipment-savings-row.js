@@ -68,6 +68,7 @@ import {
     plannedCrafts,
     planCoins,
     withInputCrafts,
+    isProcessingAction,
 } from '../../utils/acquisition-route.js';
 import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
@@ -543,7 +544,7 @@ function listStamp() {
     const targets = Object.entries(state.targets).map(
         ([key, target]) =>
             `${key}:${target.enhancementLevel || 0}:${target.noSell ?? ''}:${target.craft ?? ''}:` +
-            `${target.mode ?? ''}:${target.route ?? ''}:${target.quotedCost ?? ''}:${JSON.stringify(target.lock ?? '')}`
+            `${target.mode ?? ''}:${target.route ?? ''}:${target.craftDepth ?? ''}:${target.quotedCost ?? ''}:${JSON.stringify(target.lock ?? '')}`
     );
     const abilities = abilityGoals().map((goal) => `${goal.abilityHrid}:${goal.targetLevel}:${goal.cost ?? ''}`);
     const houses = houseGoals().map((goal) => `${goal.houseRoomHrid}:${goal.targetLevel}:${goal.cost ?? ''}`);
@@ -658,6 +659,35 @@ export function cycleTargetNoSell(itemHrid, enhancementLevel = 0) {
     if (target.noSell === undefined) target.noSell = false;
     else if (target.noSell === false) target.noSell = true;
     else delete target.noSell;
+    persist();
+}
+
+/** How far down a target's craft goes, in the order the card's button cycles them */
+export const CRAFT_DEPTHS = ['cheapest', 'noProcessing', 'lastOnly'];
+
+const CRAFT_DEPTH_LABELS = { cheapest: 'cheapest', noProcessing: 'no processing', lastOnly: 'last only' };
+
+/**
+ * The stored choice, as it is counted: Iron Cow can buy nothing, and a value this build does not know is cheapest.
+ * @param {Object|undefined} target - As stored
+ * @returns {string} One of {@link CRAFT_DEPTHS}
+ */
+function craftDepthOf(target) {
+    return !isIronCowCharacter() && CRAFT_DEPTHS.includes(target?.craftDepth) ? target.craftDepth : 'cheapest';
+}
+
+/**
+ * Move one target to the next choice. The default is stored as nothing.
+ * @param {string} itemHrid - The target
+ * @param {number} [enhancementLevel] - Which enhancement of it
+ */
+export function cycleCraftDepth(itemHrid, enhancementLevel = 0) {
+    const target = state.targets[targetKey(itemHrid, enhancementLevel)];
+    if (!target) return;
+
+    const next = CRAFT_DEPTHS[(CRAFT_DEPTHS.indexOf(craftDepthOf(target)) + 1) % CRAFT_DEPTHS.length];
+    if (next === 'cheapest') delete target.craftDepth;
+    else target.craftDepth = next;
     persist();
 }
 
@@ -1874,11 +1904,13 @@ function ladderStart(itemHrid) {
  * @returns {{price: number, crafted: boolean, consumed: {itemHrid: string, level: number}|null}} Zero when
  *   nowhere sells or makes one
  */
-function freshBasePrice(itemHrid) {
+function freshBasePrice(itemHrid, craftDepth) {
     const market = basePrice(itemHrid);
 
     const recipe = recipeFor(itemHrid);
-    const made = recipe?.inputItems?.length ? craftMaterialsCost(itemHrid, recipe, 0, 'current', true) : null;
+    const made = recipe?.inputItems?.length
+        ? craftMaterialsCost(itemHrid, recipe, 0, 'current', true, craftDepth)
+        : null;
     const consumed = made?.consumed || null;
     const usable =
         made?.cost > 0 &&
@@ -1902,7 +1934,7 @@ function freshBasePrice(itemHrid) {
  * @returns {{cost: number, fromLevel: number, spare: boolean, base: number, crafted: boolean,
  *   consumed: {itemHrid: string, level: number}|null}|null} `consumed` is the owned copy it uses up
  */
-function ladderOption(itemHrid, enhancementLevel) {
+function ladderOption(itemHrid, enhancementLevel, craftDepth) {
     const { level, spare } = ladderStart(itemHrid);
     const fromLevel = spare ? level : 0;
 
@@ -1911,7 +1943,7 @@ function ladderOption(itemHrid, enhancementLevel) {
 
     const base = spare
         ? { price: 0, crafted: false, consumed: { itemHrid, level: fromLevel } }
-        : freshBasePrice(itemHrid);
+        : freshBasePrice(itemHrid, craftDepth);
     // No spare and nowhere to get one: there is no second copy to ladder with,
     // and quoting the run alone would price a piece you cannot start from
     if (!spare && !(base.price > 0)) return null;
@@ -1960,7 +1992,7 @@ function basePrice(itemHrid) {
  * @param {number} enhancementLevel - Which enhancement
  * @returns {{cost: number|null, ask: number, crafted: boolean, recipe: Object|null}}
  */
-function conventionalCost(itemHrid, enhancementLevel) {
+function conventionalCost(itemHrid, enhancementLevel, craftDepth) {
     const listed = buyPrice(itemHrid, enhancementLevel);
     // A +0 nobody lists may still be a shop line (a cape for its tokens): the base price a +1 is built on
     const ask = listed > 0 || enhancementLevel > 0 ? listed : basePrice(itemHrid);
@@ -1992,7 +2024,7 @@ function conventionalCost(itemHrid, enhancementLevel) {
                 // Before any trade-in, for the real cost the route table compares on
                 const directGross = run + baseAsk;
                 // The safe way round the same run, priced beside it
-                const ladder = ladderOption(itemHrid, enhancementLevel);
+                const ladder = ladderOption(itemHrid, enhancementLevel, craftDepth);
                 // The mode stays stored even when the ladder is not currently
                 // there to climb — sell the spare and the card falls back to
                 // the direct run rather than to no figure, and buying another
@@ -2036,7 +2068,7 @@ function conventionalCost(itemHrid, enhancementLevel) {
     // upgrade you already hold the base of is a completely different figure —
     // a Furious Spear you own becomes a Refined one for the price of the shards
     const recipe = recipeFor(itemHrid);
-    const materials = craftMaterialsCost(itemHrid, recipe, enhancementLevel);
+    const materials = craftMaterialsCost(itemHrid, recipe, enhancementLevel, 'current', false, craftDepth);
 
     if (materials === null) return { cost: null, ask, crafted: true, recipe, upgradeBaseLevel: 0 };
     // The trade-in still applies: crafting the replacement does not stop you
@@ -2098,10 +2130,18 @@ function planPriced(node) {
  * @returns {{cost: number, upgradeBaseLevel: number, alternatives: Array<Object>}|null} The
  *   cheapest cash route, plus every base alternative for the real-cost comparison
  */
-function craftMaterialsCost(itemHrid, recipe, enhancementLevel = 0, variant = 'current', respectEligibility = false) {
-    return oncePerPass(`craftmat:${itemHrid}:${enhancementLevel}:${variant}:${respectEligibility}`, () =>
+function craftMaterialsCost(
+    itemHrid,
+    recipe,
+    enhancementLevel = 0,
+    variant = 'current',
+    respectEligibility = false,
+    craftDepth = 'cheapest'
+) {
+    const key = `craftmat:${itemHrid}:${enhancementLevel}:${variant}:${respectEligibility}:${craftDepth}`;
+    return oncePerPass(key, () =>
         partSpan('craftMaterialsCost', () =>
-            craftMaterialsCostRaw(itemHrid, recipe, enhancementLevel, variant, respectEligibility)
+            craftMaterialsCostRaw(itemHrid, recipe, enhancementLevel, variant, respectEligibility, craftDepth)
         )
     );
 }
@@ -2113,7 +2153,7 @@ function craftMaterialsCost(itemHrid, recipe, enhancementLevel = 0, variant = 'c
  * @param {number} enhancementLevel - The level the output is wanted at
  * @returns {{cost: number, upgradeBaseLevel: number, consumed: Object|null, alternatives: Array<Object>}|null}
  */
-function craftMaterialsCostRaw(itemHrid, recipe, enhancementLevel, variant, respectEligibility) {
+function craftMaterialsCostRaw(itemHrid, recipe, enhancementLevel, variant, respectEligibility, craftDepth) {
     const planner = craftingPlanCalculator()?.planListCrafts;
     const checks = [
         actionStartEligibility(dataManager.getInitClientData()?.actionDetailMap?.[recipe?.actionHrid], variant),
@@ -2136,6 +2176,7 @@ function craftMaterialsCostRaw(itemHrid, recipe, enhancementLevel, variant, resp
             craftOnly: isIronCowCharacter(),
             accountForQueue: !config.getSetting('actions_missingMaterialsButton_ignoreQueue'),
             baseOf: withBase ? recipe.actionHrid : null,
+            craftDepth,
         });
         const base = withBase ? nodes.pop() : null;
         if (!nodes.every(planPriced)) return null;
@@ -2192,7 +2233,7 @@ function craftMaterialsCostRaw(itemHrid, recipe, enhancementLevel, variant, resp
             });
         if (!alternatives.length) {
             return respectEligibility
-                ? craftMaterialsCostRaw(itemHrid, recipe, enhancementLevel, variant, false)
+                ? craftMaterialsCostRaw(itemHrid, recipe, enhancementLevel, variant, false, craftDepth)
                 : null;
         }
         const cheapest = alternatives.reduce((best, entry) => (entry.cost < best.cost ? entry : best));
@@ -2206,7 +2247,7 @@ function craftMaterialsCostRaw(itemHrid, recipe, enhancementLevel, variant, resp
             // A locked, unbuyable intermediate still has a hypothetical craft
             // value. Keep that value and its blocked reason on the row, never Auto.
             return respectEligibility
-                ? craftMaterialsCostRaw(itemHrid, recipe, enhancementLevel, variant, false)
+                ? craftMaterialsCostRaw(itemHrid, recipe, enhancementLevel, variant, false, craftDepth)
                 : null;
         } catch (error) {
             console.error('[EquipmentSavings] The crafting planner failed, falling back to material asks:', error);
@@ -2583,16 +2624,18 @@ function mirrorBuildRouteBody(itemHrid, level, { worn = null, noSell = false } =
  * @returns {{lower: Object|null, craft: Object|null, freshCraft: Object|null, passedOver: Array<Object>}} From its
  *   `lowerStartRoutes`
  */
-function lowerStartsOf(itemHrid, level, worn, keep, lock = null) {
+function lowerStartsOf(itemHrid, level, worn, keep, lock = null, craftDepth = 'cheapest') {
     const none = { lower: null, craft: null, ownCraft: null, freshCraft: null, passedOver: [] };
     const quote = level > 0 ? upgradeAdvisorModule()?.lowerStartRoutes : null;
     if (!quote) return none;
-    return oncePerPass(`starts:${itemHrid}:${level}:${keep}:${lock ? JSON.stringify(lock) : ''}`, () =>
+    const key = `starts:${itemHrid}:${level}:${keep}:${craftDepth}:${lock ? JSON.stringify(lock) : ''}`;
+    return oncePerPass(key, () =>
         partSpan('lowerStarts', () => {
             try {
                 const data = dataManager.getInitClientData?.();
                 const pieces = [worn, worn?.alsoDisplaced].filter(Boolean);
-                return data ? quote({ itemHrid, level, worn: pieces, keep, ...(lock ? { lock } : {}) }, data) : none;
+                const asked = { itemHrid, level, worn: pieces, keep, craftDepth, ...(lock ? { lock } : {}) };
+                return data ? quote(asked, data) : none;
             } catch (error) {
                 console.error('[EquipmentSavings] Pricing a route from a lower copy failed:', error);
                 return none;
@@ -2643,9 +2686,10 @@ function costOf(
         lock: lockedTo = null,
         ladder: ladderPinned = false,
         preference = 'auto',
+        craftDepth = 'cheapest',
     } = {}
 ) {
-    let base = conventionalCost(itemHrid, enhancementLevel);
+    let base = conventionalCost(itemHrid, enhancementLevel, craftDepth);
     const worn = wornRivalOf(itemHrid);
     const noSell = targetNoSell(itemHrid, enhancementLevel);
     const wornBid = wornTradeIn(worn);
@@ -2717,8 +2761,10 @@ function costOf(
         });
     // The routes that start from another copy: their outlay is the upgrade tables' own, and the trade-in this card's
     const { route: way, owned, level, crafted, unheld } = lock || {};
-    const wanted = lock ? { route: way, owned, level, crafted, unheld } : null;
-    const start = { ...lowerStartsOf(itemHrid, enhancementLevel, worn, noSell, wanted) };
+    // Under `lastOnly` a base locked as crafted is bought instead: the same starting level, got the other way
+    const wantedCrafted = craftDepth === 'lastOnly' && crafted ? false : crafted;
+    const wanted = lock ? { route: way, owned, level, crafted: wantedCrafted, unheld } : null;
+    const start = { ...lowerStartsOf(itemHrid, enhancementLevel, worn, noSell, wanted, craftDepth) };
     const addStart = (id, quote, extra) => {
         const copy = quote.copy && { itemHrid: quote.copy.itemHrid, level: quote.copy.level };
         const wornUsed = Boolean(quote.copy?.taken);
@@ -2818,7 +2864,7 @@ function costOf(
         const recipe = recipeFor(itemHrid);
         // A craft route exists only where there is a recipe to craft from
         if (craftMakesTarget(itemHrid, enhancementLevel)) {
-            const materials = craftMaterialsCost(itemHrid, recipe, enhancementLevel, 'current', true);
+            const materials = craftMaterialsCost(itemHrid, recipe, enhancementLevel, 'current', true, craftDepth);
             const craft = chooseCraft(materials);
             const eligibility =
                 craft?.eligibility ||
@@ -2838,7 +2884,8 @@ function costOf(
                         recipeFor(itemHrid, variant),
                         enhancementLevel,
                         variant,
-                        true
+                        true,
+                        craftDepth
                     );
                     const choice = chooseCraft(alternative, true);
                     if (!choice) continue;
@@ -3095,6 +3142,21 @@ function costEveryTarget() {
 }
 
 /**
+ * The items a craft route still crafts although the card's choice buys them: nobody can sell them to you.
+ * @param {string} craftDepth - The choice as counted
+ * @param {string|null} route - The route the card is counted along
+ * @param {Object|null|undefined} acquisition - The craft's base descriptor, with the crafts its plan makes
+ * @returns {string[]} Item hrids
+ */
+function forcedCrafts(craftDepth, route, acquisition) {
+    if (craftDepth === 'cheapest' || route !== 'craft') return [];
+    const actions = dataManager.getInitClientData?.()?.actionDetailMap || {};
+    return Object.entries({ ...acquisition?.inputCrafts, ...acquisition?.baseCrafts })
+        .filter(([, actionHrid]) => craftDepth === 'lastOnly' || isProcessingAction(actions[actionHrid]))
+        .map(([itemHrid]) => itemHrid);
+}
+
+/**
  * One watched target, costed along its route and measured against your coins.
  * @param {string} key - Its key on the list
  * @param {Object} target - As stored
@@ -3105,6 +3167,7 @@ function costEveryTarget() {
 function costTarget(key, target, coins, perDay) {
     const itemHrid = target.itemHrid || key;
     const enhancementLevel = target.enhancementLevel || 0;
+    const craftDepth = craftDepthOf(target);
     const {
         cost: routeCost,
         realCost: routeRealCost,
@@ -3143,6 +3206,7 @@ function costTarget(key, target, coins, perDay) {
         lock: lockOf(target),
         ladder: target.mode === 'ladder',
         preference: routePreference(),
+        craftDepth,
     });
 
     const worn = wornRivalOf(itemHrid);
@@ -3184,6 +3248,9 @@ function costTarget(key, target, coins, perDay) {
         // button opens that one rather than always the +0
         upgradeBaseLevel: upgradeBaseLevel || 0,
         upgradeBaseAcquisition,
+        // The card's Crafts choice as counted, and what is crafted in spite of it
+        craftDepth,
+        forcedCrafts: forcedCrafts(craftDepth, route, upgradeBaseAcquisition),
         // What the craft counts for each recipe input ({cost, crafted, units}), for the base, in all, and for what it
         // sells, so the card's lines add up
         inputCosts: inputCosts || {},
@@ -4123,6 +4190,13 @@ function targetCard(target) {
     });
     perTarget.appendChild(sell);
 
+    // Kept while a choice is stored, so a craft row that went unpriced cannot take the way back with it
+    const crafting =
+        target.craftDepth !== 'cheapest' ||
+        target.ladder?.crafted ||
+        target.routes.some((route) => [FRESH_CRAFT_ROW, OWN_CRAFT_ROW, 'craft'].includes(route.id));
+    if (crafting && !isIronCowCharacter()) perTarget.appendChild(craftDepthButton(target));
+
     // Only where there are two paths to choose between. A target with no second
     // copy and nowhere to get one has one run and no decision to offer.
     if (target.enhancing && target.ladder) perTarget.appendChild(ladderButton(target));
@@ -4134,6 +4208,14 @@ function targetCard(target) {
             (target.pin === 'enhance' || target.routes.some((route) => PINNABLE_ROUTES.includes(route.id))));
     if (pinnable && (target.routes.length > 0 || target.pin)) perTarget.appendChild(cardChip(target));
     card.appendChild(perTarget);
+
+    if (target.forcedCrafts.length) {
+        const forced = document.createElement('div');
+        forced.dataset.forcedCrafts = target.forcedCrafts.join(' ');
+        forced.textContent = `Still crafted, cannot be bought: ${target.forcedCrafts.map(nameOf).join(', ')}.`;
+        Object.assign(forced.style, { color: ROW_COLORS.accent, fontSize: '10px', whiteSpace: 'normal' });
+        card.appendChild(forced);
+    }
 
     // A locked card walks its method step by step, its one button standing in for the route's own
     const walking = Boolean(target.pin && target.mode !== 'ladder' && walks(target));
@@ -4187,7 +4269,9 @@ function targetCard(target) {
                         missingMatsButton(
                             target.recipe.actionHrid,
                             target.upgradeBaseLevel || 0,
-                            target.upgradeBaseAcquisition
+                            target.upgradeBaseAcquisition,
+                            undefined,
+                            target.craftDepth
                         ),
                         target,
                         card
@@ -4261,7 +4345,8 @@ function targetCard(target) {
                         target.recipe.actionHrid,
                         target.upgradeBaseLevel || 0,
                         target.upgradeBaseAcquisition,
-                        label
+                        label,
+                        target.craftDepth
                     ),
                 mirrorButton: (label) => mirrorBillButton(target.mirrorBuild, label),
             })
@@ -4297,6 +4382,41 @@ function targetCard(target) {
 
     appendProgress(card, target);
     return card;
+}
+
+/**
+ * The card's Crafts choice, cycling on a press.
+ * @param {Object} target - A costed target
+ * @returns {HTMLButtonElement}
+ */
+function craftDepthButton(target) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = `Crafts: ${CRAFT_DEPTH_LABELS[target.craftDepth]}`;
+    button.dataset.craftDepth = target.craftDepth;
+    const key = targetKey(target.itemHrid, target.enhancementLevel);
+    button.dataset.panelControl = `equipment-craft-depth-${key}`;
+    const own = target.craftDepth !== 'cheapest';
+    Object.assign(button.style, {
+        background: 'rgba(255, 255, 255, 0.06)',
+        border: `1px solid ${own ? '#6495ed' : 'rgba(255, 255, 255, 0.12)'}`,
+        borderRadius: '3px',
+        color: own ? '#6495ed' : 'rgba(232, 236, 245, 0.55)',
+        cursor: 'pointer',
+        fontSize: '10px',
+        padding: '1px 7px',
+    });
+    button.title =
+        'How much of the craft you do yourself. Press to change.\n' +
+        'Cheapest: each part is bought or crafted, whichever costs less with your time counted.\n' +
+        'No processing: lumber, cheese and fabric are bought; lower pieces are still crafted when cheaper.\n' +
+        'Last only: every material and the base piece are bought, and you do the final craft.\n' +
+        'A piece you already have is used, and what cannot be bought is still crafted.';
+    button.addEventListener('click', () => {
+        cycleCraftDepth(target.itemHrid, target.enhancementLevel);
+        equipmentSavingsPanel.render();
+    });
+    return button;
 }
 
 /**
@@ -4352,7 +4472,8 @@ function missingMatsButton(
     actionHrid,
     upgradeBaseLevel = 0,
     upgradeBaseAcquisition = null,
-    label = 'Missing Mats Marketplace'
+    label = 'Missing Mats Marketplace',
+    craftDepth = 'cheapest'
 ) {
     const button = document.createElement('button');
     button.textContent = label;
@@ -4361,7 +4482,9 @@ function missingMatsButton(
     button.title =
         'Open the marketplace on the materials this craft is short of.' +
         (upgradeBaseAcquisition?.baseCrafts || upgradeBaseAcquisition?.inputCrafts
-            ? ' What is cheaper to craft than to buy, your time counted, is crafted first from materials on the list.'
+            ? craftDepth === 'cheapest'
+                ? ' What is cheaper to craft than to buy, your time counted, is crafted first from materials on the list.'
+                : ' What is not bought under this card\u2019s Crafts choice is crafted first from materials on the list.'
             : '');
 
     button.addEventListener('click', async () => {

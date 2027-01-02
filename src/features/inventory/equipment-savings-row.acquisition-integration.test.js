@@ -642,6 +642,43 @@ describe('integrated acquisition routes', () => {
     });
 });
 
+describe('the Crafts button on a card', () => {
+    beforeEach(initializeRoutes);
+    afterEach(() => delete window.Toolasha);
+
+    test('moves the cost, the card and the shopping list, and is saved with the target', async () => {
+        game.skills[1].level = 100;
+        game.actions['/actions/shard'].category = '/action_categories/crafting/lumber';
+        equipmentSavingsPanel.show();
+        const button = () => equipmentSavingsPanel.panel.querySelector('[data-craft-depth]');
+
+        expect(button().dataset.craftDepth).toBe('cheapest');
+        const cheapest = watch();
+        expect(cheapest.inputCosts[SHARD].crafted).toBe(true);
+
+        button().click();
+        expect(savingsTargets()[0].craftDepth).toBe('noProcessing');
+        expect(watch().inputCosts[SHARD].crafted).toBe(false);
+        expect(watch().cost - cheapest.cost).toBe(20 * M - 4 * M);
+
+        button().click();
+        expect(watch()).toMatchObject({ craftDepth: 'lastOnly', forcedCrafts: [] });
+        const [, , options] = await clickBill();
+        expect(options.upgradeBaseAcquisition.inputCrafts).toBeUndefined();
+
+        // Nobody sells the shard: still crafted, and the card says so
+        delete game.prices[SHARD + ':0'];
+        game.details[SHARD].isTradable = false;
+        equipmentSavingsPanel.render();
+        expect(watch().forcedCrafts).toEqual([SHARD]);
+        expect(equipmentSavingsPanel.panel.querySelector('[data-forced-crafts]').dataset.forcedCrafts).toBe(SHARD);
+
+        button().click();
+        expect(savingsTargets()[0]).not.toHaveProperty('craftDepth');
+        expect(text()).not.toContain(FAILED);
+    });
+});
+
 describe('route-aware shopping consumer', () => {
     beforeEach(initializeRoutes);
     afterEach(() => delete window.Toolasha);
@@ -1300,6 +1337,21 @@ describe('routes that start from another copy', () => {
         const ingots = (ask) => (game.prices[INGOT + ':0'] = { ask, bid: ask });
         const asked = (lines) =>
             Object.fromEntries(lines.filter((line) => !line.crafted).map((line) => [line.itemHrid, line.missing]));
+
+        test('Crafts: last only buys the base, on a card locked to crafting it', () => {
+            const crafts = () => card().querySelector('[data-craft-depth]');
+            card().querySelector('[data-target-route] button, button[data-target-route]').click();
+            expect(watch()).toMatchObject({ inForce: true, lock: { crafted: true, level: 0 } });
+
+            crafts().click();
+            crafts().click();
+
+            expect(watch()).toMatchObject({ craftDepth: 'lastOnly', route: 'craft', inForce: true, pinNote: '' });
+            expect(watch().start.crafted).toBe(false);
+            expect(card().querySelector('[data-route-steps]')).not.toBeNull();
+            expect(card().querySelector('[data-target-route]').textContent).not.toContain('both');
+            expect(savingsTargets()[0].lock.crafted).toBe(true);
+        });
 
         // Each row: the fresh route's real cost (null = not weighed or not cheaper), and what is counted, both in M: the
         // fresh route itself where the two are one figure. Then what crafting the base comes to for one spear, 30M

@@ -5591,7 +5591,10 @@ function advisorRouteComparison(candidate, gameData, isSelf) {
  *   caller counts it no cheaper than that sale. `passedOver` holds the cheaper alternatives not chosen because the player's own
  *   copies make them unclear to shop for or open
  */
-export function lowerStartRoutes({ itemHrid, level, worn = [], keep = false, lock = null }, gameData) {
+export function lowerStartRoutes(
+    { itemHrid, level, worn = [], keep = false, lock = null, craftDepth = 'cheapest' },
+    gameData
+) {
     const none = { lower: null, craft: null, ownCraft: null, freshCraft: null, passedOver: [] };
     if (!(level > 0)) return none;
     const candidate = {
@@ -5604,7 +5607,7 @@ export function lowerStartRoutes({ itemHrid, level, worn = [], keep = false, loc
     // off-hand sells both, and neither is an input here
     const scope = sharedRouteScope({ ...candidate, removedItems: [] }, gameData, true);
     if (!scope || scope.reason) return none;
-    const inputs = sharedRouteInputs(candidate, itemHrid, gameData);
+    const inputs = sharedRouteInputs(candidate, itemHrid, gameData, craftDepth);
     if (inputs.unsupported) return none;
     const context = { ...inputs.context, keep };
     const { services } = inputs;
@@ -5709,9 +5712,10 @@ export function lowerStartRoutes({ itemHrid, level, worn = [], keep = false, loc
  * @param {Object} candidate - The candidate, with the pieces it takes off
  * @param {string} itemHrid - The target item
  * @param {Object} gameData - Simulation game data
+ * @param {string} [craftDepth] - As for the planner's `planListCrafts`; the advisor's own tables leave it at its default
  * @returns {{context: Object, services: Object}|{unsupported: string}} Or why it cannot be priced from local stock
  */
-function sharedRouteInputs(candidate, itemHrid, gameData) {
+function sharedRouteInputs(candidate, itemHrid, gameData, craftDepth = 'cheapest') {
     const inventory = dataManager.getInventory?.();
     if (!Array.isArray(inventory)) return { unsupported: 'Local inventory is not loaded.' };
     const level = Math.max(0, Math.floor(Number(candidate.upgradeLevel) || 0));
@@ -5874,6 +5878,7 @@ function sharedRouteInputs(candidate, itemHrid, gameData) {
             craftOnly: cannotBuy(),
             accountForQueue: !config.getSetting('actions_missingMaterialsButton_ignoreQueue'),
             baseOf,
+            craftDepth,
         }).map((plan) => {
             // Keep the executable plan's choices. Only an unpriced buy leaf can
             // hide a blocked recipe; revaluing the whole tree could invent a

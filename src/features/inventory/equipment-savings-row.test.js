@@ -1001,6 +1001,20 @@ describe('the tool slots', () => {
     });
 });
 
+describe('a stored Crafts choice', () => {
+    test('one this build does not know reads as cheapest and survives an edit', async () => {
+        game.stored = {
+            targets: { '/items/refined_spear': { itemHrid: '/items/refined_spear', craftDepth: 'someday' } },
+        };
+        for (const handler of game.gameListeners.character_initialized) await handler();
+        expect(watchedTargets()[0].craftDepth).toBe('cheapest');
+
+        setNoSell(true);
+        await vi.waitFor(() => expect(game.writes.length).toBeGreaterThan(0));
+        expect(game.writes.at(-1).value.targets['/items/refined_spear'].craftDepth).toBe('someday');
+    });
+});
+
 describe('the item picker', () => {
     test('it opens under the slot that asked for it', () => {
         // Not at the top of the panel: the question is "what goes in this slot",

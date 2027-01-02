@@ -382,6 +382,13 @@ export function lockLabel(pin, lock) {
     return `Craft from ${lock.owned ? 'your' : 'a'} +${lock.level}`;
 }
 
+/** The lock to name: a base locked as crafted reads as bought where the card's Crafts choice now buys it */
+function lockAsCounted(target) {
+    const got = target.upgradeBaseAcquisition;
+    const bought = target.inForce && target.craftDepth === 'lastOnly' && got?.kind !== 'craft' && !got?.baseCrafts;
+    return bought && target.lock?.crafted ? { ...target.lock, crafted: false } : target.lock;
+}
+
 /**
  * The chip beside the sell and craft switches: Auto, or the method the card is locked to. A lock that is not in force
  * keeps its label, so the player can see it is still set.
@@ -394,7 +401,7 @@ export function routeChip(target, onPress) {
     const pinned = Boolean(target.pin);
     const inForce = target.route ? ROUTE_LABELS[target.route] : '';
     button.textContent = pinned
-        ? `Locked: ${lockLabel(target.pin, target.lock)}`
+        ? `Locked: ${lockLabel(target.pin, lockAsCounted(target))}`
         : `Auto${inForce ? `: ${inForce}` : ''}`;
     button.dataset.targetRoute = target.itemHrid;
     Object.assign(button.style, {
