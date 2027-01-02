@@ -2604,7 +2604,11 @@ describe('the skilling crate dropdowns follow the equipped crates', () => {
         let self = null;
         const theirs = { levels: { labyrinthCombatDamageLevel: 9 }, crates: ['/items/expert_tea_crate'] };
 
+        // A Sim max level found under your crates and levels is not the import's, even for the same build
+        ui._storeMaxLevel('/monsters/mimic', 200);
+        expect(ui._maxLevelFor('/monsters/mimic')).toBe(200);
         onLabyrinthImport(theirs);
+        expect(ui._maxLevelFor('/monsters/mimic')).toBe(0);
         // A second import that does not say runs under yours, not the first one's
         onLabyrinthImport({ levels: null, crates: null });
         expect(labyrinthSetup().crates).toEqual(own);

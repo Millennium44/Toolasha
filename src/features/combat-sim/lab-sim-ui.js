@@ -5140,13 +5140,17 @@ class LabSimUI {
     }
 
     /**
-     * What the Configure editor holds right now, as a comparable string.
+     * What the Configure tab would run right now (the build, its crates and token levels), as a comparable string.
      * @returns {string|null}
      * @private
      */
     _editorEditSignature() {
         try {
-            return JSON.stringify(this._editor?.getEditedDTOs() ?? null);
+            return JSON.stringify([
+                this._editor?.getEditedDTOs() ?? null,
+                this.getSelectedCrates(),
+                this._resolvedTokenLevels(),
+            ]);
         } catch {
             return null;
         }
