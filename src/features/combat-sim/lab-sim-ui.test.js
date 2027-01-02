@@ -2598,7 +2598,10 @@ describe('the skilling crate dropdowns follow the equipped crates', () => {
         await Promise.resolve();
         ui._tokenBuffOverrides = { labyrinthCombatDamageLevel: 5 };
         const own = ui.getSelectedCrates();
-        const { onLabyrinthImport, onRosterReloaded, labyrinthSetup } = ui._editor.options;
+        const { onLabyrinthImport, onRender, labyrinthSetup } = ui._editor.options;
+        ui._editor.getSelfHrid = () => self;
+        ui._editor.applyLoadoutByName = vi.fn();
+        let self = null;
         const theirs = { levels: { labyrinthCombatDamageLevel: 9 }, crates: ['/items/expert_tea_crate'] };
 
         onLabyrinthImport(theirs);
@@ -2615,7 +2618,27 @@ describe('the skilling crate dropdowns follow the equipped crates', () => {
         typed.dispatchEvent(new Event('change'));
         expect(labyrinthSetup().levels.labyrinthCombatDamageLevel).toBe(7);
 
-        onRosterReloaded();
+        // Reset to live is about the build on screen; your own typed levels are still there afterwards
+        ui.panel.querySelector('#mwi-labsim-buffs-reset').click();
+        expect(labyrinthSetup().levels.labyrinthCombatDamageLevel).toBe(3);
+        expect(ui._tokenBuffOverrides).toEqual({ labyrinthCombatDamageLevel: 5 });
+
+        // All fights are your saved loadouts, so an imported build's crates never reach them
+        ui.panel.querySelector('#mwi-labsim-upgrade-scope').value = 'all';
+        await ui._onUpgradeAnalyze();
+        expect(ui._upgradeRunning).toBeFalsy();
+        expect(ui.panel.textContent).toContain('These fights use your saved loadouts');
+
+        // Nor does picking a monster dress the build in your saved loadout
+        game.characterSetting = { labyrinthLoadoutMimic: 7 };
+        ui._onMonsterChange('/monsters/mimic');
+        expect(ui._editor.applyLoadoutByName).not.toHaveBeenCalled();
+        game.characterSetting = null;
+
+        onRender();
+        expect(labyrinthSetup().crates).toEqual(['/items/expert_tea_crate']);
+        self = 'player1';
+        onRender();
         expect(labyrinthSetup().crates).toEqual(own);
         expect(labyrinthSetup().levels.labyrinthCombatDamageLevel).toBe(5);
         game.characterInfo = null;

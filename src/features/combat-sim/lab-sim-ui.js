@@ -1463,6 +1463,8 @@ class LabSimUI {
         // Only the ones deliberately set: an empty object is "simulate what this
         // character actually owns", which is where every panel starts.
         this._tokenBuffOverrides = {};
+        // Whether the editor holds an imported build rather than this character
+        this._importedBuild = false;
         // An imported build's levels, used in place of the typed-over ones and never saved; null for none
         this._importedLevels = null;
         // This character's own crate picks while an imported build's are on
@@ -1689,8 +1691,13 @@ class LabSimUI {
             labMode: true,
             labyrinthSetup: () => ({ levels: this._resolvedTokenLevels(), crates: this.getSelectedCrates() }),
             onLabyrinthImport: (setup) => this._useImportedSetup(setup),
-            onRosterReloaded: () => this._useImportedSetup(null),
-            onRender: () => this._scheduleEditorEditCheck(),
+            onRender: () => {
+                // However the imported build left (Reset to Me, removed), its crates and levels go with it
+                if (this._importedBuild && (this._editor.getSelfHrid() || !this._editor.getPlayerInfo()?.length)) {
+                    this._useImportedSetup(null);
+                }
+                this._scheduleEditorEditCheck();
+            },
         });
         // Most of the editor's inputs write straight into its DTOs without redrawing, so the edits that
         // matter to the Configure-fight trigger tuning are caught as events bubbling out of the editor
@@ -2693,6 +2700,8 @@ class LabSimUI {
     /** @private */
     _onMonsterChange(monsterHrid) {
         if (!monsterHrid || !this._editor?.isInitialized()) return;
+        // Your saved loadout is not what an imported build wears
+        if (this._importedBuild) return;
         const monsterId = monsterHrid.split('/').pop();
         const pascal = monsterId
             .split('_')
@@ -3933,6 +3942,20 @@ class LabSimUI {
     }
 
     /**
+     * Whether an imported build stops a run over the saved loadouts: those are this character's own, and would be
+     * simmed under somebody else's crates and levels. Says so when it does.
+     * @returns {boolean}
+     * @private
+     */
+    _importedBuildBlocks() {
+        if (!this._importedBuild || this._getUpgradeScopeMode() === 'current') return false;
+        this._setStatus(
+            'These fights use your saved loadouts, and an imported build is loaded. Pick the Configure fight, or press Reset to Me first.'
+        );
+        return true;
+    }
+
+    /**
      * Run under an imported build's crates and token levels, or go back to this character's own.
      * @param {{levels: Object|null, crates: Array<string>|null}|null} setup - Null for this character's own; a null
      *   part is one the export did not state, and keeps this character's
@@ -3959,6 +3982,7 @@ class LabSimUI {
             }
             this._combatCratesUserSet = true;
         }
+        this._importedBuild = Boolean(setup);
         this._importedLevels = setup?.levels ? { ...setup.levels } : null;
         this._renderBuffsSection();
         this._refreshBuffsHeaderNote();
@@ -4074,10 +4098,14 @@ class LabSimUI {
             });
         });
         container.querySelector('#mwi-labsim-buffs-reset')?.addEventListener('click', () => {
-            this._importedLevels = null;
-            if (this._tokenBase) this._tokenReset = true;
-            this._tokenBuffOverrides = {};
-            void this._saveTokenBuffLevels();
+            if (this._importedLevels) {
+                // Nothing is typed over the live levels for an imported build, and the saved ones are not its to clear
+                this._importedLevels = {};
+            } else {
+                if (this._tokenBase) this._tokenReset = true;
+                this._tokenBuffOverrides = {};
+                void this._saveTokenBuffLevels();
+            }
             this._renderBuffsSection();
         });
 
@@ -5299,6 +5327,7 @@ class LabSimUI {
     async _onTuneTriggers() {
         if (this._upgradeRunning || this._skillingRunning || this._runStarting || this.isRunning) return;
         if (this._forecastBlocks()) return;
+        if (this._importedBuildBlocks()) return;
         this._upgradeRunning = true;
         // A teardown (character switch) bumps the token, after which this run is stale
         const runToken = ++this._runStartToken;
@@ -6013,6 +6042,7 @@ class LabSimUI {
         if (this._swapsUnread) await this._readSwapsForRun();
         if (this._upgradeRunning || this._skillingRunning || this._runStarting || this.isRunning) return;
         if (this._forecastBlocks()) return;
+        if (this._importedBuildBlocks()) return;
         const queue = this._checkedSwaps.combat.slice();
         if (this._swapsUnread) {
             this._setSwapNote('combat', SWAPS_UNREAD_RUN_NOTE, true);
@@ -6359,6 +6389,7 @@ class LabSimUI {
         // the first run's results.
         if (this._upgradeRunning || this._skillingRunning || this._runStarting || this.isRunning) return;
         if (this._forecastBlocks()) return;
+        if (this._importedBuildBlocks()) return;
         this._upgradeRunning = true;
         const startToken = ++this._runStartToken;
 
@@ -14174,6 +14205,7 @@ class LabSimUI {
         // preference; the stored value is re-read by the next build's
         // _restoreTokenBuffLevels().
         this._tokenBuffOverrides = {};
+        this._importedBuild = false;
         this._importedLevels = null;
         this._ownCratePicks = null;
         // Every sim behind this panel is a worker run, and the feature's

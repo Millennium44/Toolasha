@@ -2859,9 +2859,9 @@ describe('Export', () => {
         [{ levels: null, crates: null }, "does not say Pal's crates or shop levels, so yours are used."],
     ])('an import into the Lab takes your place and hands its setup over: %o', async (setup, note) => {
         const onLabyrinthImport = vi.fn();
-        const onRosterReloaded = vi.fn();
+        const onRender = vi.fn();
         const el = document.createElement('div');
-        const editor = new SimEditor({ editorEl: el, labMode: true, onLabyrinthImport, onRosterReloaded });
+        const editor = new SimEditor({ editorEl: el, labMode: true, onLabyrinthImport, onRender });
         await editor.initEditor();
         game.parseImport = () => ({
             players: [emptyDTO('player2'), emptyDTO('player3')],
@@ -2879,8 +2879,10 @@ describe('Export', () => {
         expect(el.textContent).toContain(note);
         expect(el.textContent).toContain('Only the first of the 2 pasted builds was loaded.');
 
+        onRender.mockClear();
         el.querySelector('[data-reset-players="self"]').click();
-        expect(onRosterReloaded).toHaveBeenCalled();
+        expect(editor.getSelfHrid()).toBe('player1');
+        expect(onRender).toHaveBeenCalled();
         game.parseImport = null;
     });
 
