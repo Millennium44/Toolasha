@@ -1660,6 +1660,30 @@ describe('the Configure fight is analysed at a level that was chosen', () => {
         }
     });
 
+    test('an import made while your Find Max runs does not take its result over', async () => {
+        ui._labyFindMaxMode = true;
+        ui.panel.querySelector('#mwi-labsim-monster').value = '/monsters/mimic';
+        let finish;
+        const find = vi
+            .spyOn(levelFinder, 'findMaxLabyrinthLevel')
+            .mockReturnValue(new Promise((resolve) => (finish = resolve)));
+        const { onLabyrinthImport } = ui._editor.options;
+        try {
+            const searching = ui._onSimulate();
+            await vi.waitFor(() => expect(find).toHaveBeenCalled());
+            onLabyrinthImport({ levels: { labyrinthCombatDamageLevel: 9 }, crates: ['/items/expert_tea_crate'] });
+            finish({ cleared: true, maxLevel: 80, winRate: 0.9, threshold: 0.9, steps: 3, maxSearched: 200 });
+            await searching;
+            // 80 - 100 + 1, from your combat level and not the import's 60
+            expect(ui.panel.querySelector('#mwi-labsim-results').textContent).toContain('Recommended skip: -19');
+            expect(ui._maxLevelFor('/monsters/mimic')).toBe(0);
+        } finally {
+            onLabyrinthImport(null);
+            find.mockRestore();
+            ui._labyFindMaxMode = false;
+        }
+    });
+
     test('editing the build forgets the Find Max levels searched for the old one', () => {
         game.editedDTOs = { p1: { abilities: [{ level: 1 }] } };
         ui._editorEditSig = null;
@@ -2616,13 +2640,20 @@ describe('the skilling crate dropdowns follow the equipped crates', () => {
         onLabyrinthImport({ levels: null, crates: null });
         expect(labyrinthSetup().crates).toEqual(own);
         expect(labyrinthSetup().levels.labyrinthCombatDamageLevel).toBe(5);
+        // and a level typed for it stays with it
+        const typeDamage = (value) => {
+            const input = ui.panel.querySelector('[data-lab-token-buff="labyrinthCombatDamageLevel"]');
+            input.value = value;
+            input.dispatchEvent(new Event('change'));
+        };
+        typeDamage('11');
+        expect(labyrinthSetup().levels.labyrinthCombatDamageLevel).toBe(11);
+        expect(ui._tokenBuffOverrides).toEqual({ labyrinthCombatDamageLevel: 5 });
 
         onLabyrinthImport(theirs);
         expect(labyrinthSetup().crates).toEqual(['/items/expert_tea_crate']);
         expect(labyrinthSetup().levels.labyrinthCombatDamageLevel).toBe(9);
-        const typed = ui.panel.querySelector('[data-lab-token-buff="labyrinthCombatDamageLevel"]');
-        typed.value = '7';
-        typed.dispatchEvent(new Event('change'));
+        typeDamage('7');
         expect(labyrinthSetup().levels.labyrinthCombatDamageLevel).toBe(7);
 
         // Find Max reads the import's own combat level and Experience upgrade, not yours

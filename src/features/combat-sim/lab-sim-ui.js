@@ -3997,7 +3997,8 @@ class LabSimUI {
             this._combatCratesUserSet = true;
         }
         this._importedBuild = Boolean(setup);
-        this._importedLevels = setup?.levels ? { ...setup.levels } : null;
+        // Always a map of its own: a level typed for an import must not reach this character's saved ones
+        this._importedLevels = setup ? { ...(setup.levels ?? this._tokenBuffOverrides) } : null;
         this._renderBuffsSection();
         this._refreshBuffsHeaderNote();
     }
@@ -4430,6 +4431,12 @@ class LabSimUI {
         }
 
         const playerDTOs = [selfDTO];
+        // What this run is for: an import or an edit made while it runs must not take its result over
+        const simmed = {
+            signature: this._editorEditSignature(),
+            referenceLevel: this._simmedCombatLevel(selfDTO, crates),
+            experienceLevel: this._resolvedTokenLevels()?.labyrinthExperienceLevel ?? null,
+        };
 
         const communityBuffs = getCommunityBuffs();
         const zones = getCombatZones();
@@ -4470,7 +4477,6 @@ class LabSimUI {
                 // The search window follows the character rather than a fixed
                 // 20-300, so it covers every room the automation table could
                 // send them to and nothing else
-                const referenceLevel = this._simmedCombatLevel(selfDTO, crates);
                 const maxResult = await findMaxLabyrinthLevel(
                     {
                         gameData,
@@ -4482,7 +4488,7 @@ class LabSimUI {
                         communityBuffs,
                         labyrinthCombatBuffs,
                         threshold,
-                        referenceLevel,
+                        referenceLevel: simmed.referenceLevel,
                     },
                     (progress) => {
                         if (!isCurrentRun()) return;
@@ -4504,7 +4510,7 @@ class LabSimUI {
                 // A search that clears nothing is the newest answer too: keeping the
                 // earlier clearing level would have the Upgrade tab analyse a room
                 // this build no longer clears
-                this._storeMaxLevel(monsterHrid, maxResult.cleared ? maxResult.maxLevel : 0);
+                this._storeMaxLevel(monsterHrid, maxResult.cleared ? maxResult.maxLevel : 0, simmed.signature);
                 const levelInput = this.panel.querySelector('#mwi-labsim-level');
                 // Nothing cleared means there is no level to put in the box —
                 // writing 0 would sim a room that does not exist
@@ -4517,7 +4523,8 @@ class LabSimUI {
                     simStartTime,
                     crates,
                     communityBuffs?.comExp,
-                    selfDTO
+                    selfDTO,
+                    simmed
                 );
             } else {
                 const simResult = await runLabyrinthSimulation(
@@ -4748,7 +4755,8 @@ class LabSimUI {
         simStartTime,
         crates = null,
         communityLevel = null,
-        playerDTO = null
+        playerDTO = null,
+        simmed = null
     ) {
         const container = this.panel?.querySelector('#mwi-labsim-results');
         if (!container) return;
@@ -4760,7 +4768,7 @@ class LabSimUI {
             .replace(/_/g, ' ')
             .replace(/\b\w/g, (c) => c.toUpperCase());
         const barPct = ((maxResult.threshold ?? 0) * 100).toFixed(0);
-        const effectiveCombatLevel = this._simmedCombatLevel(playerDTO, crates);
+        const effectiveCombatLevel = simmed ? simmed.referenceLevel : this._simmedCombatLevel(playerDTO, crates);
 
         let headline;
         let detail;
@@ -4781,7 +4789,7 @@ class LabSimUI {
                 crates,
                 communityLevel,
                 playerDTO,
-                this._resolvedTokenLevels()?.labyrinthExperienceLevel ?? null
+                simmed ? simmed.experienceLevel : (this._resolvedTokenLevels()?.labyrinthExperienceLevel ?? null)
             );
             // Skip is a level offset, so it only exists once there is a level
             // to offset from. It is signed: the game accepts -999..999, and a
@@ -5121,12 +5129,13 @@ class LabSimUI {
      * Remember a Find Max result together with the Configure build it was searched for.
      * @param {string} monsterHrid
      * @param {number} level - 0 forgets the monster's entry
+     * @param {string|null} [signature] - The build it was searched for, taken when the search began
      * @private
      */
-    _storeMaxLevel(monsterHrid, level) {
+    _storeMaxLevel(monsterHrid, level, signature = this._editorEditSignature()) {
         if (level) {
             this._maxLevelByMonster[monsterHrid] = level;
-            this._maxLevelSigByMonster[monsterHrid] = this._editorEditSignature();
+            this._maxLevelSigByMonster[monsterHrid] = signature;
         } else {
             delete this._maxLevelByMonster[monsterHrid];
             delete this._maxLevelSigByMonster[monsterHrid];
@@ -7228,6 +7237,7 @@ class LabSimUI {
         labyrinthCombatBuffs,
     }) {
         if (this._getLevelSource() === 'sim_max' && monsterHrid && !this._maxLevelFor(monsterHrid)) {
+            const signature = this._editorEditSignature();
             try {
                 const text = this.panel?.querySelector('#mwi-labsim-upgrade-progress-text');
                 const fill = this.panel?.querySelector('#mwi-labsim-upgrade-progress-fill');
@@ -7259,8 +7269,10 @@ class LabSimUI {
                     }
                 );
 
-                if (maxResult) this._storeMaxLevel(monsterHrid, maxResult.cleared ? maxResult.maxLevel : 0);
+                if (maxResult) this._storeMaxLevel(monsterHrid, maxResult.cleared ? maxResult.maxLevel : 0, signature);
                 this._refreshLevelSourceReadout();
+                // The build on screen changed during the search: the analysis goes on with the build it started with
+                if (maxResult?.cleared && signature !== this._editorEditSignature()) return maxResult.maxLevel;
             } catch (error) {
                 if (error?.message !== 'Cancelled') {
                     console.error('[LabSimUI] Find Max for the upgrade level failed:', error);
