@@ -38,6 +38,7 @@ const calculator = vi.hoisted(() => ({
     transmute: vi.fn(),
     unrefine: vi.fn(),
     inputPrice: vi.fn(),
+    metrics: vi.fn(),
 }));
 
 const market = vi.hoisted(() => ({ loaded: true }));
@@ -112,6 +113,7 @@ vi.mock('../market/alchemy-profit-calculator.js', () => ({
         calculateDecomposeProfit: (...args) => calculator.decompose(...args),
         calculateTransmuteProfit: (...args) => calculator.transmute(...args),
         calculateUnrefineProfit: (...args) => calculator.unrefine(...args),
+        calculateAlchemyMetrics: (...args) => calculator.metrics(...args),
         unpricedLiveItem: (itemHrid, enhancementLevel) =>
             calculator.inputPrice(itemHrid, enhancementLevel) === null ? { itemHrid, enhancementLevel } : null,
     },
@@ -1309,5 +1311,79 @@ describe('taking the item out of the slot', () => {
         document.querySelector(selector).remove();
 
         await vi.waitFor(() => expect(redraw).toHaveBeenCalled());
+    });
+});
+
+describe('XP per hour on the Experience row', () => {
+    const row = () => document.querySelector('[class*="SkillActionDetail_expOnSuccess"]');
+    const spans = () => [...document.querySelectorAll('[data-mwi-alchemy-xp-rate]')];
+    const shown = () => spans()[0]?.title.replace('Expected XP per hour: ', '');
+    const data = { successRate: 0.6, actionTime: 8, efficiency: 0.25 };
+
+    beforeEach(() => {
+        game.initClientData = {
+            itemDetailMap: { '/items/cheese': { name: 'Cheese', itemLevel: 65 } },
+            levelExperienceTable: [0, 0, 33, 76],
+        };
+        game.skills = [{ skillHrid: '/skills/alchemy', level: 1, experience: 10 }];
+        panel.requirements = [{ itemHrid: '/items/cheese', enhancementLevel: 0 }];
+        panel.fingerprint = 'fp';
+        document.body.innerHTML = `<div class="SkillActionDetail_alchemyComponent__x">
+            <div class="AlchemyPanel_tabsComponentContainer__x"><div role="tab" aria-selected="true">Coinify</div></div>
+            <div class="SkillActionDetail_info__x">
+                <div class="SkillActionDetail_expOnSuccess__x">Experience: 75</div>
+            </div></div>`;
+        vi.spyOn(display, 'createDisplay').mockImplementation(() => {});
+    });
+
+    afterEach(() => {
+        display.disable();
+        vi.restoreAllMocks();
+        off.clear();
+    });
+
+    const draw = () => display.updateDisplay(document.querySelector('[class*="SkillActionDetail_info"]'));
+
+    /** The XP/hour line of the real Level Progress section */
+    const levelProgressFigure = () =>
+        display
+            .createLevelProgressSection('coinify', '/items/cheese', data, null)
+            .textContent.match(/XP\/hour: ([^|]+) \|/)[1]
+            .trim();
+
+    test('equals the Level Progress figure, stays single after a redraw and goes on disable', async () => {
+        calculator.coinify.mockReturnValue(data);
+        await draw();
+        expect(spans()).toHaveLength(1);
+        expect(shown()).toBe(levelProgressFigure());
+
+        // The game rebuilds the row; the panel's own observer puts the rate back
+        display.setupContentObserver(document.querySelector('[class*="SkillActionDetail_alchemyComponent"]'));
+        row().replaceWith(Object.assign(document.createElement('div'), { className: row().className }));
+        expect(spans()).toHaveLength(0);
+        await vi.waitFor(() => expect(spans()).toHaveLength(1));
+        display.checkAndUpdateDisplay();
+        expect(spans()).toHaveLength(1);
+        expect(spans()[0].parentElement).toBe(row());
+
+        // The panel has moved on from what the figure was worked out for
+        panel.fingerprint = 'other item';
+        display.renderXpRate();
+        expect(spans()).toHaveLength(0);
+
+        await draw();
+        display.disable();
+        expect(spans()).toHaveLength(0);
+    });
+
+    test('shows without a price, and not with Level Progress off', async () => {
+        calculator.coinify.mockReturnValue(null);
+        calculator.metrics.mockReturnValue({ successRate: 0.6, actionsPerHour: 562.5 });
+        await draw();
+        expect(shown()).toBe(levelProgressFigure());
+
+        off.add('actionPanel_showLevelProgress');
+        await draw();
+        expect(spans()).toHaveLength(0);
     });
 });
