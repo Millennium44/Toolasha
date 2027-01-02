@@ -4753,7 +4753,7 @@ describe('a skilling tile badge and the Path quote one clear chance', () => {
         expect(pathMark(parent)).toBe('Shroud');
     });
 
-    test('Path puts the chance on a fight it judged, keeps a badge that still holds, and skips one that went stale', async () => {
+    test('Path puts the chance on a fight it judged, redraws one a newer sim replaced, and skips one that went stale', async () => {
         current = FAST;
         const { parent } = buildBoard(15);
         const fight = (level) => ({
@@ -4777,14 +4777,21 @@ describe('a skilling tile badge and the Path quote one clear chance', () => {
             expect(pathMark(parent)).toBe('Shroud');
             expect(badgePct(parent)).toBe('3%');
 
-            // Under the same inputs the badge stands, also after a repaint wiped it
-            chance = 0.04;
+            // A repaint wiped it: the same result goes back
             room(parent).querySelector('.mwi-labyrinth-tile-badge').remove();
             await labyrinthClearRate.runPathCalculation();
             expect(badgePct(parent)).toBe('3%');
 
+            // An uncapped sim replaced the cached result, inputs unchanged: the badge follows the plan
+            peek.mockReturnValue({ clearChance: 0.2, expectedSeconds: 80 });
+            await labyrinthClearRate.runPathCalculation();
+            expect(pathMark(parent)).toBe('route');
+            expect(badgePct(parent)).toBe('20%');
+            peek.mockReturnValue(null);
+
             // New gear: the new chance. Gear changed mid-sim: the result is for the old gear, so it is not drawn
             inputs = 'build B';
+            chance = 0.04;
             await labyrinthClearRate.runPathCalculation();
             expect(badgePct(parent)).toBe('4%');
             chance = 0.9;

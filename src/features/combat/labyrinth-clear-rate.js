@@ -6557,8 +6557,9 @@ class LabyrinthClearRate {
      *
      * Without it a red Shroud tag stood on a room with nothing saying how low its chance was, and a badge
      * reading 5% sat beside a plan that routed through the room at 15%: nothing redraws a badge when what it
-     * was computed from changes. A fight badge drawn under the same inputs stands, as it may be an uncapped
-     * Calc's. A fight whose inputs changed while the sims ran is left as it was.
+     * was computed from changes, nor when a more precise sim replaces the cached result it came from. So a badge
+     * stands only while it holds the chance and time the plan used. A fight whose inputs changed while the sims
+     * ran is left as it was.
      *
      * @param {Array<Object|null>} flat - Flat room grid the plan was built on
      * @param {Array<HTMLElement>} cells - Grid cells, same order as `flat`
@@ -6574,6 +6575,7 @@ class LabyrinthClearRate {
         if (!this.calculatedTileKeys) this.calculatedTileKeys = new Set();
         const inputsOf = this._tileInputsReader();
         const cap = this._tileSimCap(false);
+        const timeOf = (result) => result?.expectedSeconds ?? result?.avgFightSeconds;
         let changed = false;
         for (let i = 0; i < flat.length; i++) {
             const room = flat[i];
@@ -6589,12 +6591,16 @@ class LabyrinthClearRate {
             const tileKey = `${i % cols},${Math.floor(i / cols)}`;
             const drawn = !!cell.querySelector(`.${TILE_BADGE_CLASS}`);
             const held = this._tileResults.get(tileKey);
-            if (this._calculatedTileInputs.get(tileKey)?.inputs === inputs && held) {
-                if (fight || held.clearChance === result.clearChance) {
-                    // A repaint of the grid wiped it: the same result goes back
-                    if (!drawn) this.appendTileBadge(cell, held);
-                    continue;
-                }
+            const sameTime = !fight || timeOf(held) === timeOf(result);
+            if (
+                held &&
+                this._calculatedTileInputs.get(tileKey)?.inputs === inputs &&
+                held.clearChance === result.clearChance &&
+                sameTime
+            ) {
+                // A repaint of the grid wiped it: the same result goes back
+                if (!drawn) this.appendTileBadge(cell, held);
+                continue;
             }
             this.appendTileBadge(cell, result);
             this._tileResults.set(tileKey, result);
