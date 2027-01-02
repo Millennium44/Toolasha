@@ -2171,6 +2171,32 @@ describe('routes that start from another copy', () => {
                     [[TARGET, 4, 1]],
                 ],
                 ['a piece to buy', () => setRoutePin(TARGET, 7, 'buy'), undefined],
+                [
+                    'a mirror from a held +6 and a bought +5',
+                    () => {
+                        const mirror = '/items/philosophers_mirror';
+                        game.details[mirror] = { name: "Philosopher's Mirror" };
+                        game.prices[mirror + ':0'] = { ask: 5 * M, bid: 4 * M };
+                        game.prices[TARGET + ':5'] = { ask: 10 * M, bid: 9 * M };
+                        game.prices[TARGET + ':6'] = { ask: 20 * M, bid: 18 * M };
+                        own(TARGET, 6, { count: 3 });
+                        setRoutePin(TARGET, 7, 'mirror');
+                    },
+                    [
+                        ['/items/philosophers_mirror', 0, 1],
+                        [TARGET, 5, 1],
+                        [TARGET, 6, 1],
+                    ],
+                ],
+                [
+                    'a held +0 enhanced all the way',
+                    () => {
+                        own(TARGET, 0);
+                        game.prices[TARGET + ':0'] = { ask: 60 * M, bid: 50 * M };
+                        setRoutePin(TARGET, 7, 'lower', { owned: true, level: 0 });
+                    },
+                    [[TARGET, 0, 1]],
+                ],
             ])(
                 '%s: only the amount needed, and the card does not count it against itself',
                 async (_label, lock, lines) => {
@@ -2280,11 +2306,19 @@ describe('routes that start from another copy', () => {
             });
 
             test('a count under way when the character changes writes nothing for the next one', async () => {
+                // The next character has the same piece locked, so only who asked tells the two apart
+                game.holding = false;
                 lockOwn();
-                await vi.advanceTimersByTimeAsync(0);
+                await settle();
+                game.disk.set('equipmentSavings_char2', structuredClone(game.disk.get(RECORD)));
+                _resetReservations();
+                game.holding = true;
+                settingChangeCallbacks.inventoryReservations.forEach((callback) => callback(true));
+                // The count has started and waits for its turn to cost the card
+                vi.advanceTimersToNextTimer();
                 game.who = 'char2';
                 await settle();
-                expect([...game.disk.keys()].filter((key) => key.endsWith('_char2'))).toEqual([]);
+                expect(ledgerWrites()).toEqual([]);
             });
 
             test('the card says its items are not held, and the button holds them', async () => {
