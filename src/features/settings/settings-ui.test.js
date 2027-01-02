@@ -154,6 +154,24 @@ const schema = {
             },
         },
     },
+    valuation: {
+        title: 'Valuation',
+        icon: '💰',
+        settings: {
+            profitCalc_ironCowValuation: {
+                id: 'profitCalc_ironCowValuation',
+                label: 'Iron Cow: value items at',
+                type: 'select',
+                default: 'market',
+                ironCowOnly: true,
+                options: [
+                    { value: 'market', label: 'Market price (ask / bid)' },
+                    { value: 'vendor', label: 'Vendor sell price' },
+                    { value: 'best', label: 'Better of vendor price and coinify' },
+                ],
+            },
+        },
+    },
     general: {
         title: 'General',
         icon: '⚙️',
@@ -304,8 +322,8 @@ const schema = {
         title: 'Market',
         icon: '💰',
         settings: {
-            itemTooltip_profit: {
-                id: 'itemTooltip_profit',
+            market_showOrderTotals: {
+                id: 'market_showOrderTotals',
                 label: 'Profit in tooltips',
                 type: 'checkbox',
                 default: true,
@@ -317,9 +335,15 @@ const schema = {
                 default: true,
                 help: 'Total value of your stash, counted across every character.',
             },
-            // Both Iron-Cow-locked AND gated by a parent the mode also locks —
-            // the combination `market_listingAgeFormat` and `invSort_netOfTax`
-            // are in, and the one the two painting passes used to fight over
+            // Both Iron-Cow-locked AND gated by a parent, the combination the two
+            // painting passes used to fight over
+            market_showQueueFillTime: {
+                id: 'market_showQueueFillTime',
+                label: 'Net worth breakdown',
+                type: 'checkbox',
+                default: true,
+                requires: 'networth',
+            },
             networth_historyChart: {
                 id: 'networth_historyChart',
                 label: 'Net worth history chart',
@@ -626,7 +650,7 @@ const { IRON_COW_SETTINGS } = await import('./iron-cow-mode.js');
 const { CHARACTER_MODES_KEY } = await import('./character-modes.js');
 
 /** The market settings this cut-down schema shares with the real Iron Cow list. */
-const LOCKED_IDS = ['itemTooltip_profit', 'networth'].filter((id) => IRON_COW_SETTINGS.has(id));
+const LOCKED_IDS = ['market_showOrderTotals', 'market_showQueueFillTime'].filter((id) => IRON_COW_SETTINGS.has(id));
 
 /**
  * Draw the panel into the document, the way the tab injection does.
@@ -1011,7 +1035,7 @@ describe('presets combine', () => {
         applyTicked('combat', 'market');
         await settle();
         expect(mocks.settingsMap.combatSim.isTrue).toBe(true);
-        expect(mocks.settingsMap.itemTooltip_profit.isTrue).toBe(true);
+        expect(mocks.settingsMap.market_showOrderTotals.isTrue).toBe(true);
     });
 
     test('a Restore beside the presets appears after an apply and undoes it, hiding both Restores', async () => {
@@ -1104,8 +1128,8 @@ describe('a mode stacks with a preset', () => {
 
         // The preset wrote true, and the mode's reapply put it straight back
         // off — Iron Cow wins now, not on its next enable
-        expect(mocks.settingsMap.itemTooltip_profit.isTrue).toBe(false);
-        expect(row('itemTooltip_profit').dataset.ironCowLocked).toBe('true');
+        expect(mocks.settingsMap.market_showOrderTotals.isTrue).toBe(false);
+        expect(row('market_showOrderTotals').dataset.ironCowLocked).toBe('true');
         expect(chip().getAttribute('aria-pressed')).toBe('true');
     });
 
@@ -1724,7 +1748,7 @@ describe('the search box', () => {
 
         expect(row('networth').style.display).toBe('flex');
         expect(row('actionBar_enabled').style.display).toBe('none');
-        expect(row('itemTooltip_profit').style.display).toBe('none');
+        expect(row('market_showOrderTotals').style.display).toBe('none');
     });
 
     test('the match is case-insensitive and a substring, not a whole word', async () => {
@@ -1743,7 +1767,7 @@ describe('the search box', () => {
         await typeSearch('stash');
 
         expect(row('networth').style.display).toBe('flex');
-        expect(row('itemTooltip_profit').style.display).toBe('none');
+        expect(row('market_showOrderTotals').style.display).toBe('none');
     });
 
     test('a section heading matches, and takes its whole section with it', async () => {
@@ -1754,7 +1778,7 @@ describe('the search box', () => {
         const market = card.querySelector('.toolasha-settings-group[data-group="market"]');
         expect(market.style.display).toBe('block');
         expect(row('networth').style.display).toBe('flex');
-        expect(row('itemTooltip_profit').style.display).toBe('flex');
+        expect(row('market_showOrderTotals').style.display).toBe('flex');
         expect(card.querySelector('.toolasha-settings-group[data-group="general"]').style.display).toBe('none');
     });
 
@@ -1961,7 +1985,7 @@ describe('injecting the tab into a panel React may take away', () => {
 
 describe('a panel load that predates an Iron Cow reconcile', () => {
     test('takes the runtime value of a managed setting over the stale stored one', async () => {
-        const id = 'itemTooltip_selfUseAlchemy';
+        const id = 'itemTooltip_alchemyInsteadOfBuying';
         mocks.settingsMap[id] = { id, type: 'checkbox', isTrue: false, value: false };
         // The stored read was captured before the reconcile forced the setting off
         mocks.loadResult = { ...mocks.settingsMap, [id]: { id, type: 'checkbox', isTrue: true, value: true } };
@@ -2114,7 +2138,7 @@ describe('Iron Cow catches up with settings it came to manage later', () => {
 describe('an open panel follows an Iron Cow reconcile', () => {
     test('the working copy and the input take the value the reconcile forced', async () => {
         const { default: ironCowMode } = await import('./iron-cow-mode.js');
-        const id = 'itemTooltip_selfUseAlchemy';
+        const id = 'itemTooltip_alchemyInsteadOfBuying';
         mocks.settingsMap[id] = { id, type: 'checkbox', isTrue: true, value: true };
         settingsUI.currentSettings = { [id]: { isTrue: true } };
         document.body.innerHTML = `<div class="toolasha-setting" data-setting-id="${id}">
@@ -2807,15 +2831,15 @@ describe('a row Iron Cow locks that a parent also gates', () => {
     test('switching Iron Cow off leaves the row greyed while its parent is off', () => {
         mocks.settingsMap['ironCow_enabled'].isTrue = true;
         drawPanel();
-        expect(row('networth_historyChart').style.opacity).toBe('0.35');
+        expect(row('market_showQueueFillTime').style.opacity).toBe('0.35');
 
         // The mode goes off and the snapshot restores a parent that was off
         mocks.settingsMap['ironCow_enabled'].isTrue = false;
         mocks.settingsMap['networth'].isTrue = false;
         settingsUI.applyDisabledByState();
 
-        expect(row('networth_historyChart').style.opacity).toBe('0.4');
-        expect(row('networth_historyChart').style.pointerEvents).toBe('none');
+        expect(row('market_showQueueFillTime').style.opacity).toBe('0.4');
+        expect(row('market_showQueueFillTime').style.pointerEvents).toBe('none');
     });
 
     test('with the parent on, switching Iron Cow off returns the row to normal', () => {
@@ -2826,8 +2850,8 @@ describe('a row Iron Cow locks that a parent also gates', () => {
         mocks.settingsMap['networth'].isTrue = true;
         settingsUI.applyDisabledByState();
 
-        expect(row('networth_historyChart').style.opacity).toBe('');
-        expect(row('networth_historyChart').style.pointerEvents).toBe('');
+        expect(row('market_showQueueFillTime').style.opacity).toBe('');
+        expect(row('market_showQueueFillTime').style.pointerEvents).toBe('');
     });
 
     test('while the mode is on, its lock outranks the parent rather than being overwritten', () => {
@@ -2835,7 +2859,7 @@ describe('a row Iron Cow locks that a parent also gates', () => {
         mocks.settingsMap['networth'].isTrue = false;
         drawPanel();
 
-        expect(row('networth_historyChart').style.opacity).toBe('0.35');
+        expect(row('market_showQueueFillTime').style.opacity).toBe('0.35');
     });
 });
 
@@ -3378,5 +3402,48 @@ describe('the settings panel watcher', () => {
             settingsUI.settingsPanelCallbacks = [];
             document.body.innerHTML = '';
         }
+    });
+});
+
+describe('the valuation question on turning Iron Cow Mode on', () => {
+    const ID = 'profitCalc_ironCowValuation';
+    const asked = () => mocks.choiceCalls.filter((call) => /valued/.test(call.title));
+    /** The stored value, whatever the map was seeded with */
+    const stored = () => mocks.settingsMap[ID]?.value;
+
+    beforeEach(() => {
+        mocks.settingsMap[ID] = { id: ID, value: 'market' };
+    });
+
+    test('a real Iron Cow is asked once, and the answer and the row follow', async () => {
+        mocks.gameMode = 'ironcow';
+        mocks.choiceAnswer = 'vendor';
+        drawPanel();
+
+        chip().click();
+        await settle();
+
+        expect(asked()).toHaveLength(1);
+        expect(asked()[0].focus).toBe('market');
+        expect(stored()).toBe('vendor');
+        expect(document.getElementById(ID).value).toBe('vendor');
+        expect(mocks.settingsMap.ironCow_enabled.isTrue).toBe(true);
+    });
+
+    test.each([
+        ['for a normal character', { gameMode: 'standard' }],
+        ['for a player already in the mode', { gameMode: 'ironcow', on: true, press: false }],
+        ['when the mode is pressed off', { gameMode: 'ironcow', on: true }],
+    ])('is not asked %s', async (_name, { gameMode, on = false, press = true }) => {
+        mocks.gameMode = gameMode;
+        mocks.settingsMap.ironCow_enabled.isTrue = on;
+        mocks.choiceAnswer = 'vendor';
+        drawPanel();
+
+        if (press) chip().click();
+        await settle();
+
+        expect(asked()).toHaveLength(0);
+        expect(stored()).toBe('market');
     });
 });

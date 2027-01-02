@@ -89,11 +89,13 @@ function liquidity() {
 
 /**
  * Whether displayed rates are being bounded at all.
+ * @param {'buying'} [side] - Ask about the buying limit, which can be off on its own
  * @returns {boolean} True unless the user turned the cap off, or the character is an Iron Cow
  */
-export function liquidityCapEnabled() {
+export function liquidityCapEnabled(side) {
     // An Iron Cow never sells on the market, so its trading pace bounds nothing an Iron Cow earns
     if (isIronCowCharacter()) return false;
+    if (side === 'buying' && config.getSetting('profitCalc_liquidityCapBuying', true) === false) return false;
     return config.getSetting(LIQUIDITY_CAP_SETTING, true) !== false;
 }
 
@@ -340,11 +342,13 @@ function withUnmeasured(answer, unmeasured) {
 }
 
 /**
- * The bought items a method names that can hold it back.
+ * The bought items a method names that can hold it back: none while the buying limit is off, which takes the shop
+ * top-up with it, since that only answers a market too thin to buy from.
  * @param {Array<Object>|undefined} buys
  * @returns {Array<{itemHrid: string, unitsPerHour: number, held?: number, enhancementLevel?: number}>}
  */
 function buyList(buys) {
+    if (!liquidityCapEnabled('buying')) return [];
     return (Array.isArray(buys) ? buys : []).filter(
         (bought) => bought?.itemHrid && bought.itemHrid !== COIN_HRID && Number(bought.unitsPerHour) > 0
     );

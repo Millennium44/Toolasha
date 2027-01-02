@@ -101,7 +101,7 @@ vi.mock('../../core/config.js', () => ({
     default: {
         // 'alchemy_bestItems' and other gates default to on; keys tests care
         // about (the pricing mode, naming and per-side ticks) read back whatever was written.
-        getSetting: (key) => (Object.hasOwn(settings.values, key) ? settings.values[key] : true),
+        getSetting: (key) => (Object.hasOwn(settings.values, key) ? settings.values[key] : key !== 'ironCow_enabled'),
         COLOR_ACCENT: '#abcdef',
         getSettingValue: (key, fallback) => settings.values[key] ?? fallback,
         getPricingModeLabel: (mode) => `label:${mode}`,
@@ -1433,6 +1433,19 @@ describe('the Buy / Sell pricing dropdowns in the modal header', () => {
             'Sell: Ask (patient)',
             'Sell: Ask −1 (patient)',
         ]);
+    });
+
+    test('the dropdowns stay hidden while folded, and are not offered in Iron Cow Mode', () => {
+        const shown = () => [buySelect(), sellSelect()].map((select) => select.style.display);
+        bestItems.minimizeCtl.button.click();
+        writeElsewhere('profitCalc_pricingMode', 'optimistic');
+        expect(shown()).toEqual(['none', 'none']);
+
+        bestItems.minimizeCtl.button.click();
+        expect(shown()).toEqual(['', '']);
+
+        writeElsewhere('ironCow_enabled', true);
+        expect(shown()).toEqual(['none', 'none']);
     });
 
     test('a choice writes the mode and tick, and re-ranks once', async () => {

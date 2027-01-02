@@ -164,6 +164,8 @@ export class TabWalk {
         this.index = 0;
         this.skipped = [];
         this.opened = [];
+        /** Whether the tab, as it stands now, shows an item; null for a walk started without it */
+        this.holds = null;
         this.waiting = false;
         /** After a stack is finished or gone: the line saying so, until Next */
         this.result = null;
@@ -214,7 +216,7 @@ export class TabWalk {
      *   button pressed. `sorted`: `entries` are in the order a value sort shows them in, which the walk then keeps
      * @returns {{started: boolean, message: string}}
      */
-    start({ tabId = null, anchor = null, entries = [], sorted = false, allows = null } = {}) {
+    start({ tabId = null, anchor = null, entries = [], sorted = false, allows = null, holds = null } = {}) {
         for (const walk of WALKS) if (walk.finished) walk._giveWay();
         const running = [...WALKS].find((walk) => walk.active);
         if (running) {
@@ -235,6 +237,7 @@ export class TabWalk {
         this._reset();
         this.tabId = tabId;
         this.allows = allows;
+        this.holds = holds;
         this.sorted = sorted;
         this.spot = anchor?.getBoundingClientRect() || null;
         this.characterId = dataManager.getCurrentCharacterId?.() ?? null;

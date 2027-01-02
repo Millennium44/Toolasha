@@ -29,13 +29,15 @@ import { formatPercentage, formatLargeNumber } from '../../utils/formatters.js';
 import { createTimerRegistry } from '../../utils/timer-registry.js';
 import { registerFloatingPanel, unregisterFloatingPanel, bringPanelToFront } from '../../utils/panel-z-index.js';
 import { makeResizable } from '../../utils/floating-panel.js';
-import { restoreGeometry, saveGeometry } from '../../utils/panel-geometry.js';
+import { restoreGeometry, saveGeometry, saveOpenState, wasOpen } from '../../utils/panel-geometry.js';
 import { registerCommand, unregisterCommand } from '../../utils/command-registry.js';
 import { BUTTON_LOOK, GAME_COLORS, GAME_FRAME } from '../../utils/game-look.js';
 import { hasCoarsePointer } from '../../utils/mobile.js';
 
 /** Storage key the panel's user-dragged size is remembered under. */
 const GEOMETRY_KEY = 'enhancementTrackerPanel';
+/** Flag in the per-character open-panel record: set when the player closed the tracker, absent otherwise */
+const CLOSED_KEY = 'enhancementTrackerClosed';
 
 /** Default size a fresh install opens at, and the floor `makeResizable` enforces. */
 const DEFAULT_SIZE = { width: 350, height: 200 };
@@ -201,6 +203,8 @@ class EnhancementUI {
         this.settingChangeHandlers = [];
         this.isOnEnhancingScreen = false;
         this.isCollapsed = false; // Track collapsed state
+        this.manualHidden = false; // Closed by the player, which a reload keeps
+        this.closedLoad = null; // The read of whether it was left closed, while it runs
         this.mergeMode = false; // Viewing a combined summary of several sessions
         this.mergeSelected = new Set(); // Session ids checked for the merge
         this.screenToggleButton = null; // In-panel show/hide button on the Enhancing screen
@@ -222,6 +226,7 @@ class EnhancementUI {
      */
     initialize() {
         this.createFloatingUI();
+        this.restoreClosed();
         this.updateUI();
 
         registerCommand({
@@ -265,7 +270,7 @@ class EnhancementUI {
             if (showOnlyOnEnhancingScreen !== true) {
                 // Setting is disabled or undefined, always show tracker
                 this.isOnEnhancingScreen = true;
-                this.show();
+                this.updateVisibility();
             } else {
                 // Setting enabled, check current screen
                 this.checkEnhancingScreen();
@@ -308,6 +313,8 @@ class EnhancementUI {
     setupSettingChangeListeners() {
         // Listen for main tracker toggle
         const onTrackerChange = (enabled) => {
+            // Off or on, a manual hide is over: the next time the feature starts, its panel shows
+            this.setClosed(false);
             if (!enabled) {
                 this.hide();
                 // The Enhancing-screen toggle belongs to the feature; drop it.
@@ -316,8 +323,6 @@ class EnhancementUI {
                     this.screenToggleButton = null;
                 }
             } else {
-                // Turning the feature on clears any manual command-palette hide.
-                this.manualHidden = false;
                 this.updateVisibility();
                 const panel = document.querySelector('[class*="EnhancingPanel_enhancingPanel"]');
                 if (panel) this.injectScreenToggleButton(panel);
@@ -432,7 +437,7 @@ class EnhancementUI {
         // If main tracker is disabled, always hide
         if (!trackerEnabled) {
             this.hide();
-        } else if (this.manualHidden) {
+        } else if (this.manualHidden || this.closedLoad) {
             // A manual toggle (command palette) wins over the auto-show logic
             // until the user toggles it back on.
             this.hide();
@@ -506,7 +511,7 @@ class EnhancementUI {
 
     /** Show the panel, undoing a manual hide or a collapse, and draw it */
     reveal() {
-        this.manualHidden = false;
+        this.setClosed(false);
         this.show();
         if (this.isCollapsed) this.toggleCollapse();
         if (this.floatingUI) bringPanelToFront(this.floatingUI);
@@ -2149,13 +2154,37 @@ class EnhancementUI {
     toggle() {
         if (!this.floatingUI) return;
         const isVisible = this.floatingUI.style.display !== 'none';
+        this.setClosed(isVisible);
         if (isVisible) {
-            this.manualHidden = true;
             this.hide();
         } else {
-            this.manualHidden = false;
             this.show();
         }
+    }
+
+    /**
+     * Note that the player closed the panel or asked for it, and keep that for this character's next load.
+     * @param {boolean} closed
+     */
+    setClosed(closed) {
+        // The player's word is newer than what the load is still reading
+        this.closedLoad = null;
+        this.manualHidden = closed;
+        saveOpenState(CLOSED_KEY, closed);
+    }
+
+    /**
+     * Read whether this character left the panel closed. It stays hidden meanwhile, so a closed one does not flash up.
+     */
+    async restoreClosed() {
+        const load = {};
+        this.closedLoad = load;
+        const closed = await wasOpen(CLOSED_KEY);
+        // Pressed, turned off or switched to another character since
+        if (this.closedLoad !== load) return;
+        this.closedLoad = null;
+        this.manualHidden = closed;
+        this.updateVisibility();
     }
 
     /**
@@ -2234,6 +2263,8 @@ class EnhancementUI {
         // Reset state
         this.isOnEnhancingScreen = false;
         this.isCollapsed = false;
+        this.closedLoad = null;
+        this.manualHidden = false;
         // Back to "the latest": a re-enable (a character switch) must not open on the oldest session
         this.currentViewingIndex = -1;
         this.isDragging = false;

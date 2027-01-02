@@ -31,7 +31,10 @@ vi.mock('../../core/data-manager.js', () => ({
     },
 }));
 vi.mock('../../api/marketplace.js', () => ({ default: { getPrice: () => game.price } }));
-vi.mock('../../utils/ironcow-valuation.js', () => ({ ironCowBook: () => game.ironCow }));
+vi.mock('../../utils/ironcow-valuation.js', () => ({
+    ironCowBook: () => game.ironCow,
+    cannotBuy: () => game.cannotBuy === true,
+}));
 vi.mock('../../core/dom-observer.js', () => ({ default: { onClass: () => () => {} } }));
 vi.mock('../../utils/marketplace-tabs.js', () => ({
     navigateToMarketplace: (...args) => calls.market.push(args),
@@ -95,6 +98,7 @@ beforeEach(() => {
     game.shopCost = 0;
     game.inventory = [];
     game.ironCow = null;
+    game.cannotBuy = false;
     calls.market.length = 0;
     calls.filter.length = 0;
     calls.quantity.length = 0;
@@ -549,5 +553,22 @@ describe('switching the feature off with a dictionary open', () => {
         abilityBookCalculator.disable();
 
         expect(el.querySelector('.tillLevel')).toBeNull();
+    });
+});
+
+describe('a character that cannot buy', () => {
+    test.each([
+        ['cannot buy, no shop', { cannotBuy: true }, false],
+        ['cannot buy, shop sells it', { cannotBuy: true, testerOn: true, shopCost: 5 }, true],
+        ['can buy', {}, true],
+    ])('%s', async (_name, state, offered) => {
+        Object.assign(game, state);
+        const el = panel();
+        await abilityBookCalculator.injectCalculator(el, { level: 9, xp: table[9] }, 500, '/items/poke');
+
+        const shown = [...el.querySelectorAll('button')].filter(
+            (b) => /buy/i.test(b.textContent) && b.style.display !== 'none'
+        );
+        expect(shown).toHaveLength(offered ? 1 : 0);
     });
 });

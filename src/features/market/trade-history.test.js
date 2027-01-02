@@ -97,7 +97,7 @@ const {
     buildFilledBuyUncollected,
     buildCollectedBuy,
 } = await import('../../__fixtures__/wire/market.js');
-const { mergeForKey } = await import('../../utils/sync-merge-registry.js');
+const { mergeForKey, announceSyncPullApplied } = await import('../../utils/sync-merge-registry.js');
 
 const KEY = 'tradeHistory_market123';
 const NOW = 1_800_000_000_000;
@@ -482,6 +482,18 @@ describe('a write queued before a sync pull lands keeps both', () => {
         expect(await tradeHistory.saveHistory()).toBe(true);
 
         expect(Object.keys(stored()).sort()).toEqual(['/items/mine:0', '/items/pulled:0']);
+    });
+
+    test('a pulled price is in memory when a display is told of it, and another record tells nobody', async () => {
+        tradeHistory.isLoaded = true;
+        storageMock.storeFor('settings').set(KEY, { '/items/pulled:0': { buy: 7, buyAt: NOW } });
+        const seen = [];
+        const stop = tradeHistory.onAdopted(() => seen.push(tradeHistory.getHistory('/items/pulled')?.buy));
+
+        announceSyncPullApplied({ settings: ['other'] });
+        announceSyncPullApplied({ settings: [KEY] });
+        await vi.waitFor(() => expect(seen).toEqual([7]));
+        stop();
     });
 });
 

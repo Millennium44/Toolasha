@@ -14,6 +14,7 @@ const state = vi.hoisted(() => ({
     marketData: null,
     gameMode: 'standard',
     inventory: [],
+    drinks: null,
     game: null,
 }));
 
@@ -23,6 +24,7 @@ vi.mock('../../core/config.js', () => ({
         getSettingValue: (key, fallback) => state.settings[key] ?? fallback,
         isFeatureEnabled: () => false,
         onSettingChange: () => () => {},
+        setSetting: (key, value) => (state.settings[key] = value),
         COLOR_TOOLTIP_INFO: '#abc',
         COLOR_TOOLTIP_LOSS: '#f00',
     },
@@ -34,7 +36,7 @@ vi.mock('../../core/data-manager.js', () => ({
         getSkills: () => [{ skillHrid: '/skills/alchemy', level: 100 }],
         getEquipment: () => new Map(),
         getInventory: () => state.inventory,
-        getActionDrinkSlots: () => [],
+        getActionDrinkSlots: () => state.drinks ?? [],
         getHouseRooms: () => new Map(),
         getCommunityBuffLevel: () => 0,
         getAchievementBuffFlatBoost: () => 0,
@@ -99,6 +101,7 @@ const { default: marketLiquidity } = await import('../planner/market-liquidity.j
 const { clearRetransmuteCaches } = await import('../../utils/retransmute-value.js');
 const { formatKMB } = await import('../../utils/formatters.js');
 const { default: selfUseWanted } = await import('./self-use-wanted.js');
+const { installVolumeCapKey, uninstallVolumeCapKey } = await import('../../utils/volume-cap-key.js');
 
 const SWORD = '/items/cheese_sword';
 const CHEESE = '/items/cheese';
@@ -145,11 +148,13 @@ beforeEach(() => {
     state.gameMode = 'standard';
     state.marketData = null;
     state.inventory = [];
+    state.drinks = null;
     state.settings = {
         itemTooltip_multiActionProfit: true,
         itemTooltip_instead: true,
         profitCalc_pricingMode: 'hybrid',
         profitCalc_liquidityCap: true,
+        profitCalc_liquidityCapBuying: true,
         market_pooledHistory: true,
     };
     state.books = {
@@ -355,6 +360,52 @@ describe('the listed alchemy profit and what the market trades', () => {
         const el = tooltip();
         await tooltipPrices.injectMultiActionProfitDisplay(el, EYE, 0);
         await vi.waitFor(() => expect(rowsIn(el).join(' ')).toContain(`Transmute: ≥ ${formatKMB(raw)}/hr`));
+    });
+
+    test('V on the hovered tooltip lifts the buying limit in place, and a quick second press ends on off', async () => {
+        volumes = { [EYE]: 960, [GEM]: 10_000_000, [ESSENCE]: 10_000_000 };
+        const el = document.createElement('div');
+        el.className = 'MuiTooltip-popper';
+        el.innerHTML =
+            '<div class="ItemTooltipText_itemTooltipText__x"><div class="ItemTooltipText_name__x">Eye</div></div>';
+        document.body.appendChild(el);
+        Object.assign(state.settings, {
+            itemTooltip_alchemyInsteadOfBuying: true,
+            itemTooltip_alchemyInsteadOfSelling: true,
+        });
+        installVolumeCapKey((element) => tooltipPrices.handleTooltip(element));
+        const press = () => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'v', bubbles: true }));
+        const chipText = () => el.querySelector('.mwi-volume-cap-chip')?.textContent;
+
+        await tooltipPrices.handleTooltip(el);
+        expect(rowsIn(el).join(' ')).toContain('(buy-capped)');
+        expect(chipText()).toBe('Volume cap: on (V)');
+
+        press();
+        await vi.waitFor(() => expect(rowsIn(el).join(' ')).toContain('Transmute'));
+        expect(rowsIn(el).join(' ')).not.toContain('capped');
+        expect(chipText()).toBe('Volume cap: selling only (V)');
+
+        press();
+        press();
+        press();
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        expect(chipText()).toBe('Volume cap: selling only (V)');
+        press();
+        await vi.waitFor(() => expect(chipText()).toBe('Volume cap: off (V)'));
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        expect(el.querySelectorAll('.market-multi-action-injected')).toHaveLength(1);
+        expect(el.querySelectorAll('.mwi-volume-cap-chip')).toHaveLength(1);
+        for (const section of ['.mwi-alchemy-instead', '.mwi-alchemy-instead-selling']) {
+            expect(el.querySelectorAll(section).length).toBeLessThanOrEqual(1);
+        }
+        expect(el.textContent).not.toContain('capped');
+
+        // The game reuses the popper: an item with nothing to show must not keep the chip, or V stays live
+        el.querySelector('.ItemTooltipText_name__x').textContent = 'No Such Item';
+        await tooltipPrices.handleTooltip(el);
+        expect(chipText()).toBeUndefined();
+        uninstallVolumeCapKey();
     });
 
     test('nothing is looked up with the cap off', async () => {
@@ -837,6 +888,78 @@ const addCatalysts = () => {
 const allBusy = () =>
     (volumes = { [EYE]: BUSY, [GEM]: BUSY, [ESSENCE]: BUSY, [PRIME]: BUSY, [CATALYST]: BUSY, [SWORD]: BUSY });
 const plainCatalysts = () => new Set([calculator.calculateAllProfits(EYE).transmute.winningCatalystHrid]);
+
+describe('V redraws the item that is hovered, not one named by an injected icon', () => {
+    const SPRITE = '/static/media/items_sprite.abc.svg';
+    const TEA = '/items/catalytic_tea';
+    const name = (text) =>
+        `<div class="ItemTooltipText_itemTooltipText__x"><div class="ItemTooltipText_name__x">${text}</div></div>`;
+
+    test.each([
+        ['a plain item', name('Eye'), '1.00K / 900'],
+        ['an enhanced item', name('Cheese Sword +5'), '7.00K / 6.00K'],
+        [
+            'a collection tooltip',
+            '<div class="Collection_tooltipContent__x"><div class="Collection_name__x">Eye</div></div>',
+            '1.00K / 900',
+        ],
+        [
+            'a translated name beside the game icon',
+            name(`<svg><use href="${SPRITE}#eye"></use></svg>Auge`),
+            '1.00K / 900',
+        ],
+    ])('%s', async (_label, html, ask) => {
+        // An icon already on the page, which is where the tooltip's catalyst and tea icons take their sheet from
+        document.body.innerHTML = `<svg><use href="${SPRITE}#coin"></use></svg>`;
+        for (const type of ['coinification', 'decomposition', 'transmutation']) {
+            const hrid = `/items/catalyst_of_${type}`;
+            state.game.itemDetailMap[hrid] = {
+                name: `Catalyst Of ${type}`,
+                isTradable: true,
+                sellPrice: 5,
+                alchemyDetail: { bulkMultiplier: 1, isCoinifiable: true },
+            };
+            state.books[hrid] = { ask: 20, bid: 10 };
+        }
+        state.game.itemDetailMap[TEA] = {
+            name: 'Catalytic Tea',
+            isTradable: true,
+            consumableDetail: { buffs: [{ typeHrid: '/buff_types/alchemy_success', ratioBoost: 0.05 }] },
+        };
+        state.books[TEA] = { ask: 2, bid: 1 };
+        state.books[`${SWORD}+5`] = { ask: 7000, bid: 6000 };
+        state.drinks = [{ itemHrid: TEA }];
+        state.inventory = [{ itemHrid: TEA, count: 10 }];
+        volumes = new Proxy({}, { get: () => BUSY });
+        Object.assign(state.settings, { itemTooltip_prices: true });
+
+        const el = document.createElement('div');
+        el.className = 'MuiTooltip-popper';
+        el.innerHTML = html;
+        document.body.appendChild(el);
+        installVolumeCapKey((element) => tooltipPrices.handleTooltip(element));
+        const shown = () => ({
+            price: [...el.querySelectorAll('.market-price-injected')].map((node) => node.textContent),
+            alchemy: [...el.querySelectorAll('.market-multi-action-injected')].map((node) => node.textContent),
+        });
+
+        await tooltipPrices.handleTooltip(el);
+        const first = shown();
+        expect(first.price).toHaveLength(1);
+        expect(first.price[0]).toContain(ask);
+        const icons = [...el.querySelectorAll('.market-multi-action-injected use')].map(
+            (use) => use.getAttribute('href').split('#')[1]
+        );
+        expect(icons).toContain('catalytic_tea');
+        expect(icons.some((icon) => icon.startsWith('catalyst_of_'))).toBe(true);
+
+        document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'v', bubbles: true }));
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        expect(shown()).toEqual(first);
+        expect(el.querySelectorAll('.mwi-volume-cap-chip')).toHaveLength(1);
+        uninstallVolumeCapKey();
+    });
+});
 
 describe('a bought copy that costs less than a held one is worth', () => {
     beforeEach(() => {

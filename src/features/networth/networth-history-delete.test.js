@@ -18,7 +18,10 @@ const { mergeForKey } = await import('../../utils/sync-merge-registry.js');
 
 const STORE = 'networthHistory';
 const HOUR = 3_600_000;
-const NOW = Date.now();
+// Mid-month, so the four points share one month's chunk. In the first hours of a month the last one is alone in its
+// chunk, and a chunk left empty is removed at once rather than with the debounced saves (`_removeChunk`)
+const NOW = Date.UTC(2026, 11, 15, 12);
+vi.useFakeTimers({ toFake: ['Date'], now: NOW });
 const marker = {
     changes: [{ id: 'networth_includeLabyrinthTokens', from: false, to: true }],
     step: 50,

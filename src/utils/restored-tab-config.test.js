@@ -17,6 +17,7 @@ vi.mock('../core/storage.js', () => ({
 
 const { isTabConfigKey, restampRestoredTabConfig } = await import('./restored-tab-config.js');
 const { restampRestoredSettings } = await import('../features/sync/sync-payload.js');
+const { marksOf, picksShown } = await import('../features/inventory/custom-tabs/custom-tabs-data.js');
 const { removeTab } = await import('../features/inventory/custom-tabs/custom-tabs-data.js');
 const { mergeForKey } = await import('./sync-merge-registry.js');
 
@@ -108,6 +109,26 @@ describe('restampRestoredTabConfig', () => {
         expect(isTabConfigKey('inventoryTabs_config')).toBe(true);
         expect(isTabConfigKey('char1_bulkSell_lastTab')).toBe(false);
         expect(isTabConfigKey('inventoryTabs_config_backup')).toBe(false);
+    });
+});
+
+describe('restoring a backup of a tab filled by several marks and picks', () => {
+    test('keeps the extras that counted, nested tabs included, and leaves retired ones retired', () => {
+        const tab = (id, at, extra = {}) => ({
+            ...{ id, name: id, items: [], children: [], updatedAt: T0, rule: 'a', ruleAt: T0 },
+            ruleMore: { at, also: ['b'], picks: true },
+            ...extra,
+        });
+        const backup = { version: 1, tabs: [tab('top', T0, { children: [tab('child', T0)] }), tab('old', T0 - 1)] };
+
+        const [top, old] = restampRestoredTabConfig(backup).tabs;
+
+        const fill = (t) => [marksOf(t), picksShown(t)];
+        expect([top, top.children[0], old].map(fill)).toEqual([
+            [['a', 'b'], true],
+            [['a', 'b'], true],
+            [['a'], false],
+        ]);
     });
 });
 

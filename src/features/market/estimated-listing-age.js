@@ -11,7 +11,7 @@ import { syncListingScroll, releaseListingScroll } from './market-mobile-layout.
 import dataManager from '../../core/data-manager.js';
 import domObserver from '../../core/dom-observer.js';
 import storage from '../../core/storage.js';
-import { registerSyncMerge } from '../../utils/sync-merge-registry.js';
+import { onSyncPullApplied, registerSyncMerge } from '../../utils/sync-merge-registry.js';
 import marketAPI from '../../api/marketplace.js';
 import { formatRelativeTime } from '../../utils/formatters.js';
 import { showsOrderBookAge, formatListingTimestamp } from './listing-age-display.js';
@@ -20,7 +20,7 @@ import { GAME } from '../../utils/selectors.js';
 import { parseGameNumber, gameDigitsSource } from '../../utils/number-parser.js';
 import { parseQuantityCell, quantityShownAs } from '../../utils/listing-quantity.js';
 import { listingIdsByRow } from '../../utils/listing-row-ids.js';
-import listingArchive, { listingTime, listingRevision } from './listing-archive.js';
+import listingArchive, { listingTime } from './listing-archive.js';
 import { serverNow } from '../../core/server-clock.js';
 
 /** Store both halves of the old shared key live in */
@@ -187,6 +187,56 @@ function mergeListingLogs(base, fresh) {
         if (listing && typeof listing.id === 'number') byId.set(listing.id, listing);
     }
     return [...byId.values()].sort((a, b) => a.id - b.id);
+}
+
+/**
+ * How far along a copy of a listing is, for the folds of the live log: filled or cancelled over everything else,
+ * then more filled, then expired over open.
+ *
+ * `expired` is not final here: it is read off a My Listings row and can be stamped on the wrong listing, so an open
+ * copy with more filled outranks it. The two open statuses ('active', 'unknown') count the same: this page moves a
+ * listing between them in both directions.
+ *
+ * Not the archive's `listingRevision`, whose scale stored
+ * tombstones compare.
+ * @param {Object} listing - Log row
+ * @returns {number} Higher is further along
+ */
+function heldProgress(listing) {
+    const final = listing.status === 'filled' || listing.status === 'canceled';
+    return (final ? 1e15 : 0) + (Number(listing.filledQuantity) || 0) * 4 + (listing.status === 'expired' ? 2 : 0);
+}
+
+/**
+ * {@link heldProgress} between two devices: at the same count, 'active' stands over 'unknown'.
+ * @param {Object} listing - Log row
+ * @returns {number} Higher is further along
+ */
+function syncProgress(listing) {
+    return heldProgress(listing) + (listing.status === 'active' ? 1 : 0);
+}
+
+/**
+ * {@link mergeListingLogs} for the stored log and the one in memory. Memory stands on a tie, but a stored copy that
+ * is further along wins: a sync pull or another tab can store a fill this page has not seen, and memory's older
+ * copy must not be written back over it. The later import stamp stands whichever copy won.
+ * @param {Array<Object>} stored - The log as stored
+ * @param {Array<Object>} held - The log in memory
+ * @returns {Array<Object>} Merged, sorted by id; a row memory wins is memory's own object
+ */
+function mergeHeldListings(stored, held) {
+    const storedById = new Map();
+    for (const row of stored || []) if (row && typeof row.id === 'number') storedById.set(row.id, row);
+    const rows = (held || []).map((row) => {
+        const other = row && storedById.get(row.id);
+        if (!other || other === row) return row;
+        const winner = heldProgress(other) > heldProgress(row) ? other : row;
+        const stamps = [other.importedAt, row.importedAt].filter(Number.isFinite);
+        if (stamps.length === 0) return winner;
+        const importedAt = Math.max(...stamps);
+        return winner.importedAt === importedAt ? winner : { ...winner, importedAt };
+    });
+    return mergeListingLogs(stored, rows);
 }
 
 /**
@@ -648,14 +698,47 @@ function retainedSide(log) {
  * upload sheds from both sides, because it builds the gist's copy and leaves this
  * device's stored log alone. The gist still sheds what every device has retired,
  * as before, and a pull of a log the gist has already shed from changes nothing.
+ *
+ * An upload keeps, of an id both sides hold, the copy that is further along, as a pull does: the gist's log is the
+ * evidence the trade ledger is cleaned by, so a higher count any device holds must reach it (`trade-ledger-store.js`).
  * @param {Array<Object>} local - This device's log
  * @param {Array<Object>} incoming - The other side's log
  * @param {{forUpload?: boolean}} [context] - Set when the fold builds an upload
  * @returns {Array<Object>} Merged, sorted by id
  */
 function mergeListingLogsForSync(local, incoming, context) {
-    const forUpload = context?.forUpload === true;
-    return mergeListingLogs(forUpload ? retainedSide(local) : local, retainedSide(incoming));
+    if (context?.forUpload === true && Array.isArray(local) && Array.isArray(incoming)) {
+        return mergeListingLogsForUpload(local, incoming);
+    }
+    return mergeListingLogs(local, retainedSide(incoming));
+}
+
+/**
+ * The fold an UPLOAD applies to the log: what either side's own window keeps, and of two copies of one listing the
+ * one further along, a tie settled by content. The same answer whichever side is this device's, so two devices
+ * holding different copies cannot trade them through the gist.
+ * @param {Array<Object>} local - One side's log
+ * @param {Array<Object>} incoming - The other's
+ * @returns {Array<Object>} Merged, sorted by id
+ */
+function mergeListingLogsForUpload(local, incoming) {
+    const byId = new Map();
+    for (const entry of [...retainedSide(local), ...retainedSide(incoming)]) {
+        if (!entry || typeof entry.id !== 'number') continue;
+        const other = byId.get(entry.id);
+        if (!other) {
+            byId.set(entry.id, entry);
+            continue;
+        }
+        const ahead =
+            syncProgress(entry) - syncProgress(other) || (JSON.stringify(entry) > JSON.stringify(other) ? 1 : -1);
+        const winner = ahead > 0 ? entry : other;
+        // As on a pull: the later import stamp stands whichever copy won
+        const stamps = [entry.importedAt, other.importedAt].filter(Number.isFinite);
+        const importedAt = stamps.length > 0 ? Math.max(...stamps) : winner.importedAt;
+        byId.set(entry.id, winner.importedAt === importedAt ? winner : { ...winner, importedAt });
+    }
+    return [...byId.values()].sort((a, b) => a.id - b.id);
 }
 
 /**
@@ -666,8 +749,8 @@ function mergeListingLogsForSync(local, incoming, context) {
  * drop them with no archive write behind it, including rows a failed archive write left in the log on
  * purpose. A pull never removes a local row; the owner moves the ones outside the window on its next load.
  *
- * An id both sides hold keeps the copy that is further along (a settled status over an open one, then more
- * filled), and the incoming copy on a tie, which is what the union always did when the gist had moved. The
+ * An id both sides hold keeps the copy that is further along (see {@link heldProgress}), and the incoming copy
+ * on a tie, which is what the union always did when the gist had moved. The
  * further-along rule is what keeps this correct in the orientation where only this device moved: its copy
  * is the newer one there, and a plain "incoming wins" would hand it the gist's older status back.
  * @param {Array<Object>} local - This device's log
@@ -687,7 +770,7 @@ function mergeListingLogsForPull(local, incoming) {
         if (!entry || typeof entry.id !== 'number') return true;
         offeredById.set(entry.id, entry);
         const held = heldById.get(entry.id);
-        return !held || listingRevision(held) <= listingRevision(entry);
+        return !held || syncProgress(held) <= syncProgress(entry);
     });
     // The later import stamp stands whichever copy won: it is what lets a re-imported row outlive an
     // earlier deletion once it is archived
@@ -1162,18 +1245,14 @@ class EstimatedListingAge {
     }
 
     /**
-     * Two listing logs folded into one, by id, the second winning on a clash.
-     *
-     * The second argument is the fresher view — the in-memory log, which has
-     * seen every status update this tab has — so its copy of a listing stands;
-     * listings only the first side knows about (another tab's, an import's,
-     * one written before a failed read) are kept rather than overwritten.
+     * Two listing logs folded into one, by id: the second (the log in memory) stands on a clash unless the first
+     * is further along, and listings only the first side knows about are kept. See {@link mergeHeldListings}.
      * @param {Array<Object>} base - Listings, typically as stored
      * @param {Array<Object>} fresh - Listings, typically in memory
      * @returns {Array<Object>} Merged, sorted by id
      */
     _mergeListings(base, fresh) {
-        return mergeListingLogs(base, fresh);
+        return mergeHeldListings(base, fresh);
     }
 
     /**
@@ -1198,11 +1277,11 @@ class EstimatedListingAge {
         const { ok } = await listingArchive.add(owner.charId, dropped);
         if (!this._ownsMemory(owner)) return listings;
         // A failed move keeps every row, and the rows recorded while it was out with them
-        if (!ok) return mergeListingLogs(listings, this.knownListings);
+        if (!ok) return this._mergeListings(listings, this.knownListings);
         const moved = new Set(dropped);
         // Marking a listing active mutates the row in place, so a row marked while the archive was written is
         // still the object that was archived. It is open again, and retention never lets go of an open row
-        return mergeListingLogs(listings, this.knownListings).filter(
+        return this._mergeListings(listings, this.knownListings).filter(
             (listing) => listing.status === 'active' || !moved.has(listing)
         );
     }
@@ -1314,6 +1393,29 @@ class EstimatedListingAge {
         if (!stored.some((anchor) => !held.has(anchor.id))) return;
         this.anchors = mergeAnchorPools(this.anchors, stored);
         this.rebuildEstimationPoints();
+    }
+
+    /**
+     * Read back what a sync pull stored: the anchors, and the listing log with its deletions. Every write here
+     * folds what is stored, so the pulled copies are safe meanwhile; this brings memory and the age columns up to
+     * them.
+     * @param {Record<string, Array<string>>} written - The keys the pull wrote, by store
+     * @returns {Promise<void>}
+     * @private
+     */
+    async _adoptPulled(written) {
+        const keys = written?.[LISTINGS_STORE] || [];
+        const owner = this._owner();
+        if (keys.includes(this.anchorsKey)) {
+            const probe = await storage.tryGet(this.anchorsKey, LISTINGS_STORE);
+            const value = probe?.found ? probe.value : null;
+            const pool = typeof value === 'string' ? storage.parseJSON(value, this.anchorsKey, null) : value;
+            if (Array.isArray(pool)) this._adoptAnchors(pool);
+        }
+        if (!keys.includes(this._listingsKey(owner)) && !keys.includes(this._gravesKey(owner))) return;
+        if (!this.isInitialized || !this._stillOurs(owner)) return;
+        await this.loadHistoricalData();
+        if (this._stillOurs(owner)) this._scheduleOrderBookRepaint();
     }
 
     /**
@@ -1518,12 +1620,10 @@ class EstimatedListingAge {
                         this.listingGraves
                     );
                     if (!this._ownsMemory(owner)) return false;
-                    // By ids, not length: a fold can bury one held row and add one stored row
-                    const held = new Set(this.knownListings.map((listing) => listing?.id));
-                    if (
-                        merged.length !== this.knownListings.length ||
-                        merged.some((listing) => !held.has(listing.id))
-                    ) {
+                    // By row, not length: a fold can bury one held row and add one stored row, or take a stored
+                    // copy that is further along than the one held
+                    const held = new Set(this.knownListings);
+                    if (merged.length !== this.knownListings.length || merged.some((listing) => !held.has(listing))) {
                         this.knownListings = merged;
                         this.rebuildEstimationPoints();
                     }
@@ -3064,6 +3164,9 @@ registerSyncMerge({
     // Its own pull fold: see mergeListingLogsForPull. Without it a pull in the orientation where only this
     // device moved would trim this device's log by retention, with no archive write
     pull: mergeListingLogsForPull,
+    // Every save folds the stored log and its deletions in its own transaction, the copy further along winning,
+    // and `_adoptPulled` reads both back. A restore is a rollback and still latches
+    livePullSafe: () => true,
     label: 'Market listing log',
 });
 
@@ -3077,6 +3180,8 @@ registerSyncMerge({
     store: LISTINGS_STORE,
     key: ANCHORS_KEY,
     merge: mergeAnchorPools,
+    // Writes fold, and `_adoptPulled` takes the pulled points into the pool in hand
+    livePullSafe: () => true,
     label: 'Market listing anchors',
 });
 
@@ -3092,10 +3197,13 @@ registerSyncMerge({
     // Its own pull fold, which ages only the incoming side (see mergeListingGravesForPull). Two parameters, so
     // the registry's third argument can never reach the clock
     pull: (local, incoming) => mergeListingGravesForPull(local, incoming),
+    // A pull folds again what is stored inside its own write, so a deletion recorded meanwhile stands, and memory
+    // takes the pulled ones in with the log (`_adoptPulled`)
+    livePullSafe: () => true,
     label: 'Market listing deletions',
-    // Not liveSafe: this tab's writes fold into what is stored, but a pull's own putAll landing after one could
-    // still drop a tombstone, and memory only takes a pulled one in at its next save or load
 });
+
+onSyncPullApplied((written) => estimatedListingAge._adoptPulled(written));
 
 export default estimatedListingAge;
 export {

@@ -71,7 +71,7 @@ import storage from '../core/storage.js';
 
 import { characterKey } from './character-key.js';
 import { createPersistedRecord } from './persisted-record.js';
-import { registerSyncMerge } from './sync-merge-registry.js';
+import { onSyncPullApplied, registerSyncMerge } from './sync-merge-registry.js';
 
 /** Unscoped key for the reservation ledger; the real key carries the character id */
 export const RESERVATIONS_KEY = 'inventoryReservationLedger';
@@ -491,6 +491,9 @@ registerSyncMerge({
     // Its own pull fold, which ages only the incoming side (see mergeReservationsForPull). Without one, a
     // pull where only this device moved folds through `merge` with the sides turned round
     pull: (local, incoming) => mergeReservationsForPull(local, incoming),
+    // Every write folds inside its own transaction, and the claims in memory take the pulled ones in
+    // (`adoptPulled`). A restore is a rollback and still latches
+    livePullSafe: () => true,
     label: 'Inventory reservations',
 });
 
@@ -1000,6 +1003,27 @@ function adopt(stored) {
     Object.assign(ledger, next);
     if (JSON.stringify(ownersOnly(ledger)) !== before) notifyChanged();
 }
+
+/**
+ * Take the claims and releases a sync pull stored into the ledger in memory. The newer stamp of each owner stands,
+ * so a claim made here since is kept and one released on the other device goes.
+ * @param {Record<string, Array<string>>} written - The keys the pull wrote, by store
+ * @returns {Promise<void>}
+ */
+async function adoptPulled(written) {
+    if (!(written?.[STORE] || []).includes(characterKey(RESERVATIONS_KEY))) return;
+    const askedIn = generation;
+    // A first read still running may have read the ledger from before the pull
+    if (loading) await loading;
+    if (!isCurrent(askedIn) || !record.isLoaded()) return;
+    const probe = await storage.tryGet(characterKey(RESERVATIONS_KEY), STORE);
+    if (!probe?.found || !isCurrent(askedIn)) return;
+    const stored = structuredClone(probe.value);
+    sweepExpired(stored, Date.now());
+    adopt(stored);
+}
+
+onSyncPullApplied(adoptPulled);
 
 /**
  * Record what one owner currently claims, replacing whatever it claimed before.

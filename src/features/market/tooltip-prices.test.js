@@ -61,6 +61,7 @@ vi.mock('../../core/config.js', () => ({
     default: {
         getSetting: (id) => {
             if (id === 'skillbook') return settings.skillbook ?? true;
+            if (id === 'ironCow_enabled') return false;
             if (id === 'itemTooltip_hideInEnhanceSelector') return settings.hideInEnhanceSelector;
             if (id === 'itemTooltip_loadoutMarks') return settings.loadoutMarksEnabled;
             if (id === 'itemTooltip_selfUseAlchemy') return settings.selfUseAlchemy;
@@ -4115,6 +4116,30 @@ describe('ability book status at the maximum level', () => {
         expect(el.querySelector('.mwi-ability-status')?.textContent).toContain('In loadouts: Boss');
         // What the level already reached would cost from nothing, as on a book not yet maxed
         expect(el.querySelector('.mwi-ability-status')?.textContent).toContain('Fresh to Lv 2');
+    });
+});
+
+describe('the books to the next ability level', () => {
+    afterEach(() => {
+        vi.restoreAllMocks();
+    });
+
+    test.each([
+        ['rounds up to whole books', 1000, 500, 'XP to Next: 12,487 (25 books)'],
+        ['one book', 13100, 500, 'XP to Next: 387 (1 book)'],
+        ['a book whose XP is not known', 1000, undefined, 'XP to Next: 12,487'],
+    ])('%s', async (_name, experience, experienceGain, line) => {
+        const { default: dataManager } = await import('../../core/data-manager.js');
+        vi.spyOn(dataManager, 'getInitClientData').mockReturnValue({
+            abilityDetailMap: { '/abilities/berserk': { name: 'Berserk' } },
+            itemDetailMap: { '/items/berserk': { name: 'Berserk', abilityBookDetail: { experienceGain } } },
+            levelExperienceTable: [0, 0, 13487],
+        });
+        characterState.data = { characterAbilities: [{ abilityHrid: '/abilities/berserk', level: 1, experience }] };
+        const el = itemTooltip('Berserk');
+        tooltipPrices.injectAbilityStatusDisplay(el, tooltipPrices.getAbilityStatus('/items/berserk'), false);
+        const lines = [...el.querySelectorAll('.mwi-ability-status div')].map((div) => div.textContent);
+        expect(lines).toContain(line);
     });
 });
 

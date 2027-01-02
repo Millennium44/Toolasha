@@ -272,7 +272,9 @@ function rowsToCut(rows, cap, elsewhere = []) {
     if (standIns === rows || unitsOf(standIns) >= cap) return standIns;
     if (elsewhere.length > 0 && unitsOf(standInsOf([...rows, ...elsewhere])) >= cap) return null;
     const originals = new Set(rows.filter((row) => !row.trimmed).map((row) => row.t));
-    return rows.filter((row) => !row.trimmed || !originals.has(row.t));
+    // With no original left, two trims of one fill are still one fill: counted twice, they cut real rows after them
+    const highest = new Set(standIns);
+    return rows.filter((row) => !row.trimmed || (!originals.has(row.t) && highest.has(row)));
 }
 
 /**

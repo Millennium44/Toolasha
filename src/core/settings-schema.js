@@ -25,7 +25,7 @@ export const settingsGroups = {
                 type: 'checkbox',
                 default: false,
                 hidden: true,
-                help: 'Disable all market and profit features for a no-marketplace playthrough.',
+                help: 'Turns off marketplace tools, buy buttons and pricing modes for a no-marketplace playthrough. Net worth, item values, profit figures and tooltips keep your settings.',
             },
         },
     },
@@ -1176,7 +1176,7 @@ export const settingsGroups = {
                 label: 'Loot Log Statistics',
                 type: 'checkbox',
                 default: true,
-                help: 'Display total value, average time, profit per hour and per day, and daily output in loot logs',
+                help: 'Display total value, average time, profit per hour and per day, daily output, and XP earned in loot logs',
             },
             lootLogProfitPrices: {
                 id: 'lootLogProfitPrices',
@@ -2054,7 +2054,7 @@ export const settingsGroups = {
                 id: 'enhancementTracker_showOnlyOnEnhancingScreen',
                 label: 'Show tracker only on Enhancing screen',
                 type: 'checkbox',
-                default: false,
+                default: true,
                 help: 'Hide tracker when not on the Enhancing screen',
                 requires: 'enhancementTracker',
             },
@@ -2974,10 +2974,9 @@ export const settingsGroups = {
                     { value: 'craft', label: 'What it costs you to craft one' },
                 ],
                 help:
-                    'How a dungeon key is valued wherever it is priced. Ask and Bid use that market price. "What it ' +
-                    'costs you to craft one" uses your crafting cost, or market price if you cannot craft it or a ' +
-                    'material is unpriced. "Same as the profit calculation pricing mode" follows its buy side and ' +
-                    'patient tick.',
+                    'How a dungeon key is priced; Iron Cows always use crafting cost. Ask and Bid use that market price. ' +
+                    '"What it costs you to craft one" falls back to market price if you cannot craft it or a material ' +
+                    'is unpriced. The profit pricing option follows its buy side and patient tick.',
             },
             profitCalc_liquidityCap: {
                 id: 'profitCalc_liquidityCap',
@@ -2988,7 +2987,19 @@ export const settingsGroups = {
                 help:
                     'Bounds profit/hr figures (alchemy Best Items and Lookup, marketplace sort, item tooltips, action ' +
                     'bar, pinned actions, all-zones combat) by how fast outputs (in Alchemy, inputs too) trade; capped ' +
-                    'figures are marked. Needs Market price history data. Never on Iron Cow. Off shows raw rates.',
+                    'figures are marked. Needs price history. Never on Iron Cow. V on a tooltip cycles it.',
+            },
+            profitCalc_liquidityCapBuying: {
+                id: 'profitCalc_liquidityCapBuying',
+                needsPrices: true,
+                requires: 'profitCalc_liquidityCap',
+                label: 'Profit: Also cap rates by what you can buy',
+                type: 'checkbox',
+                default: true,
+                help:
+                    'Holds a rate to how fast its inputs, catalyst and teas can be bought (marked buy-capped, shop ' +
+                    'top-ups included). Off leaves the selling cap only. Press V on an item tooltip with a profit line ' +
+                    'to cycle: both, selling only, off.',
             },
             profitCalc_liquidityShare: {
                 id: 'profitCalc_liquidityShare',

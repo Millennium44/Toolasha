@@ -30,7 +30,7 @@ import dataManager from '../../core/data-manager.js';
 import { resolveItemPrice } from '../../utils/profit-helpers.js';
 import { getItemPrices } from '../../utils/market-data.js';
 import { getCustomPrice } from '../settings/custom-price-overrides.js';
-import { isIronCowCharacter } from '../../utils/ironcow-valuation.js';
+import { cannotBuy } from '../../utils/ironcow-valuation.js';
 import { reservedElsewhere } from '../../utils/inventory-reservations.js';
 import { maxEnhancementLevel } from '../../utils/game-maximums.js';
 import {
@@ -288,8 +288,8 @@ export function buildMoves({
     const items = gameData?.itemDetailMap || {};
     const bag = isSelf ? (inventory ?? dataManager.getInventory?.() ?? []) : [];
     const claims = buildOtherLoadoutClaims(otherLoadouts);
-    // An Iron Cow has no market to buy from, and `getItemPrices` answers it with a valuation, not a listing
-    const canBuy = mode === 'budget' && budget > 0 && !(isSelf && isIronCowCharacter());
+    // An Iron Cow (or Iron Cow Mode) has no market to buy from, and `getItemPrices` answers it with a valuation, not a listing
+    const canBuy = mode === 'budget' && budget > 0 && !(isSelf && cannotBuy());
     const listedLevelCap = maxEnhancementLevel(gameData);
     const inBag = bag.filter(
         (item) => item?.itemLocationHrid !== MARKETPLACE_LOCATION && (item?.count == null || item.count > 0)

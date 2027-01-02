@@ -757,6 +757,21 @@ describe('the sync fold no longer drops a row this device has not archived', () 
         expect(ids(registration.merge(gist, local, { forUpload: true }))).toEqual([RECENT.id]);
     });
 
+    test.each([
+        ['a higher final count', { filledQuantity: 12 }, { filledQuantity: 4 }, { filledQuantity: 12 }],
+        ['a settled copy and an open one', {}, { status: 'active', filledQuantity: 2 }, { status: 'filled' }],
+        ['equal progress, other fields apart', { price: 7 }, { price: 9 }, {}],
+        ['an import stamp on the other copy', {}, { filledQuantity: 2, importedAt: 5 }, { importedAt: 5 }],
+    ])('an upload gives one answer whichever side is this device: %s', (_name, one, two, expected) => {
+        const registration = mergeForKey('marketListings', LOG_KEY);
+        const row = { ...RECENT, status: 'filled', orderQuantity: 12, filledQuantity: 4 };
+        const fold = (a, b) => registration.merge(stored([a]), stored([b]), { forUpload: true });
+
+        const merged = fold({ ...row, ...one }, { ...row, ...two });
+        expect(fold({ ...row, ...two }, { ...row, ...one })).toEqual(merged);
+        expect(merged).toMatchObject([expected]);
+    });
+
     test('an old but active row is carried both ways', () => {
         const active = { ...SAMPLE[3], status: 'active' };
         expect(ids(mergeListingLogsForSync([active, RECENT], [RECENT], { forUpload: true }))).toEqual([

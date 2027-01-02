@@ -70,6 +70,8 @@ vi.mock('../../core/data-manager.js', () => ({
         getActionDrinkSlots: () => game.drinks,
         getEquipment: () => game.equipment,
         getItemDetails: (hrid) => game.details[hrid],
+        getActionDetails: (hrid) => game.actions[hrid],
+        getCurrentActions: () => [],
         getLearnedAbilities: () => game.abilities,
         getHouseRooms: () => game.houseRooms,
         // The picker builds its list from the whole item map, which is the same
@@ -218,7 +220,10 @@ vi.mock('../../utils/market-data.js', () => ({
 }));
 // The real one resolves a loadout and parses teas; what this file cares about
 // is that the saving reaches the recipe, whatever produced it
-vi.mock('../../utils/material-calculator.js', () => ({ calculateArtisanBonus: () => game.artisan }));
+vi.mock('../../utils/material-calculator.js', async (importOriginal) => ({
+    ...(await importOriginal()),
+    calculateArtisanBonus: () => game.artisan,
+}));
 
 // The card resolves its bench through the shared resolver now, rather than reaching for
 // `getAutoDetectedParams` itself. This suite is about the card's arithmetic and its rendering,
@@ -269,7 +274,6 @@ const {
     setRoutePin,
     setLadder,
     routePin,
-    cycleRoutePin,
     resetEquipmentSavings,
     setLocked,
     watchAbility,
@@ -316,7 +320,7 @@ beforeEach(() => {
             isTradable: true,
             equipmentDetail: { type: '/equipment_types/main_hand' },
         },
-        '/items/shard': { name: 'Shard' },
+        '/items/shard': { name: 'Shard', isTradable: true },
         '/items/cheese_sword': { name: 'Cheese Sword', equipmentDetail: { type: '/equipment_types/main_hand' } },
         '/items/holy_sword': { name: 'Holy Sword', equipmentDetail: { type: '/equipment_types/main_hand' } },
         '/items/rough_boots': { name: 'Rough Boots', equipmentDetail: { type: '/equipment_types/feet' } },
@@ -1036,7 +1040,7 @@ describe('Equipment Watch picker artwork and search', () => {
         option.querySelector('use').dispatchEvent(new MouseEvent('click', { bubbles: true }));
         expect(text()).toContain('Lowest Ask:');
         expect(equipmentSavingsPanel.panel.querySelector('[data-pick-add]').disabled).toBe(false);
-        expect(document.activeElement).toBe(equipmentSavingsPanel.panel.querySelector('[data-pick-item]'));
+        expect(document.activeElement).toBe(equipmentSavingsPanel.panel.querySelector('[data-pick-level="0"]'));
         sprite.remove();
     });
 
@@ -1046,7 +1050,11 @@ describe('Equipment Watch picker artwork and search', () => {
         search.value = 'holy';
         search.dispatchEvent(new Event('input'));
         search.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+        equipmentSavingsPanel.panel
+            .querySelector('[data-pick-item]')
+            .dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
         equipmentSavingsPanel.panel.querySelector('[data-pick-level="5"]').click();
+        equipmentSavingsPanel.panel.querySelector('[data-pick-change]').click();
         search = equipmentSavingsPanel.panel.querySelector('[data-pick-search]');
         expect(search.value).toBe('holy');
         const options = equipmentSavingsPanel.panel.querySelectorAll('[role="option"]');
@@ -1060,6 +1068,7 @@ describe('Equipment Watch picker artwork and search', () => {
     test('unknown search does not discard the selection, its cost or enhancement', () => {
         openPicker().querySelector('[data-item-hrid="/items/holy_sword"]').click();
         equipmentSavingsPanel.panel.querySelector('[data-pick-level="5"]').click();
+        equipmentSavingsPanel.panel.querySelector('[data-pick-change]').click();
         const search = equipmentSavingsPanel.panel.querySelector('[data-pick-search]');
         search.value = 'nothing matches this';
         search.dispatchEvent(new Event('input'));
@@ -1079,6 +1088,7 @@ describe('Equipment Watch picker artwork and search', () => {
         openPicker().querySelector('[data-item-hrid="/items/unpriced_sword"]').click();
         expect(text()).toContain('Nobody is selling this one, and it cannot be reached at the anvil either.');
         expect(equipmentSavingsPanel.panel.querySelector('[data-pick-add]').disabled).toBe(false);
+        equipmentSavingsPanel.panel.querySelector('[data-pick-change]').click();
         equipmentSavingsPanel.panel.querySelector('[data-item-hrid=""]').click();
         expect(equipmentSavingsPanel.panel.querySelector('[data-pick-add]').disabled).toBe(true);
         expect(equipmentSavingsPanel.panel.querySelector('[aria-selected="true"]').dataset.itemHrid).toBe('');
@@ -1521,7 +1531,7 @@ describe('crafting rather than buying', () => {
         toggleCrafting('/items/refined_spear');
         equipmentSavingsPanel.show();
 
-        expect(text()).toContain('Missing Mats Marketplace');
+        expect(text()).toContain('Next: buy Shard');
     });
 
     test('an unpriced ingredient leaves the craft unpriced rather than cheap', () => {
@@ -2944,8 +2954,8 @@ describe('the marketplace a watched enhancement opens', () => {
     });
 
     const clickMissingMats = () => {
-        const button = Array.from(equipmentSavingsPanel.panel.querySelectorAll('button')).find(
-            (element) => element.textContent === 'Missing Mats Marketplace'
+        const button = Array.from(equipmentSavingsPanel.panel.querySelectorAll('button')).find((element) =>
+            /^(Missing Mats Marketplace|Next: buy )/.test(element.textContent)
         );
         expect(button).toBeTruthy();
         button.click();
@@ -3172,8 +3182,8 @@ describe('a retaining craft compares both base routes by real cost', () => {
     test('the selected base level reaches the Missing Mats marketplace', async () => {
         equipmentSavingsPanel.show();
         expect(text()).not.toContain(FAILED);
-        const button = Array.from(equipmentSavingsPanel.panel.querySelectorAll('button')).find(
-            (element) => element.textContent === 'Missing Mats Marketplace'
+        const button = Array.from(equipmentSavingsPanel.panel.querySelectorAll('button')).find((element) =>
+            /^(Missing Mats Marketplace|Next: buy )/.test(element.textContent)
         );
         expect(button).toBeTruthy();
         button.click();
@@ -4175,22 +4185,19 @@ describe("the Philosopher's Mirror build as a route", () => {
 
             equipmentSavingsPanel.show();
             expect(equipmentSavingsPanel.panel.querySelector('[data-route-note]')).toBeTruthy();
-            expect(equipmentSavingsPanel.panel.querySelector('[data-target-route]').textContent).toBe('Pinned: Craft');
+            expect(equipmentSavingsPanel.panel.querySelector('[data-target-route]').textContent).toBe('Locked: Craft');
             expect(text()).not.toContain(FAILED);
         });
 
-        test('the chip steps through Auto and the listed routes', () => {
+        test('the chip locks the route in force and goes back to Auto', () => {
             addRefine();
             watchTarget(REFINED, 13);
-            const offered = only().routes.map((route) => route.id);
-            expect(offered).toEqual(['buy', 'craft', 'mirror']);
+            equipmentSavingsPanel.show();
+            const chip = () => equipmentSavingsPanel.panel.querySelector('[data-target-route]');
 
-            cycleRoutePin(REFINED, 13, offered);
-            expect(routePin(REFINED, 13)).toBe('buy');
-            cycleRoutePin(REFINED, 13, offered);
-            cycleRoutePin(REFINED, 13, offered);
+            chip().click();
             expect(routePin(REFINED, 13)).toBe('mirror');
-            cycleRoutePin(REFINED, 13, offered);
+            chip().click();
             expect(routePin(REFINED, 13)).toBeNull();
         });
 
@@ -4272,8 +4279,8 @@ describe("the Philosopher's Mirror build as a route", () => {
             setRoutePin(REFINED, 13, 'craft');
             equipmentSavingsPanel.show();
 
-            const button = Array.from(equipmentSavingsPanel.panel.querySelectorAll('button')).find(
-                (element) => element.textContent === 'Missing Mats Marketplace'
+            const button = Array.from(equipmentSavingsPanel.panel.querySelectorAll('button')).find((element) =>
+                /^(Missing Mats Marketplace|Next: buy )/.test(element.textContent)
             );
             button.click();
             await Promise.resolve();
@@ -4353,7 +4360,7 @@ describe("the Philosopher's Mirror build as a route", () => {
 
             equipmentSavingsPanel.show();
             const chip = () => equipmentSavingsPanel.panel.querySelector('[data-target-route]');
-            expect(chip().textContent).toBe('Pinned: Craft');
+            expect(chip().textContent).toBe('Locked: Craft');
             chip().click();
             expect(routePin(PLAIN, 1)).toBeNull();
             expect(chip().textContent).toBe('Auto: Buy');
@@ -5026,5 +5033,71 @@ describe('a refused Watch keeps the form', () => {
         } finally {
             game.unreadable = false;
         }
+    });
+});
+
+describe('Equipment Watch picker, collapsed once picked', () => {
+    const find = (selector) => equipmentSavingsPanel.panel.querySelector(selector);
+    const press = (node, key) =>
+        node.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+    const type = (value) => {
+        const search = find('[data-pick-search]');
+        search.value = value;
+        search.dispatchEvent(new Event('input'));
+        return search;
+    };
+
+    test('a click closes the list, the picked row reopens it and Escape keeps the pick', () => {
+        openPicker().querySelector('[data-item-hrid="/items/holy_sword"]').click();
+        expect(find('[data-pick-item]')).toBeNull();
+        expect(find('[data-pick-search]')).toBeNull();
+        expect(find('[data-pick-change]').textContent).toContain('Holy Sword');
+        expect(document.activeElement).toBe(find('[data-pick-level="0"]'));
+        find('[data-pick-level="5"]').click();
+
+        find('[data-pick-change]').click();
+        expect(document.activeElement).toBe(find('[data-pick-search]'));
+        press(find('[data-pick-search]'), 'ArrowDown');
+        press(find('[data-pick-item]'), 'ArrowDown');
+        expect(find('[data-pick-item]')).not.toBeNull();
+        press(find('[data-pick-item]'), 'Escape');
+        expect(find('[data-pick-item]')).toBeNull();
+        expect(document.activeElement).toBe(find('[data-pick-change]'));
+        expect(find('[data-pick-change]').textContent).toContain('Holy Sword');
+
+        find('[data-pick-change]').click();
+        press(find('[data-pick-search]'), 'Escape');
+        expect(find('[data-pick-item]')).toBeNull();
+
+        find('[data-pick-add]').click();
+        expect(watchedTargets()[0]).toMatchObject({ itemHrid: '/items/holy_sword', enhancementLevel: 5 });
+    });
+
+    test('a redraw keeps the reopened list, its search, highlight, scroll and focus; another slot starts clean', () => {
+        const game = vi.fn();
+        document.addEventListener('keydown', game);
+        openPicker().querySelector('[data-item-hrid="/items/holy_sword"]').click();
+        press(find('[data-pick-level="0"]'), 'w');
+        find('[data-pick-change]').click();
+        type('sword');
+        press(find('[data-pick-search]'), 'ArrowDown');
+        press(find('[data-pick-item]'), 'Home');
+        find('[data-pick-item]').scrollTop = 40;
+        const highlighted = find('[data-pick-item]').getAttribute('aria-activedescendant');
+
+        equipmentSavingsPanel.render();
+
+        expect(find('[data-pick-search]').value).toBe('sword');
+        expect(find('[data-pick-item]').getAttribute('aria-activedescendant')).toBe(highlighted);
+        expect(find('[data-pick-item]').scrollTop).toBe(40);
+        expect(document.activeElement).toBe(find('[data-pick-item]'));
+        expect(game).not.toHaveBeenCalled();
+        document.removeEventListener('keydown', game);
+
+        find('[data-watch-slot="feet"]').click();
+        expect(find('[data-pick-change]')).toBeNull();
+        expect(find('[data-pick-search]').value).toBe('');
+        expect(find('[data-pick-add]').disabled).toBe(true);
+        expect(find('[data-pick-level="3"]').disabled).toBe(true);
     });
 });

@@ -85,7 +85,7 @@ export function boundAlchemyHour({
     if (supply?.lastHour) {
         supply = null;
         unknown = volumeUnknown(itemHrid, level);
-    } else if (!supply && used > 0 && supplyOf && volumeUnknown(itemHrid, level)) {
+    } else if (!supply && used > 0 && liquidityCapEnabled('buying') && supplyOf && volumeUnknown(itemHrid, level)) {
         const stock = held === undefined ? effectiveInventory(itemHrid, level) : held;
         unknown = !heldCoversBuy({ unitsPerHour: used, held: stock });
     }

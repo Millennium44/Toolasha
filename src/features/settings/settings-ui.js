@@ -16,7 +16,7 @@ import { parseShorthandAmount } from '../../utils/number-parser.js';
 import { createMutationWatcher } from '../../utils/dom-observer-helpers.js';
 import { createTimerRegistry } from '../../utils/timer-registry.js';
 import { PANEL_Z_CAP } from '../../utils/panel-z-index.js';
-import { isIronCowCharacter } from '../../utils/ironcow-valuation.js';
+import { IRONCOW_VALUATION_SETTING, isIronCowCharacter } from '../../utils/ironcow-valuation.js';
 import {
     PRICING_MODE_SETTING,
     PRICING_SELECT_BACKGROUND,
@@ -1914,17 +1914,24 @@ class SettingsUI {
             this.applyDisabledByState();
         };
 
+        let turnedOn = false;
         try {
             // The mode sets its own switch, once the player's settings are safely stored or in hand
             if (ironCowMode.isEnabled()) {
                 if ((await ironCowMode.disable({ onOff: repaint })) === false) this._ironCowLeftOn();
-            } else if ((await ironCowMode.enable()) === false) {
-                alert(
-                    'Iron Cow mode was not turned on: your current settings could not be read or saved, so they ' +
-                        'could not be put back later. Nothing was changed. Reload the page and try again.'
-                );
+            } else {
+                const result = await ironCowMode.enable();
+                turnedOn = result === true;
+                if (result === false) {
+                    alert(
+                        'Iron Cow mode was not turned on: your current settings could not be read or saved, so they ' +
+                            'could not be put back later. Nothing was changed. Reload the page and try again.'
+                    );
+                }
             }
             repaint();
+            // A leftover snapshot gives released settings back on turn-on
+            if (turnedOn) this._syncPanelToIronCow(ironCowMode.givenBackOnEnable);
         } catch (error) {
             console.error('[SettingsUI] Toggling a mode failed:', error);
         } finally {
@@ -1932,6 +1939,47 @@ class SettingsUI {
             this._paintModeChip(chip, ironCowMode.isEnabled(), mode);
             this._refreshModeChips();
         }
+        // After the toggle is done with, so closing the question leaves the mode on
+        if (turnedOn && isIronCowCharacter()) await this._askIronCowValuation();
+    }
+
+    /**
+     * Ask a real Iron Cow, who has just turned the mode on by hand, how items should be valued. Dismissing it, or
+     * switching character, changes nothing.
+     */
+    async _askIronCowValuation() {
+        const id = IRONCOW_VALUATION_SETTING;
+        const who = dataManager.getCurrentCharacterId();
+        const current = this.config.getSettingValue(id, 'market');
+        const leaving = new AbortController();
+        const close = () => leaving.abort();
+        dataManager.on('character_switching', close);
+        let value;
+        try {
+            value = await askChoice({
+                title: 'Iron Cow: how should items be valued?',
+                message: 'You can change this later in the "Iron Cow: value items at" setting.',
+                choices: [
+                    ['market', 'Market price: good for tracking net worth'],
+                    ['vendor', 'Vendor price'],
+                    ['best', 'Better of vendor price and coinify'],
+                ].map(([choice, label]) => ({
+                    value: choice,
+                    label,
+                    tone: choice === current ? 'primary' : undefined,
+                })),
+                focus: current,
+                signal: leaving.signal,
+            });
+        } finally {
+            dataManager.off('character_switching', close);
+        }
+        if (!value || value === current || dataManager.getCurrentCharacterId() !== who) return;
+
+        this.config.setSettingValue(id, value, ...this._typedMark(id));
+        if (this.currentSettings[id]) this.currentSettings[id].value = value;
+        const select = document.getElementById(id);
+        if (select) select.value = value;
     }
 
     /**
@@ -2214,8 +2262,8 @@ class SettingsUI {
      */
     async _reconcileIronCow() {
         try {
-            await ironCowMode.reconcile();
-            this._syncPanelToIronCow();
+            const restored = await ironCowMode.reconcile();
+            this._syncPanelToIronCow(restored);
         } catch (error) {
             console.error('[SettingsUI] Iron Cow reconcile failed:', error);
         }
@@ -2224,10 +2272,11 @@ class SettingsUI {
     /**
      * Copy the Iron Cow-managed settings from config into the panel's working copy and any open
      * inputs, and re-run the disabled-by state.
+     * @param {string[]} [restored] - Settings the mode gave back, to copy along with the locked ones
      */
-    _syncPanelToIronCow() {
-        this._overlayIronCowValues();
-        this._syncIronCowSettingInputs();
+    _syncPanelToIronCow(restored = []) {
+        this._overlayIronCowValues(restored);
+        this._syncIronCowSettingInputs(restored);
         this.applyDisabledByState();
     }
 
@@ -2246,9 +2295,10 @@ class SettingsUI {
 
     /**
      * Copy the runtime value of every Iron Cow-managed setting into the panel's working copy.
+     * @param {string[]} [also] - Further setting ids to copy
      */
-    _overlayIronCowValues() {
-        for (const id of IRON_COW_SETTINGS) {
+    _overlayIronCowValues(also = []) {
+        for (const id of [...IRON_COW_SETTINGS, ...also]) {
             const entry = config.settingsMap[id];
             const own = this.currentSettings?.[id];
             if (!entry || !own) continue;
@@ -5542,9 +5592,10 @@ class SettingsUI {
     /**
      * Sync all Iron Cow-locked setting DOM inputs to match their current config values.
      * Called after enabling or disabling Iron Cow so the UI reflects forced values.
+     * @param {string[]} [also] - Further setting ids to sync
      */
-    _syncIronCowSettingInputs() {
-        for (const id of IRON_COW_SETTINGS) {
+    _syncIronCowSettingInputs(also = []) {
+        for (const id of [...IRON_COW_SETTINGS, ...also]) {
             const entry = config.settingsMap[id];
             if (!entry) continue;
             const input = document.getElementById(id);

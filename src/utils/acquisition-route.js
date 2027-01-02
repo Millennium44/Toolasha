@@ -55,6 +55,31 @@ export function priceAcquisitionRoute(route, { copies = [], sellIds = [], keep =
     };
 }
 
+/** What a bought copy is counted above a held one's sale by, so that a tie keeps the held copy */
+const HELD_TIE = 0.01;
+
+/**
+ * What a bought copy is counted at on top of its price, against a copy of that level or lower the player holds: it
+ * is never counted as cheaper than what the held one sells for. For comparing only; the price to pay stays
+ * the market's.
+ * @param {number|null|undefined} sale - After-tax sale of the held copy; none or 0 leaves the price as it is
+ * @param {number} price - The bought copy's market price
+ * @returns {number}
+ */
+export function heldCopyPremium(sale, price) {
+    return sale > 0 && price <= sale ? sale - price + HELD_TIE : 0;
+}
+
+/**
+ * The figure a route is weighed on: its real cost, or `counted` where a rule weighs it above that. Only choosing
+ * between routes reads it; what is shown stays `real`.
+ * @param {{real: number|null, counted?: number}} route
+ * @returns {number|null}
+ */
+export function countedCost(route) {
+    return route.counted ?? route.real;
+}
+
 /**
  * Select a route without throwing away its cash, real cost, copy IDs or bill.
  * A pin may show a known cash bill with unknown real cost or blocked eligibility.
@@ -82,7 +107,8 @@ export function selectAcquisitionRoute(
     if (!chosen) {
         for (const id of eligible) {
             for (const route of routes) {
-                if (route.id === id && usable(route) && (!chosen || route.real < chosen.real)) chosen = route;
+                if (route.id === id && usable(route) && (!chosen || countedCost(route) < countedCost(chosen)))
+                    chosen = route;
             }
         }
     }
@@ -105,7 +131,7 @@ export function chooseCraftAcquisition(options, requireAvailable = false) {
     const priced = candidates.filter((option) => Number.isFinite(option.real));
     const cashKnown = candidates.filter((option) => Number.isFinite(option.cash));
     return priced.length
-        ? priced.reduce((best, option) => (option.real < best.real ? option : best))
+        ? priced.reduce((best, option) => (countedCost(option) < countedCost(best) ? option : best))
         : cashKnown.length
           ? cashKnown.reduce((best, option) => (option.cash < best.cash ? option : best))
           : candidates[0];

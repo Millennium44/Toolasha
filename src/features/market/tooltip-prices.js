@@ -63,7 +63,7 @@ import { getProductionCostDetailed } from '../../utils/enhancement-pricing.js';
 import { applyLoadoutLevelToGameLines } from '../../utils/loadout-tooltip-rewrite.js';
 import { getAlchemyOutputShopValue } from '../../utils/alchemy-shop-value.js';
 import { patientTickPrice } from '../../utils/patient-tick.js';
-import { isIronCowCharacter } from '../../utils/ironcow-valuation.js';
+import { cannotBuy, isIronCowCharacter } from '../../utils/ironcow-valuation.js';
 import { currentPricingSideChoice } from '../../utils/pricing-side-select.js';
 import { explainAbilityCost } from '../../utils/ability-cost-calculator.js';
 import { resolveItemPrice, calculatePriceAfterTax, calculateValueAfterTax } from '../../utils/profit-helpers.js';
@@ -116,6 +116,12 @@ import selfUseWanted, {
     installKeepToggle,
     uninstallKeepToggle,
 } from './self-use-wanted.js';
+import {
+    addVolumeCapChip,
+    installVolumeCapKey,
+    uninstallVolumeCapKey,
+    volumeCapMode,
+} from '../../utils/volume-cap-key.js';
 import {
     liveAlternatives,
     settleAlternatives,
@@ -1121,6 +1127,8 @@ class TooltipPrices {
         // The "Keep for self-use" chip, clickable and K-pressable. Inert while no chip is on
         // screen, and K does nothing while the chip setting is off.
         installKeepToggle(() => !!config.getSetting(KEEP_CHIP_SETTING));
+        // The volume cap chip, clickable and V-pressable
+        installVolumeCapKey((element) => this.handleTooltip(element));
         // Turned off with a tooltip open: the chip already drawn goes too, since a tooltip
         // already processed for its item is not redrawn on its own
         this.unwatchKeepChipSetting?.();
@@ -1329,7 +1337,7 @@ class TooltipPrices {
         // that switching to a different item — or a different enhancement level of the same
         // item — clears stale injected content and re-processes.
         // The scrolls the tiles assume and the sell-tax toggle are part of the key: the profit figures differ with them
-        const scrollSignature = `${tooltipScrollSignature(info.itemHrid)}|tax:${config.getSetting('profitCalc_excludeSellTax') ? 'off' : 'on'}`;
+        const scrollSignature = `${tooltipScrollSignature(info.itemHrid)}|tax:${config.getSetting('profitCalc_excludeSellTax') ? 'off' : 'on'}|${volumeCapMode()}`;
         if (
             tooltipElement.dataset.pricesProcessedItem === itemName &&
             (tooltipElement.dataset.pricesProcessedScrolls ?? '') === scrollSignature
@@ -1340,6 +1348,10 @@ class TooltipPrices {
         // Item changed (or first visit) — remove any previously injected elements so
         // stale data from the previous item doesn't bleed through.
         if (tooltipElement.dataset.pricesProcessedItem) {
+            // Kept through a redraw of the same item, so V still finds it while the sections are out
+            if (tooltipElement.dataset.pricesProcessedItem !== itemName) {
+                tooltipElement.querySelector('.mwi-volume-cap-chip')?.remove();
+            }
             // A collection tooltip's sections are drawn into its own content block, the rest (and the enhancement
             // sections of any tooltip) into the item text block: both are cleared
             const blocks = [
@@ -1454,7 +1466,9 @@ class TooltipPrices {
 
         // The pointer may move to another item while an await below is pending: a reused popper is then
         // reprocessed for that item, and this pass must not draw its figures into the new item's tooltip
-        const isStale = () => tooltipElement.dataset.pricesProcessedItem !== itemName;
+        const isStale = () =>
+            tooltipElement.dataset.pricesProcessedItem !== itemName ||
+            tooltipElement.dataset.pricesProcessedScrolls !== scrollSignature;
 
         // Get market price for the specific enhancement level (0 for base items, 1-20 for enhanced)
         const price = getItemPrices(itemHrid, enhancementLevel);
@@ -1600,6 +1614,7 @@ class TooltipPrices {
         }
 
         if (showKeepChip) await this.injectKeepChip(tooltipElement, itemHrid, itemName);
+        if (!isStale()) addVolumeCapChip(tooltipElement);
 
         // Fix tooltip overflow (ensure it stays in viewport)
         dom.fixTooltipOverflow(tooltipElement, { forceTop: config.getSetting('itemTooltip_pinTop') });
@@ -2471,7 +2486,7 @@ class TooltipPrices {
             }
         }
 
-        if (config.getSetting('itemTooltip_ownUseCompare')) {
+        if (config.getSetting('itemTooltip_ownUseCompare') && !cannotBuy()) {
             // The producing action, for the multi-output gate; a lookup that
             // cannot run (no game data yet) skips the gate rather than the line
             const ownUseAction = dataManager.getActionDetails?.(profitData.actionHrid) ?? null;
@@ -2581,7 +2596,7 @@ class TooltipPrices {
         const ask = resolveItemPrice(upgradeHrid, { mode: 'ask', side: 'buy' });
         const bid = resolveItemPrice(upgradeHrid, { mode: 'bid', side: 'buy' });
         const row = {
-            itemName: `Buy ${upgradeDetails.name}`,
+            itemName: cannotBuy() ? upgradeDetails.name : `Buy ${upgradeDetails.name}`,
             amount: 1,
             askPrice: quotedPrice(ask),
             bidPrice: quotedPrice(bid),
@@ -2761,7 +2776,7 @@ class TooltipPrices {
                     // Nothing to buy it at and nothing to craft it from: unpriced, not free
                     return {
                         ...material,
-                        itemName: `Buy ${material.itemName}`,
+                        itemName: cannotBuy() ? material.itemName : `Buy ${material.itemName}`,
                         askPrice,
                         bidPrice,
                         askUnpriced: !(askPrice > 0),
@@ -4312,6 +4327,7 @@ class TooltipPrices {
             level: currentLevel,
             xp: currentXp,
             xpToNext,
+            booksToNext: xpPerBook > 0 ? Math.ceil(xpToNext / xpPerBook) : null,
             percentToNext,
             abilityName: abilityDetails.name,
             loadouts,
@@ -4379,7 +4395,9 @@ class TooltipPrices {
                 html += `<div style="color: ${config.COLOR_TOOLTIP_INFO};">Max Level Reached</div>`;
             } else if (abilityStatus.percentToNext !== undefined) {
                 html += `<div>Progress: ${formatPercentage(abilityStatus.percentToNext)}</div>`;
-                html += `<div style="opacity: 0.7;">XP to Next: ${numberFormatter(abilityStatus.xpToNext)}</div>`;
+                const books = abilityStatus.booksToNext;
+                const booksNote = books > 0 ? ` (${numberFormatter(books)} ${books === 1 ? 'book' : 'books'})` : '';
+                html += `<div style="opacity: 0.7;">XP to Next: ${numberFormatter(abilityStatus.xpToNext)}${booksNote}</div>`;
             }
 
             html += heldLine;
@@ -4606,6 +4624,7 @@ class TooltipPrices {
 
             uninstallEnhancementSourceToggle();
             uninstallKeepToggle();
+            uninstallVolumeCapKey();
             this.unwatchKeepChipSetting?.();
             this.unwatchKeepChipSetting = null;
             this.unwatchMarkMeaning?.();

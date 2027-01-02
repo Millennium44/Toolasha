@@ -75,7 +75,9 @@ vi.mock('../../core/data-manager.js', () => ({
         },
     },
 }));
-vi.mock('../../core/config.js', () => ({ default: { Z_FLOATING_PANEL: 1100 } }));
+vi.mock('../../core/config.js', () => ({
+    default: { Z_FLOATING_PANEL: 1100, getSetting: (key) => key === 'ironCow_enabled' && game.ironCowMode === true },
+}));
 const openFlag = vi.hoisted(() => vi.fn());
 
 vi.mock('../../utils/panel-geometry.js', () => ({
@@ -148,6 +150,7 @@ beforeEach(() => {
     game.testerOn = false;
     game.shopCosts = {};
     game.gameMode = 'standard';
+    game.ironCowMode = false;
     shop.opened = 0;
     shop.filtered = [];
     shop.armed = [];
@@ -830,7 +833,7 @@ describe('the Tester shop as the buy side', () => {
             expect(market.opened).toEqual([]);
         });
 
-        test('a book the shop does not sell keeps its valuation and the marketplace link', async () => {
+        test('a book the shop does not sell keeps its valuation and has no click', async () => {
             game.gameMode = 'legacy_ironcow';
             game.testerOn = true;
             game.shopCosts = { '/items/poke': 9_000_000 };
@@ -840,10 +843,8 @@ describe('the Tester shop as the buy side', () => {
                 bookPrice: 4000,
                 shopPriced: false,
             });
-            bookIcon('/abilities/smack').dispatchEvent(new Event('click', { bubbles: true }));
-            await settle();
+            expect(bookIcon('/abilities/smack')).toBeUndefined();
             expect(shop.opened).toBe(0);
-            expect(market.opened).toEqual(['/items/smack']);
         });
 
         test('with the Tester shop setting off nothing changes', () => {
@@ -997,5 +998,22 @@ describe('whether the panel is open', () => {
             expect(abilityBookPanel.isOpen()).toBe(false);
         }
         expect(openFlag).not.toHaveBeenCalled();
+    });
+});
+
+describe('clicking a book without a market to buy it from', () => {
+    test.each([
+        ['a real Iron Cow', { gameMode: 'ironcow' }, []],
+        ['Iron Cow Mode on', { ironCowMode: true }, []],
+        ['neither', {}, ['/items/poke', '/items/smack']],
+    ])('%s', (_name, state, opened) => {
+        Object.assign(game, state);
+        abilityBookPanel.show();
+
+        const input = abilityBookPanel.panel.querySelector('input[data-ability="/abilities/poke"]');
+        const icons = [input.parentElement.children[1], abilityBookPanel.headerBest.firstElementChild];
+        for (const icon of icons) icon.dispatchEvent(new Event('click', { bubbles: true }));
+
+        expect(market.opened).toEqual(opened);
     });
 });

@@ -6,7 +6,9 @@ import { beforeEach, describe, expect, test, vi } from 'vitest';
 
 const world = vi.hoisted(() => ({ asks: {}, bids: {}, mode: 'hybrid', gameMode: 'standard', books: {} }));
 
-vi.mock('../../core/config.js', () => ({ default: { getSetting: () => true, getSettingValue: (_k, f) => f } }));
+vi.mock('../../core/config.js', () => ({
+    default: { getSetting: (k) => k !== 'ironCow_enabled', getSettingValue: (_k, f) => f },
+}));
 vi.mock('../../core/data-manager.js', () => ({
     default: {
         getInitClientData: () => null,

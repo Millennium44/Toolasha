@@ -10,6 +10,8 @@ import { ADVISOR_ROUTES, compareAdvisorAcquisition, pickAlternative } from './up
 import { craftAcquisitionRoutes, lowerCopyRoutes } from '../../utils/acquisition-craft.js';
 import {
     acquisitionBookPrice,
+    chooseCraftAcquisition,
+    countedCost,
     plannedCrafts,
     plannedPurchases,
     selectAcquisitionRoute,
@@ -76,7 +78,7 @@ import { deriveSeed, randomSeed } from './engine/rng.js';
 import bundledLabyrinthClearRate from '../combat/labyrinth-clear-rate.js';
 import { labyrinthClearRate, craftingPlanCalculator } from '../../utils/bundle-bridge.js';
 import { outputTaxRate, resolveItemPrice } from '../../utils/profit-helpers.js';
-import { isIronCowCharacter } from '../../utils/ironcow-valuation.js';
+import { cannotBuy } from '../../utils/ironcow-valuation.js';
 import { reservedElsewhere } from '../../utils/inventory-reservations.js';
 import { getCustomPrice } from '../settings/custom-price-overrides.js';
 import { MARKET_TAX } from '../../utils/profit-constants.js';
@@ -5397,7 +5399,7 @@ function withSharedRoute(detail, comparison, gameData) {
             (candidateRoute) =>
                 givesWay(candidateRoute) &&
                 Number.isFinite(candidateRoute.real) &&
-                candidateRoute.real < shown &&
+                countedCost(candidateRoute) < shown &&
                 candidateRoute.eligibility?.status !== 'blocked'
         )
         .sort((a, b) => a.real - b.real)
@@ -5432,7 +5434,7 @@ function withSharedRoute(detail, comparison, gameData) {
     if (own !== null && Math.abs(chosen.real - own) <= SHARED_ROUTE_TOLERANCE)
         return keep('Same as the advisor quote.', { ...stamp, agrees: true });
     // Only ever downwards: a shared route that would raise the row's Cost leaves the advisor's quote in place
-    if (own !== null && !(chosen.real < own)) return keep('The advisor quote is cheaper.', stamp);
+    if (own !== null && !(countedCost(chosen) < own)) return keep('The advisor quote is cheaper.', stamp);
 
     const { itemHrid, level } = comparison.target;
     const buys = [
@@ -5581,14 +5583,16 @@ function advisorRouteComparison(candidate, gameData, isSelf) {
  * @param {{itemHrid: string, level: number, worn: Array<{itemHrid: string, enhancementLevel?: number}>,
  *   keep: boolean}} target - The target, the worn pieces it replaces and whether they are kept
  * @param {Object} gameData - `{itemDetailMap, actionDetailMap}`
- * @returns {{lower: Object|null, craft: Object|null, freshCraft: Object|null, passedOver: Array<{route: string,
+ * @returns {{lower: Object|null, craft: Object|null, ownCraft: Object|null, freshCraft: Object|null, passedOver: Array<{route: string,
  *   owned: boolean, level: number, gross: number, real: number, enhances: boolean, reason: string}>}} Each route null
  *   when it does not apply or cannot be priced. `freshCraft` is a craft from a base crafted too, when that is cheaper
- *   than `craft`: always by hand. `passedOver` holds the cheaper alternatives not chosen because the player's own
+ *   than `craft`: always by hand. `ownCraft` is the craft from a held copy when `craft` starts from something else.
+ *   A route with `floor` buys a level no lower than a held copy: `floor.price` is the market's, and the
+ *   caller counts it no cheaper than that sale. `passedOver` holds the cheaper alternatives not chosen because the player's own
  *   copies make them unclear to shop for or open
  */
-export function lowerStartRoutes({ itemHrid, level, worn = [], keep = false }, gameData) {
-    const none = { lower: null, craft: null, freshCraft: null, passedOver: [] };
+export function lowerStartRoutes({ itemHrid, level, worn = [], keep = false, lock = null }, gameData) {
+    const none = { lower: null, craft: null, ownCraft: null, freshCraft: null, passedOver: [] };
     if (!(level > 0)) return none;
     const candidate = {
         type: 'equipment',
@@ -5606,13 +5610,18 @@ export function lowerStartRoutes({ itemHrid, level, worn = [], keep = false }, g
     const { services } = inputs;
     const spent = (route) => context.copies.find((copy) => copy.id === route.consumed?.[0]?.id) || null;
     const { pick: lower, over: lowerOver } = pickAlternative(lowerCopyRoutes(context, services));
-    const { pick: craft, over: craftOver } =
-        context.recipe && !context.recipe.retainAllEnhancement
-            ? pickAlternative(craftAcquisitionRoutes(context, services))
-            : { pick: null, over: [] };
+    const crafts =
+        context.recipe && !context.recipe.retainAllEnhancement ? craftAcquisitionRoutes(context, services) : [];
+    const { pick: craft, over: craftOver } = pickAlternative(crafts);
+    // The craft from the player's own copy, shown beside whichever craft beat it
+    const own =
+        craft && craft.baseAcquisition !== 'owned'
+            ? chooseCraftAcquisition(crafts.filter((route) => route.baseAcquisition === 'owned'))
+            : null;
     // What the upgrade tables would not count, because their buttons cannot act on it, is not counted here either
-    const { follow, followReason } = sharedRouteShopping({ routes: [lower, craft].filter(Boolean) }, context);
-    const byHand = (route) =>
+    const shopping = (routes) => sharedRouteShopping({ routes: routes.filter(Boolean) }, context);
+    const followed = shopping([lower, craft]);
+    const byHand = (route, { follow, followReason } = followed) =>
         follow[route.id] ? null : followReason[route.id] || 'Its shopping is not supported here yet.';
     const craftQuote = (route, reason) => ({
         byHand: reason,
@@ -5628,28 +5637,67 @@ export function lowerStartRoutes({ itemHrid, level, worn = [], keep = false }, g
         inputCrafts: route.inputCrafts || null,
         copy: spent(route),
         eligibility: route.eligibility,
+        floor: route.heldFloor || null,
     });
     const named = [...craftOver, ...lowerOver].filter((route) => route.eligibility?.status !== 'blocked');
     const fresh = named.find((route) => route.baseAcquisition === 'craft');
+    const lowerQuote = (route, reason) => ({
+        byHand: reason,
+        gross: route.gross,
+        finish: route.finish,
+        fromLevel: route.fromLevel,
+        owned: route.baseAcquisition === 'owned',
+        copy: spent(route),
+        floor: route.heldFloor || null,
+    });
+    // The one start a card is locked to, whether or not it still wins: a bought copy is asked for at the locked
+    // level only, so a cheaper level elsewhere on the market cannot stand in for it
+    const lockedQuote = () => {
+        if (!lock) return null;
+        const listed = services.listed || services.buy;
+        // `unheld` buys nothing, so a level nobody is selling is still costed: any price does, and is taken off again
+        const priceAt = (hrid, atLevel) =>
+            atLevel === lock.level ? listed(hrid, atLevel) || (lock.unheld ? 1 : null) : null;
+        const at = { ...services, listed: priceAt };
+        const lowerLock = lock.route === 'lower';
+        const routes = lowerLock
+            ? lowerCopyRoutes(context, at)
+            : context.recipe && !context.recipe.retainAllEnhancement
+              ? craftAcquisitionRoutes(context, at)
+              : [];
+        const levelOf = (route) => (lowerLock ? route.fromLevel : route.upgradeBaseLevel);
+        const owned = routes.filter((route) => route.baseAcquisition === 'owned');
+        // A lower copy still to be bought is not one already held
+        let match = lowerLock && !lock.owned ? undefined : owned.find((route) => levelOf(route) === lock.level);
+        // A copy in hand but not told apart: enhancing it from the locked level, with nothing to buy
+        if (lock.unheld) {
+            const bought = routes.find((route) => route.baseAcquisition === 'buy' && levelOf(route) === lock.level);
+            if (!bought) return null;
+            return { ...lowerQuote(bought, null), owned: true, gross: bought.finish, copy: null, floor: null };
+        }
+        if (!match && !lock.owned) {
+            const from = lock.crafted ? 'craft' : 'buy';
+            match = routes.find((route) => route.baseAcquisition === from && levelOf(route) === lock.level);
+        }
+        if (!match) return null;
+        const reason = byHand(match, shopping([match]));
+        return lowerLock ? lowerQuote(match, reason) : craftQuote(match, reason);
+    };
     return {
-        lower: lower && {
-            byHand: byHand(lower),
-            gross: lower.gross,
-            finish: lower.finish,
-            fromLevel: lower.fromLevel,
-            owned: lower.baseAcquisition === 'owned',
-            copy: spent(lower),
-        },
+        locked: lockedQuote(),
+        lower: lower && lowerQuote(lower, byHand(lower)),
         craft: craft && craftQuote(craft, byHand(craft)),
+        ownCraft: own && craftQuote(own, byHand(own, shopping([own]))),
         freshCraft: fresh ? craftQuote(fresh, passedOverReason(fresh)) : null,
         passedOver: named
-            .filter((route) => route !== fresh)
+            .filter((route) => route !== fresh && route !== own)
             .map((route) => ({
                 route: route.id === 'craft' ? 'craft' : 'lower',
                 owned: route.baseAcquisition === 'owned',
                 level: route.id === 'craft' ? route.upgradeBaseLevel : route.fromLevel,
                 gross: route.gross,
                 real: route.real,
+                counted: countedCost(route),
                 enhances: route.landing?.finish > 0,
                 reason: passedOverReason(route),
             })),
@@ -5803,7 +5851,7 @@ function sharedRouteInputs(candidate, itemHrid, gameData) {
         sellIds: copies.filter((copy) => copy.taken).map((copy) => copy.id),
         eligibility: action ? actionStartEligibility(action) : { status: 'unknown' },
         // No market: only a base already held, or crafted, can be crafted from
-        canBuyBase: !isIronCowCharacter(),
+        canBuyBase: !cannotBuy(),
         preference: config.getSettingValue('equipmentWatch_routePreference', 'auto'),
         notes: itemHrid.endsWith('_refined')
             ? ['Refined Mirror paths remain in the existing advisor quote; this comparison covers Buy and Craft.']
@@ -5823,7 +5871,7 @@ function sharedRouteInputs(candidate, itemHrid, gameData) {
             // Crafting instead of buying has to save more than the time it takes is worth, as in the crafting plan
             timeCostPerHour: Math.max(0, Number(config.getSetting('actionPanel_craftingPlanGoldPerHour')) || 0),
             // Nothing can be bought: whatever can be started is crafted, whatever it costs
-            craftOnly: isIronCowCharacter(),
+            craftOnly: cannotBuy(),
             accountForQueue: !config.getSetting('actions_missingMaterialsButton_ignoreQueue'),
             baseOf,
         }).map((plan) => {

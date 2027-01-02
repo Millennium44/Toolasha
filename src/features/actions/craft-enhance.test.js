@@ -140,7 +140,10 @@ vi.mock('../../utils/profit-helpers.js', () => ({
     calculateDrinksPerHour: (concentration = 0) => 12 * (1 + concentration),
     outputTaxRate: () => 0.04,
 }));
-vi.mock('../../utils/ironcow-valuation.js', () => ({ isIronCowCharacter: () => game.ironCow === true }));
+vi.mock('../../utils/ironcow-valuation.js', () => ({
+    isIronCowCharacter: () => game.ironCow === true,
+    cannotBuy: () => game.ironCow === true || game.ironCowMode === true,
+}));
 vi.mock('../../utils/refined-item-cost.js', () => ({
     findRefinementAction: (hrid) => game.refinements[hrid] ?? null,
 }));
@@ -510,10 +513,14 @@ describe('the run itself', () => {
 });
 
 describe('availability and quotes', () => {
-    test('an Iron Cow character has no window', () => {
-        expect(craftEnhanceAvailable()).toBe(true);
-        game.ironCow = true;
-        expect(craftEnhanceAvailable()).toBe(false);
+    test.each([
+        ['an Iron Cow character', { ironCow: true }, false],
+        ['Iron Cow Mode on', { ironCowMode: true }, false],
+        ['neither', {}, true],
+    ])('the window for %s', (_name, state, available) => {
+        Object.assign(game, { ironCow: false, ironCowMode: false }, state);
+        expect(craftEnhanceAvailable()).toBe(available);
+        Object.assign(game, { ironCow: false, ironCowMode: false });
     });
 
     test('saleAfterTaxAt: a real quote is taxed, anything else is null', () => {

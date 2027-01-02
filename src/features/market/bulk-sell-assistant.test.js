@@ -61,6 +61,7 @@ vi.mock('../../core/data-manager.js', () => ({
         },
         isItemLocked: (itemHrid, enhancementLevel = 0) => game.locked.has(`${itemHrid}:${enhancementLevel}`),
         isItemFavorite: (itemHrid, enhancementLevel = 0) => game.favorite.has(`${itemHrid}:${enhancementLevel}`),
+        getInventory: () => game.items,
     },
 }));
 vi.mock('../../core/dom-observer.js', () => ({ default: { onClass: () => () => {}, register: () => () => {} } }));
@@ -75,14 +76,25 @@ vi.mock('../../core/storage.js', () => ({
     },
 }));
 vi.mock('../../api/marketplace.js', () => ({ default: { getPrice: () => ({ ask: 100, bid: 90 }) } }));
-vi.mock('../inventory/custom-tabs/custom-tabs-data.js', () => ({
-    // Keyed by character: an inventory tab config belongs to one character,
-    // which is the whole reason the remembered tab id has to as well
-    loadConfig: async (charId) => ({ tabs: game.tabsByCharacter[charId] || [] }),
-    findTab: () => null,
-    collectTabItems: () => new Set(),
-    collectItemsAboveTab: () => new Set(),
-}));
+vi.mock('../inventory/custom-tabs/custom-tabs-data.js', async (importOriginal) => {
+    const real = await importOriginal();
+    // Stubs, except for a test of tabs that fill by mark
+    const or =
+        (name, stub) =>
+        (...args) =>
+            (game.realTabs ? real[name] : stub)(...args);
+    return {
+        ...real,
+        // Keyed by character: an inventory tab config belongs to one character,
+        // which is the whole reason the remembered tab id has to as well
+        loadConfig: async (charId) => ({ tabs: game.tabsByCharacter[charId] || [] }),
+        findTab: or('findTab', () => null),
+        collectTabItems: or('collectTabItems', () => new Set()),
+        collectItemsAboveTab: or('collectItemsAboveTab', () => new Set()),
+        marksOf: or('marksOf', () => []),
+        picksShown: or('picksShown', () => true),
+    };
+});
 const shortcuts = vi.hoisted(() => ({ insta: [], listing: [], calls: [] }));
 // A settable tradable band for the decision tests; null = no band, pass-through
 const band = vi.hoisted(() => ({ value: null }));
@@ -147,7 +159,7 @@ vi.mock('../inventory/watchlist.js', () => ({
 }));
 
 /** What queued actions consume (`hrid` or `hrid@level` -> units) and what the ledger holds, per owner */
-const plans = vi.hoisted(() => ({ queued: {}, reserved: [], unlimited: [], readable: true }));
+const plans = vi.hoisted(() => ({ queued: {}, reserved: [], unlimited: [], readable: true, throws: false }));
 vi.mock('../../utils/material-calculator.js', async (importOriginal) => ({
     ...(await importOriginal()),
     calculateQueuedMaterialsForAction: () => new Map(Object.entries(plans.queued)),
@@ -155,10 +167,19 @@ vi.mock('../../utils/material-calculator.js', async (importOriginal) => ({
 vi.mock('../../utils/inventory-reservations.js', () => ({
     ensureReservationsLoaded: async () => {},
     reservationsReadable: () => plans.readable,
-    reservedElsewhere: (itemHrid, level = 0, { excludeOwner = null } = {}) =>
-        plans.reserved
+    reservedElsewhere: (itemHrid, level = 0, { excludeOwner = null } = {}) => {
+        if (plans.throws) throw new Error('ledger');
+        return plans.reserved
             .filter((r) => r.itemHrid === itemHrid && (r.level || 0) === level && r.owner !== excludeOwner)
-            .reduce((sum, r) => sum + r.count, 0),
+            .reduce((sum, r) => sum + r.count, 0);
+    },
+    reservationDetail: (itemHrid, level = 0, { excludeOwner = null } = {}) => {
+        if (plans.throws) throw new Error('ledger');
+        const byOwner = plans.reserved
+            .filter((r) => r.itemHrid === itemHrid && (r.level || 0) === level && r.owner !== excludeOwner)
+            .map((r) => ({ ownerId: r.owner, label: r.label || r.owner, count: r.count }));
+        return { total: byOwner.reduce((sum, r) => sum + r.count, 0), byOwner };
+    },
 }));
 
 const link = vi.hoisted(() => ({ connected: true }));
@@ -229,6 +250,7 @@ beforeEach(() => {
     game.readyWaiters = [];
     game.characterId = 'char';
     game.tabsByCharacter = {};
+    game.realTabs = false;
     game.locked.clear();
     store.data = {};
     bulkSell._tabPrefLoaded = false;
@@ -530,9 +552,98 @@ describe('stock that queued actions or reservations need is not offered', () => 
         bulkSell.index = 0;
         bulkSell.heldCount = 0;
         bulkSell._prepareCurrent();
-        expect(bulkSell.statusNote).toBe('held for queued actions or reservations');
+        expect(bulkSell.statusNote).toBe('held for queued actions');
         expect(bulkSell.heldCount).toBe(8);
         expect(bulkSell.bookTimeout).toBeNull();
+    });
+});
+
+describe('the strip names what keeps a stack', () => {
+    const CHEESE = '/items/cheese';
+    const goal = (count, extra = {}) => ({
+        itemHrid: CHEESE,
+        owner: 'goal:1',
+        label: 'Goal: Own Sinister Cape +10',
+        count,
+        ...extra,
+    });
+    const claim = (owner, label, count = 100) => ({ itemHrid: CHEESE, owner, label, count });
+    beforeEach(() => {
+        game.items.length = 0;
+        game.items.push(inventory('/items/cheese', 100, 0), inventory('/items/sword', 3, 7));
+        bulkSell.selectedTabId = 'all';
+        vi.spyOn(console, 'error').mockImplementation(() => {});
+    });
+    afterEach(() => {
+        Object.assign(plans, { queued: {}, reserved: [], unlimited: [], throws: false });
+        bulkSell._stop('');
+        vi.restoreAllMocks();
+    });
+
+    const GOAL = 'Kept for your goal Sinister Cape +10: cheese';
+    test.each([
+        ['one goal, whole stack', {}, [goal(100)], GOAL, null],
+        ['a part-held stack', {}, [goal(40)], GOAL, null],
+        ['queue and goal: only the queued units stay unnamed', { [CHEESE]: 30 }, [goal(50)], GOAL, '30 held back'],
+        [
+            'several claims on one item',
+            {},
+            [
+                goal(40),
+                claim('craftingPlan:/items/a', 'Crafting plan: Butter', 30),
+                claim('taskWalk:/items/a', 'Task walk: A, B', 20),
+                claim('budgetCalculator', 'Budget calculator', 5),
+            ],
+            'Kept for your goal Sinister Cape +10: cheese; your crafting plan for Butter: cheese; ' +
+                'your task walk for A, B: cheese; and 1 more',
+            null,
+        ],
+        ['a claim with no label', {}, [claim('goal:1', undefined)], 'Kept for a goal: cheese', null],
+        [
+            'a coin goal',
+            {},
+            [claim('goal:1', 'Goal: Have 5M coins')],
+            'Kept for your goal to have 5M coins: cheese',
+            null,
+        ],
+        [
+            'an item at +N',
+            {},
+            [{ ...claim('missingMats', 'Missing materials panel', 1), itemHrid: '/items/sword', level: 7 }],
+            'Kept for the missing materials panel: sword +7',
+            null,
+        ],
+        ['no claim on it (the ledger setting off)', { [CHEESE]: 30 }, [], null, '30 held back'],
+    ])('%s', async (_name, queued, reserved, kept, unnamed) => {
+        Object.assign(plans, { queued, reserved });
+        await bulkSell._start();
+        const note = bulkSell._skipNote({ bare: true });
+        if (kept) expect(note).toContain(kept);
+        else expect(note).not.toContain('Kept for');
+        if (unnamed) expect(note).toContain(unnamed);
+        else expect(note).not.toContain('held back');
+    });
+
+    test('a ledger that throws keeps only what the queue claims and names nothing', async () => {
+        Object.assign(plans, { queued: { [CHEESE]: 30 }, reserved: [goal(40)], throws: true });
+        await bulkSell._start();
+        expect(bulkSell.queue.find((e) => e.itemHrid === CHEESE).count).toBe(70);
+        expect(bulkSell._skipNote({ bare: true })).toContain('30 held back');
+        expect(bulkSell._skipNote({ bare: true })).not.toContain('Kept for');
+    });
+
+    test.each([
+        ['the goal alone', {}, [goal(100)], 'held for your goal Sinister Cape +10'],
+        ['queue and goal', { [CHEESE]: 60 }, [goal(40)], 'held for queued actions and your goal Sinister Cape +10'],
+    ])('a step skipped mid-run says who: %s, and the Done line too', (_name, queued, reserved, said) => {
+        Object.assign(plans, { queued, reserved });
+        bulkSell.queue = [{ itemHrid: CHEESE, enhancementLevel: 0, count: 100, name: 'cheese' }];
+        bulkSell.index = 0;
+        bulkSell.heldCount = 0;
+        bulkSell.heldPlans = { units: 0, holders: new Map() };
+        bulkSell._prepareCurrent();
+        expect(bulkSell.statusNote).toBe(said);
+        expect(bulkSell._skipNote({ bare: true })).toContain(GOAL);
     });
 });
 
@@ -2042,14 +2153,14 @@ describe('confirming from the strip', () => {
         test.each([
             ['nothing kept', 18, 0, 0, '', ''],
             ['copies a caller holds', 23, 5, 0, ' · 5 held', '5 held for another claim.'],
-            ['units queued actions need', 23, 0, 5, ' · 5 reserved', '5 kept for queued actions or reservations.'],
+            ['units queued actions need', 23, 0, 5, ' · 5 reserved', '5 kept for queued actions.'],
             [
                 'both',
                 1023,
                 5,
                 1000,
                 ' · 5 held, 1,000 reserved',
-                '5 held for another claim, 1,000 kept for queued actions or reservations.',
+                '5 held for another claim, 1,000 kept for queued actions.',
             ],
             ['a claim that has grown since the count was taken', 23, 12, 0, ' · 5 held', '5 held for another claim.'],
         ])('the strip says what its count leaves out: %s', (_name, bag, held, queued, short, full) => {
@@ -2355,7 +2466,7 @@ describe('confirming from the strip', () => {
             try {
                 pressMain();
                 expect(gameClicks).toBe(0);
-                expect(bulkSell.statusNote).toBe('held for queued actions or reservations');
+                expect(bulkSell.statusNote).toBe('held for queued actions');
                 expect(bulkSell.heldCount).toBe(heldBefore + 18);
             } finally {
                 plans.queued = {};
@@ -4536,13 +4647,13 @@ describe('the status bar and its Retry button', () => {
                 bulkSell.heldCount = 0;
                 bulkSell._navigatedSinceClick = true;
                 bulkSell._prepareCurrent();
-                expect(bulkSell.statusNote).toBe('held for queued actions or reservations');
+                expect(bulkSell.statusNote).toBe('held for queued actions');
                 expect(bulkSell.heldCount).toBe(100);
                 for (let press = 0; press < 2; press++) {
                     expect(retryEnabled()).toBe(true);
                     retryBtn().click();
                     await vi.advanceTimersByTimeAsync(1000);
-                    expect(bulkSell.statusNote).toBe('held for queued actions or reservations');
+                    expect(bulkSell.statusNote).toBe('held for queued actions');
                 }
                 expect(bulkSell.heldCount).toBe(100);
             } finally {
@@ -5080,5 +5191,29 @@ describe('the status bar and its Retry button', () => {
             window.dispatchEvent(new Event('resize'));
             expect(status.style.flexBasis).not.toBe('100%');
         });
+    });
+});
+
+describe('a divided pile', () => {
+    test('a run on a tab takes its part, and holds it there when the mark lags the sale', async () => {
+        const { setRules } = await import('../inventory/custom-tabs/custom-tabs-rules.js');
+        const tab = (id, extra) => ({ id, name: id, open: true, items: [], children: [], ...extra });
+        game.realTabs = true;
+        game.tabsByCharacter = {
+            char: [tab('f', { rule: 'flips' }), tab('lo', { items: ['/items/cheese'] })],
+        };
+        game.items = [inventory('/items/cheese', 6)];
+        setRules('char', [
+            { id: 'flips', label: 'Flips', glyph: '', items: ['/items/cheese'], counts: { '/items/cheese': 5 } },
+        ]);
+        bulkSell.selectedTabId = 'f';
+        await bulkSell._start();
+        expect(bulkSell.queue.map((e) => [e.itemHrid, e.count, e.splitKept])).toEqual([['/items/cheese', 5, 1]]);
+        bulkSell.current = bulkSell.queue[0];
+        // Three sold; the mark still says five
+        game.items = [inventory('/items/cheese', 3)];
+        expect(bulkSell._liveCount()).toBe(2);
+        setRules('char', null);
+        bulkSell._stop('');
     });
 });

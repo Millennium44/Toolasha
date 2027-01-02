@@ -32,7 +32,7 @@ const game = vi.hoisted(() => ({
 vi.mock('../../core/config.js', () => ({
     default: {
         Z_FLOATING_PANEL: 1100,
-        getSetting: (key) => settings.values[key] ?? true,
+        getSetting: (key) => settings.values[key] ?? key !== 'ironCow_enabled',
         getSettingValue: (key, fallback) =>
             settings.values[key] ?? (String(key).startsWith('market_') ? fallback : 'compact'),
         setSetting: (key, value) => {

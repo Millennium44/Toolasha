@@ -46,7 +46,7 @@ import {
 } from '../../utils/artisan-material-mode.js';
 import { findRefinementAction } from '../../utils/refined-item-cost.js';
 import { findProducingAction } from '../../utils/production-index.js';
-import { isIronCowCharacter } from '../../utils/ironcow-valuation.js';
+import { cannotBuy } from '../../utils/ironcow-valuation.js';
 import { isPatientTickOn } from '../../utils/patient-tick.js';
 import { yieldToEventLoop } from '../../utils/background-work.js';
 import { STALE_PRICE_MS, productionRecipes, stateFingerprint } from './production-arbitrage.js';
@@ -172,12 +172,12 @@ export function clearCraftEnhanceCache() {
 }
 
 /**
- * Whether this character can use the window. A character with no market has no sale and no tax, which
- * is what the whole ranking is about.
+ * Whether this character can use the window. One with no market, or with Iron Cow Mode on, has no sale and no
+ * tax, which is what the whole ranking is about.
  * @returns {boolean}
  */
 export function craftEnhanceAvailable() {
-    return !isIronCowCharacter();
+    return !cannotBuy();
 }
 
 /**

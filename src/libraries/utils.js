@@ -42,6 +42,7 @@ import * as enhancementConfig from '../utils/enhancement-config.js';
 import * as enhancementGearDetector from '../utils/enhancement-gear-detector.js';
 import * as reactInput from '../utils/react-input.js';
 import * as materialCalculator from '../utils/material-calculator.js';
+import * as equipmentSavingsLock from '../utils/equipment-savings-lock.js';
 // Artisan rounding for every shopping list: material-calculator (utils) and the
 // crafting plan (actions) both size runs with it
 import * as artisanMaterialMode from '../utils/artisan-material-mode.js';
@@ -112,6 +113,8 @@ import * as liquidityCap from '../utils/liquidity-cap.js';
 // Shop entries grouped by item, shared by token valuation and the Craft & Enhance window.
 // Needs a matching utilsExternalGlobals entry in rollup.config.js.
 import * as shopIndex from '../utils/shop-index.js';
+// The tooltip's V key for the volume cap, shared with the market bundle's tooltip
+import * as volumeCapKey from '../utils/volume-cap-key.js';
 // The Task Shop's gold per token, shared by enhancing input pricing (utils), the task
 // profit figures and the token tooltips. Needs a matching utilsExternalGlobals entry.
 import * as taskShopValue from '../utils/task-shop-value.js';
@@ -266,6 +269,7 @@ toolashaRoot.Utils = {
     enhancementGearDetector,
     reactInput,
     materialCalculator,
+    equipmentSavingsLock,
     artisanMaterialMode,
     tokenValuation,
     cleanupRegistry,
@@ -333,6 +337,7 @@ toolashaRoot.Utils = {
     scrollBuffValues,
     toast,
     liquidityCap,
+    volumeCapKey,
     shopIndex,
     taskShopValue,
     upgradeEnhancement,

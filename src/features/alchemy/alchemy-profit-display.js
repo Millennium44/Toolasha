@@ -125,6 +125,7 @@ class AlchemyProfitDisplay {
         this.expectedValueHandler = null; // dataManager 'expected_value_initialized' listener
         this.expectedValueStart = null; // In-flight request to start the expected-value calculator
         this.marketUpdateHandler = null; // marketAPI price-update listener
+        this.xpRate = null; // { value, fingerprint } drawn on the game's Experience row
     }
 
     /**
@@ -359,6 +360,8 @@ class AlchemyProfitDisplay {
 
         // Observer for content changes (item selection)
         this.contentObserver = new MutationObserver((mutations) => {
+            // The game can redraw the Experience row, or change the item, with no rebuild due yet
+            if (this.xpRate) this.renderXpRate();
             for (const mutation of mutations) {
                 // Taking the item out of the slot only removes nodes: no section is added and no href changes
                 if (mutation.type === 'childList' && mutation.removedNodes.length > 0) {
@@ -442,7 +445,7 @@ class AlchemyProfitDisplay {
         if (shouldShow && (!this.displayElement || !this.displayElement.isConnected)) {
             // Should show but doesn't exist - create it
             this.handleAlchemyPanelUpdate(alchemyComponent);
-        } else if (!shouldShow && this.displayElement) {
+        } else if (!shouldShow && (this.displayElement || this.xpRate)) {
             // Shouldn't show but exists (on the page or stranded on a dead panel) - remove it
             this.removeDisplay();
         } else if (shouldShow && this.displayElement?.isConnected) {
@@ -452,6 +455,7 @@ class AlchemyProfitDisplay {
                 this.handleAlchemyPanelUpdate(alchemyComponent);
             }
         }
+        if (this.xpRate) this.renderXpRate();
     }
 
     /**
@@ -712,6 +716,14 @@ class AlchemyProfitDisplay {
                     .getItemDetails(requirement?.itemHrid)
                     ?.alchemyDetail?.transmuteDropTable?.some((drop) => drop.itemHrid === requirement?.itemHrid);
 
+                const unpricedTab = isUnrefine
+                    ? 'unrefine'
+                    : isCoinify
+                      ? 'coinify'
+                      : isTransmute
+                        ? 'transmute'
+                        : 'decompose';
+
                 if (
                     isTransmute &&
                     enhancementLevel > 0 &&
@@ -726,13 +738,6 @@ class AlchemyProfitDisplay {
                     infoContainer.appendChild(unavailable);
                     this.displayElement = unavailable;
                 } else {
-                    const unpricedTab = isUnrefine
-                        ? 'unrefine'
-                        : isCoinify
-                          ? 'coinify'
-                          : isTransmute
-                            ? 'transmute'
-                            : 'decompose';
                     const unpricedName = config.getSetting('actionPanel_showProfitDetail')
                         ? this._unpricedItemName(requirement, unpricedTab)
                         : null;
@@ -746,6 +751,12 @@ class AlchemyProfitDisplay {
                         infoContainer.appendChild(unavailable);
                         this.displayElement = unavailable;
                     }
+                }
+                // Success rate and speed need no price, so the XP rate still shows
+                if (requirement?.itemHrid && unpricedTab !== 'unrefine') {
+                    this._showXpRate(unpricedTab, requirement.itemHrid, () =>
+                        alchemyProfitCalculator.calculateAlchemyMetrics(unpricedTab, requirement.itemHrid, true)
+                    );
                 }
                 publishCatalystWhatIfResult(null);
                 return;
@@ -783,6 +794,8 @@ class AlchemyProfitDisplay {
 
             // Always recreate display (complex collapsible structure makes refresh difficult)
             this.createDisplay(infoContainer, profitData, actionType, itemHrid, inputEnhancement, whatIf);
+            // The running setup's figures, never the what-if's
+            this._showXpRate(actionType, itemHrid, () => profitData);
         } catch (error) {
             console.error('[AlchemyProfitDisplay] Failed to update display:', error);
             publishCatalystWhatIfResult(null);
@@ -1811,6 +1824,84 @@ class AlchemyProfitDisplay {
     }
 
     /**
+     * Expected alchemy XP per hour: the one figure behind Level Progress and the Experience row.
+     * @param {string} actionType - Alchemy action type
+     * @param {string} itemHrid - Item HRID
+     * @param {Object} data - `successRate` with `actionTime` and `efficiency`, or with `actionsPerHour`
+     * @returns {number} XP per hour, 0 when it cannot be worked out
+     */
+    calculateAlchemyXpPerHour(actionType, itemHrid, data) {
+        if (!actionType || !itemHrid || !data) return 0;
+        const xpPerAction = this.calculateAlchemyXPPerAction(actionType, itemHrid, data.successRate);
+        const actionsPerHour =
+            data.actionTime > 0
+                ? calculateActionsPerHour(data.actionTime) * (1 + (data.efficiency || 0))
+                : data.actionsPerHour;
+        const xpPerHour = actionsPerHour * xpPerAction;
+        return Number.isFinite(xpPerHour) && xpPerHour > 0 ? xpPerHour : 0;
+    }
+
+    /**
+     * Work out the Experience row's rate for what is on screen and draw it. A failure costs only the rate.
+     * @param {string} actionType - Alchemy action type
+     * @param {string} itemHrid - Item HRID
+     * @param {Function} readData - Returns the figures for {@link calculateAlchemyXpPerHour}
+     * @private
+     */
+    _showXpRate(actionType, itemHrid, readData) {
+        try {
+            const value = this.calculateAlchemyXpPerHour(actionType, itemHrid, readData());
+            this.xpRate = value > 0 ? { value, fingerprint: this._fingerprint() } : null;
+            this.renderXpRate();
+        } catch (error) {
+            console.error('[AlchemyProfitDisplay] Failed to show the XP rate:', error);
+            this.removeXpRate();
+        }
+    }
+
+    /**
+     * Keep exactly one XP/hr span on the game's Experience row, or none once the panel has moved on from what
+     * the figure was worked out for. Safe to call from a mutation observer: nothing is written when nothing
+     * changed.
+     */
+    renderXpRate() {
+        const rows = document
+            .querySelector('[class*="SkillActionDetail_alchemyComponent"]')
+            ?.querySelectorAll('[class*="SkillActionDetail_expOnSuccess"]');
+        const show =
+            rows?.length === 1 &&
+            config.getSetting('actionPanel_showLevelProgress') &&
+            this.xpRate?.fingerprint === this._fingerprint();
+        const row = show ? rows[0] : null;
+
+        let span = null;
+        for (const node of document.querySelectorAll('[data-mwi-alchemy-xp-rate]')) {
+            if (!span && row && node.parentElement === row) span = node;
+            else node.remove();
+        }
+        if (!row) return;
+
+        const rounded = Math.round(this.xpRate.value);
+        const text = ` · ${formatLargeNumber(rounded, 1)} XP/hr`;
+        if (!span) {
+            span = document.createElement('span');
+            span.setAttribute('data-mwi-alchemy-xp-rate', 'true');
+            span.style.cssText = `color: ${config.COLOR_XP_RATE}; white-space: nowrap;`;
+        }
+        if (span.textContent !== text) {
+            span.textContent = text;
+            span.title = `Expected XP per hour: ${formatWithSeparator(rounded)}`;
+        }
+        if (span.parentElement !== row) row.appendChild(span);
+    }
+
+    /** Forget the XP rate and take its span off the page */
+    removeXpRate() {
+        this.xpRate = null;
+        document.querySelectorAll('[data-mwi-alchemy-xp-rate]').forEach((node) => node.remove());
+    }
+
+    /**
      * Create Action Speed & Time section
      * @param {Object} profitData - Profit data with action time and efficiency
      * @param {HTMLInputElement} inputField - Repeat input field
@@ -2035,8 +2126,7 @@ class AlchemyProfitDisplay {
             const timeNeeded = baseActionsNeeded * actionTime;
 
             // Calculate rates
-            const actionsPerHourBase = calculateActionsPerHour(actionTime);
-            const xpPerHour = actionsPerHourBase * efficiencyMultiplier * xpPerAction;
+            const xpPerHour = this.calculateAlchemyXpPerHour(actionType, itemHrid, profitData);
             const xpPerDay = xpPerHour * 24;
 
             const content = document.createElement('div');
@@ -2280,6 +2370,7 @@ class AlchemyProfitDisplay {
             this.displayElement.remove();
         }
         this.displayElement = null;
+        this.removeXpRate();
 
         // Remove Action Speed & Time section
         const speedTimeSection = document.getElementById('mwi-alchemy-speed-time');

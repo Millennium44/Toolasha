@@ -41,7 +41,7 @@ import { itemIcon, linkToMarketplace, shortDuration, ROW_COLORS } from '../../ut
 import { navigateToMarketplace } from '../../utils/marketplace-tabs.js';
 import { createAutofillManager } from '../../utils/marketplace-autofill.js';
 import { testerShopEnabled, testerShopCoinCost } from '../../utils/tester-shop.js';
-import { isIronCowCharacter } from '../../utils/ironcow-valuation.js';
+import { cannotBuy, isIronCowCharacter } from '../../utils/ironcow-valuation.js';
 import { openTesterShopPage, setShopFilter } from '../../utils/tester-shop-nav.js';
 import { createSkillHistory } from '../../utils/skill-history.js';
 import { rateFor as checkpointRateFor, rateWindowLabel } from './ability-checkpoints.js';
@@ -134,6 +134,12 @@ let autofillReady = false;
  * @param {number|null} books - How many, or null when it cannot be worked out
  */
 export function buyBooks(itemHrid, books) {
+    // No market to fall back to: the shop, where it sells the book, or nothing
+    if (cannotBuy()) {
+        if (shopSells(itemHrid)) openInTesterShop(itemHrid, books);
+        return;
+    }
+
     // The shop is a detour taken only when it applies: the marketplace path
     // stays synchronous, so a click that was never going to the shop is not
     // deferred a turn for the sake of a question already answered
@@ -188,6 +194,15 @@ function boughtFromTesterShop(itemHrid) {
     return bookBuyPrice(itemHrid).floored;
 }
 
+/** @returns {boolean} Whether the Tester shop sells the book at all */
+function shopSells(itemHrid) {
+    return testerShopEnabled() && testerShopCoinCost(itemHrid) > 0;
+}
+
+/** @returns {boolean} Whether a click on the book has somewhere to go */
+const canOpenBook = (itemHrid) => !cannotBuy() || shopSells(itemHrid);
+openBook.canOpen = canOpenBook;
+
 /**
  * Open a book in the Tester shop, filtered to it and with the count armed.
  *
@@ -223,6 +238,11 @@ async function openInTesterShop(itemHrid, books) {
  * @param {string} itemHrid - The book
  */
 function openBook(itemHrid) {
+    if (cannotBuy()) {
+        if (shopSells(itemHrid)) openInTesterShop(itemHrid, null);
+        return;
+    }
+
     if (boughtFromTesterShop(itemHrid)) {
         openInTesterShop(itemHrid, null).then((opened) => {
             if (!opened) navigateToMarketplace(itemHrid);
@@ -587,7 +607,7 @@ class AbilityBookPanel {
 
         const icon = itemIcon(best.itemHrid, 18);
         linkToMarketplace(icon, best.itemHrid, openBook);
-        if (best.shopPriced) icon.title = 'Open in the Tester shop';
+        if (best.shopPriced || (cannotBuy() && shopSells(best.itemHrid))) icon.title = 'Open in the Tester shop';
 
         if (best.booksToNext === 0) {
             this.headerBest.append(icon, this._value('books held', ROW_COLORS.good));
@@ -756,14 +776,16 @@ class AbilityBookPanel {
         // Where the click goes, and which price the row is quoting: one
         // condition decides both, so the two cannot disagree
         const shop = plan.shopPriced;
-        const where = shop ? 'Tester shop' : 'marketplace';
+        const where = shop || cannotBuy() ? 'Tester shop' : 'marketplace';
 
         // The icon is the name. An ability's book is its picture and a column of
         // pictures is read faster than a column of words — and the words were
         // ellipsed to "Pen…" at any width that left room for the figures.
         const icon = itemIcon(plan.itemHrid, 28);
         icon.style.justifySelf = 'center';
-        linkToMarketplace(icon, plan.itemHrid, (itemHrid) => buyBooks(itemHrid, books));
+        const buy = (itemHrid) => buyBooks(itemHrid, books);
+        buy.canOpen = canOpenBook;
+        linkToMarketplace(icon, plan.itemHrid, buy);
         icon.style.opacity = plan.level === 0 ? '0.55' : '1';
         // An ability never learned reads differently from one at level 1, since
         // its first book buys the ability rather than a level
@@ -772,9 +794,11 @@ class AbilityBookPanel {
             (plan.level === 0
                 ? `${plan.name} — not learned. The first book teaches the ability rather than levelling it.`
                 : plan.name) +
-                (books > 0
-                    ? `\nClick to buy: opens the ${where} with ${formatWithSeparator(books)} filled in.`
-                    : `\nClick to open in the ${where}.`)
+                (!canOpenBook(plan.itemHrid)
+                    ? ''
+                    : books > 0
+                      ? `\nClick to buy: opens the ${where} with ${formatWithSeparator(books)} filled in.`
+                      : `\nClick to open in the ${where}.`)
         );
 
         const experienceCell = this._experienceCell(plan, owed);
@@ -1062,6 +1086,12 @@ dataManager.on('character_switching', () => {
     // observer down here would leave the arming machinery permanently dead
     // instead of merely stale.
     autofill.clearQuantity();
+});
+
+// The clicks follow Iron Cow Mode at once
+config.onSettingChange?.('ironCow_enabled', () => {
+    autofill.clearQuantity();
+    if (abilityBookPanel.panel) abilityBookPanel._render();
 });
 
 dataManager.on('character_switched', () => {

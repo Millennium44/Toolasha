@@ -25,6 +25,7 @@
  */
 
 import config from '../../core/config.js';
+import { IRON_COW_ENABLED_SETTING, IRON_COW_RELEASED } from './iron-cow-mode.js';
 import dataManager from '../../core/data-manager.js';
 import storage from '../../core/storage.js';
 import { settingsGroups } from '../../core/settings-schema.js';
@@ -37,6 +38,12 @@ const BULK_ID_FIELD = '__id';
 
 /** Field of the saved copy listing the ids the player had typed (`entry.typed`). Older builds skip it as unknown */
 const BULK_TYPED_FIELD = '__typed';
+
+/**
+ * Marks a copy whose values for the settings Iron Cow Mode released are the player's own. One without it may be from a
+ * build that forced them off. An older build reads it as an unknown setting id and skips it.
+ */
+const BULK_OWN_FIELD = '__own';
 
 /**
  * Settings a bulk write must never touch.
@@ -380,6 +387,7 @@ const MARKET_EXTRAS = [
     'market_enhanceProfitPerHour',
     'market_enhanceProfitAllLevels',
     'profitCalc_liquidityCap',
+    'profitCalc_liquidityCapBuying',
     'offlineProgressEconomics',
     'networth_abilityBooksAsInventory',
     'networth_goldSources',
@@ -472,6 +480,7 @@ export const LEFT_OUT = {
     market_volumeStats:
         'child of the default-off price history panel, which calls a third-party server and so needs its own opt-in',
     enhancementTracker_autoCombine: 'child of the default-off Enhancement Tracker',
+    enhancementTracker_showOnlyOnEnhancingScreen: 'child of the default-off Enhancement Tracker',
     tasks_rerollWalkTrashAtLimit: 'child of the default-off reroll walk',
     combatDpsHitTape: 'child of the default-off per-player damage panel',
     combatUnitBuffBars_showAuras: 'child of the default-off buff bars',
@@ -572,9 +581,9 @@ export const MODE_PRESETS = [
         label: 'Iron Cow Mode',
         icon: '🐄',
         description:
-            'Disable all market & profit features for a no-marketplace playthrough. Unlike a preset this stays ' +
-            'on until you turn it off, and the settings it owns stay locked while it is.',
-        activeNote: 'ACTIVE — market features locked.',
+            'Turns off marketplace tools, buy buttons and pricing modes for a no-marketplace playthrough; net worth, ' +
+            'item values and profit figures keep your settings. Stays on until you turn it off.',
+        activeNote: 'ACTIVE — marketplace tools locked.',
     },
 ];
 
@@ -755,6 +764,8 @@ export async function saveBulkSnapshot(owner = captureBulkOwner()) {
         ? Object.fromEntries(Object.entries(withoutAfter(existing)).filter(([id]) => id in current))
         : {};
     const snapshot = { ...current, ...kept };
+    // A kept copy from before the mark keeps lacking it
+    const own = untouched && !existing[BULK_OWN_FIELD] ? {} : { [BULK_OWN_FIELD]: true };
     // The ticks the player typed, for Restore: Defaults clears those marks
     const marked = Object.keys(snapshot).filter((id) =>
         id in kept ? existing[BULK_TYPED_FIELD]?.includes(id) : config.settingsMap[id]?.typed === true
@@ -764,7 +775,7 @@ export async function saveBulkSnapshot(owner = captureBulkOwner()) {
     const id = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
     const saved = await storage.setJSON(
         bulkSnapshotKey(owner.characterId),
-        { ...snapshot, [BULK_ID_FIELD]: id },
+        { ...snapshot, ...own, [BULK_ID_FIELD]: id },
         'settings',
         true
     );
@@ -807,7 +818,22 @@ export async function recordBulkAfter(owner) {
  */
 export async function loadBulkSnapshot(owner = captureBulkOwner()) {
     const record = await loadBulkRecord(owner);
-    return record ? withoutAfter(record) : null;
+    if (!record) return null;
+    const before = withoutAfter(record);
+    return record[BULK_OWN_FIELD] ? before : withoutForced(before);
+}
+
+/**
+ * An unmarked copy without the released settings it may hold only as the mode forced them: those off in it, while the
+ * mode is on or when every one of them is off. Restore then leaves them as they are.
+ * @param {Object} values
+ * @returns {Object}
+ */
+function withoutForced(values) {
+    const released = Object.keys(values).filter((id) => IRON_COW_RELEASED.has(id));
+    const off = released.filter((id) => values[id] === false);
+    if (!config.getSetting?.(IRON_COW_ENABLED_SETTING) && off.length < released.length) return values;
+    return Object.fromEntries(Object.entries(values).filter(([id]) => !off.includes(id)));
 }
 
 /**
@@ -833,7 +859,7 @@ function asBulkRecord(record) {
  * @returns {Object<string, boolean>} The before-values alone
  */
 function withoutAfter(record) {
-    const { [BULK_AFTER_FIELD]: _after, [BULK_ID_FIELD]: _id, ...before } = record;
+    const { [BULK_AFTER_FIELD]: _after, [BULK_ID_FIELD]: _id, [BULK_OWN_FIELD]: _own, ...before } = record;
     return before;
 }
 

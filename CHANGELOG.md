@@ -6,6 +6,82 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### XP earned in the Loot & XP Log and on alchemy
+
+- Each run in the Loot & XP Log now shows its total XP and XP per hour, with each skill on hover. Runs under 10 minutes show the total only.
+- The alchemy panel shows XP per hour beside Experience, without opening Level Progress.
+
+### Equipment Watch: lock a method and follow its steps
+
+- Press a route on a card, such as "Craft from your +10", to lock it with the copy it starts from. Press it again to unlock. A card on Auto locks itself when you press its buy, Missing Mats or Next button.
+- A locked card lists what to buy, craft and enhance. Next opens the step you are on; it never buys or queues anything.
+
+### V switches the volume cap on item tooltips
+
+- Press V on an item tooltip to drop the buying cap from profit rates, press again to drop the selling cap too, and once more for both back. It stays as you left it, like P.
+
+### A custom tab for the gear your loadouts use
+
+- A tab's Fill with list has a new mark, In loadouts. It holds the copies your saved loadouts need, and spare copies go to your other tabs. A tab you already added loadouts to can use it too.
+- One stack can now show in two tabs, each with its own count and value. Both open the same item.
+- Bulk Sell still keeps back the whole stack of anything a loadout uses. Queue buttons leave out shared stacks and loadout copies.
+
+### Equipment Watch uses the copy you already have
+
+- Crafting no longer asks for a second or higher copy of a piece you hold just because yours would sell for more. The same goes for the Combat Sim's upgrade costs. When another craft is cheaper, the one from your copy is still listed.
+- Adding an item takes less room: the list closes once you pick, leaving the levels and the Watch button in view. The pencil opens it again.
+
+### Bulk Sell names what an item is kept for
+
+An item held back for a goal or a crafting plan now says which one, such as "Kept for your goal Sinister Cape +10: Gobo Essence", instead of only "claimed elsewhere".
+
+### Open loot starts with Purple's Gifts
+
+Chests that can hold other chests, such as Purple's Gift and dungeon chests, are now opened first, also in a tab sorted by value. Chests found inside that belong to the tab join the same walk.
+
+### Iron Cow Mode turns off much less
+
+Net worth, inventory values, profit, the alchemy calculator, item hover values, queue and task values and token shop values now stay on, and what the mode had turned off returns to your own setting. Double-click to market, the arbitrage board and the market item finder turn off instead.
+
+### Iron Cow Mode asks how to value items
+
+Turning the mode on as an Iron Cow lets you pick market price, vendor price, or the better of vendor and coinify.
+
+### Combat Sim fits Iron Cows
+
+Upgrades no longer offer to buy on the market, coin figures are called drop value, zones start sorted by XP, and dungeon keys are priced from crafting them.
+
+### Iron Cows plan house materials instead of buying them
+
+The house window has "Plan these" in place of the marketplace button: it adds what you are short of to the Craft Planner. Ability books no longer send you to the market.
+
+### Sync no longer asks for a reload after most pulls
+
+Trades, market orders, guild XP and reserved items from your other device now appear while the game stays open. A few records, such as the dungeon tracker of the character you are playing, can still ask.
+
+### Orders wrongly marked expired keep their fills
+
+When an order was marked expired by mistake, syncing could bring back an older number filled. The higher number now stays.
+
+### Sync clears out trades recorded twice
+
+- Some trades sat in the sync copy twice, so a pull could ask for a reload again and again. Pulling another character's trades no longer asks for one.
+- Duplicates a finished order proves are also removed from the sync copy, once every device you sync with has run this version or newer for a week.
+- In rare cases, tidying the trade history when the game loads could remove a real trade. That is fixed.
+
+### A custom tab can hold several marks and your own picks
+
+- A tab's Fill with list has a tick box for each mark and one for Items I pick, so one tab can show, say, alchemy items, what alchemy made, and items you chose. An item that fits twice shows once.
+- Tabs you already have stay as they are. Update all your devices together: an older version shows only the first mark, and its Bulk Sell does not keep back your picks in such a tab.
+
+### Ability book tooltips say how many books to the next level
+
+The XP to Next line on an ability book now also gives the number of books that takes, such as "12,487 (25 books)".
+
+### The Enhancement Tracker stays closed when you close it
+
+Closing it now lasts through a page refresh, for each character, until you open it again. For new players it also shows only on the Enhancing screen once turned on.
+
 <!-- shipped in 3.111.0 -->
 
 ### Craft Planner

@@ -31,6 +31,7 @@ import {
     learnExternalKeyPrefixes,
     ownershipSnapshot,
 } from './sync-ownership.js';
+import './pull-unheld-keys.js';
 import { ensureExternalKeysLoaded, ensureExternalKeysSaved, KEY_EXTERNAL_KEYS } from './sync-external-keys.js';
 import { countRows } from './pull-summary.js';
 import { importEverything, stripExcludedKeys, tombstoneCompanionKey } from '../../utils/full-backup.js';
@@ -170,6 +171,9 @@ export const LOCAL_ONLY_KEY_PREFIXES = [
     // The last talisman line ranking per character and type: a measurement of this device's own gear and
     // prices at one moment, so another device's copy would suggest lines for a build that is not this one
     'talismanLineRanking_',
+    // Which setting ids this device's stored map held at its last load, to notice another script rewriting it.
+    // Restamped on every load, so another device's copy was news to every pull and could raise a false warning
+    'toolasha_settingsFingerprint_',
     // Which characters this device's Queue Monitor and Account panel hide: a choice about this screen
     'hiddenCharacters',
     'panelGeometry',
@@ -2989,6 +2993,8 @@ function cleaningRemoved(entries, cleaned) {
  *   those keys of it) is a stale copy a build that does not raise the counter
  *   wrote (#1354, see `applyPayload`): this device's value of every whole-value key both hold is kept, and this
  *   device is the side that wins what a fold cannot combine. Histories and settings maps fold as always
+ * @param {boolean} [options.cleanGist=false] - A fold may take out of the gist what it proves wrong there: every
+ *   device writing it runs a build that will not put it back (`gistCleanable`)
  * @returns {{text: string, remoteAdds: boolean, dropsFromRemote: boolean}} The merged payload; whether it holds
  *   anything this device does not (so its next startup pull has something to take); and whether it leaves out
  *   stores the gist holds that this device's scope does not sync (so it is worth uploading even when it adds
@@ -3005,7 +3011,8 @@ export function mergeForUpload(localText, remoteText, baseline, options = {}) {
  * @param {string} localText - This device's payload
  * @param {string} remoteText - The gist's payload
  * @param {Record<string, *>|null} baseline - Hashes at the last exchange
- * @param {{revisionFold?: boolean, scope?: string|null, keepLocal?: boolean|Array<[string, string]>}} [options] - As for `mergeForUpload`
+ * @param {{revisionFold?: boolean, scope?: string|null, keepLocal?: boolean|Array<[string, string]>, cleanGist?: boolean}} [options] - As for
+ *   `mergeForUpload`
  * @returns {Promise<{text: string, remoteAdds: boolean, dropsFromRemote: boolean}>} As `mergeForUpload` answers
  */
 export function mergeForUploadSliced(localText, remoteText, baseline, options = {}) {
@@ -3017,7 +3024,8 @@ export function mergeForUploadSliced(localText, remoteText, baseline, options = 
  * @param {string} localText - This device's payload
  * @param {string} remoteText - The gist's payload
  * @param {Record<string, *>|null} baseline - Hashes at the last exchange
- * @param {{revisionFold?: boolean, scope?: string|null, keepLocal?: boolean|Array<[string, string]>}} [options] - As for `mergeForUpload`
+ * @param {{revisionFold?: boolean, scope?: string|null, keepLocal?: boolean|Array<[string, string]>, cleanGist?: boolean}} [options] - As for
+ *   `mergeForUpload`
  * @returns {Generator<void, {text: string, remoteAdds: boolean, dropsFromRemote: boolean}>} Steps; returns the
  *   result
  */
@@ -3025,7 +3033,7 @@ function* mergeForUploadSteps(
     localText,
     remoteText,
     baseline,
-    { revisionFold = false, scope = null, keepLocal: keepLocalOption = false } = {}
+    { revisionFold = false, scope = null, keepLocal: keepLocalOption = false, cleanGist = false } = {}
 ) {
     const keepLocal = revisionFold ? null : localKeeper(keepLocalOption);
     const local = yield* parsePayloadSteps(localText);
@@ -3088,7 +3096,12 @@ function* mergeForUploadSteps(
         // The upload context with the gist's keys in this store, as a pull's context carries them: a chunked
         // history's record fold reads the restore marks there, so a device still holding a deletion that another
         // device's restore overruled does not strip the restored row from the gist's copy
-        const uploadContext = Object.freeze({ ...UPLOAD_CONTEXT, download: theirs, sides: [mine, theirs] });
+        const uploadContext = Object.freeze({
+            ...UPLOAD_CONTEXT,
+            download: theirs,
+            sides: [mine, theirs],
+            ...(cleanGist ? { cleanGist } : {}),
+        });
         for (const [key, value] of Object.entries(mine)) {
             if (!Object.hasOwn(theirs, key)) {
                 // The gist holds the map and no stamps for it (an older build pushed it): the map's fold writes the
@@ -3233,6 +3246,8 @@ function* mergeForUploadSteps(
  * @param {{forUpload?: boolean}} [options] - `forUpload` (the default) folds the way the upload does, with no
  *   retention cap; false folds the way a pull applies here, cap included — for asking whether a local apply
  *   would change anything
+ * @param {boolean} [options.cleanGist=false] - As for {@link mergeForUpload}; what the upload would take out of the
+ *   gist is then news too
  * @returns {boolean} True when pushing would change what the gist holds
  */
 export function addsToRemote(localText, remoteText, options = {}) {
@@ -3244,7 +3259,7 @@ export function addsToRemote(localText, remoteText, options = {}) {
  * thread with a whole gist to weigh.
  * @param {string} localText - This device's payload
  * @param {string} remoteText - The gist's payload
- * @param {{forUpload?: boolean}} [options] - As for `addsToRemote`
+ * @param {{forUpload?: boolean, cleanGist?: boolean}} [options] - As for `addsToRemote`
  * @returns {Promise<boolean>} True when pushing would change what the gist holds
  */
 export function addsToRemoteSliced(localText, remoteText, options = {}) {
@@ -3255,10 +3270,10 @@ export function addsToRemoteSliced(localText, remoteText, options = {}) {
  * The body of {@link addsToRemote}, yielding between units of work.
  * @param {string} localText - This device's payload
  * @param {string} remoteText - The gist's payload
- * @param {{forUpload?: boolean}} [options] - As for `addsToRemote`
+ * @param {{forUpload?: boolean, cleanGist?: boolean}} [options] - As for `addsToRemote`
  * @returns {Generator<void, boolean>} Steps; returns the answer
  */
-function* addsToRemoteSteps(localText, remoteText, { forUpload = true } = {}) {
+function* addsToRemoteSteps(localText, remoteText, { forUpload = true, cleanGist = false } = {}) {
     let local;
     let remote;
     try {
@@ -3295,7 +3310,7 @@ function* addsToRemoteSteps(localText, remoteText, { forUpload = true } = {}) {
                         ? registration.merge(
                               theirs[key],
                               value,
-                              beside ? { ...UPLOAD_CONTEXT, ...beside } : UPLOAD_CONTEXT
+                              beside ? { ...UPLOAD_CONTEXT, ...beside, cleanGist } : UPLOAD_CONTEXT
                           )
                         : registration.foldPull(theirs[key], value, { download: entries, ...beside });
                 } catch {

@@ -370,6 +370,7 @@ class MarketSort {
             CAPE_BASE_VALUE_SETTING,
             // What holds an hourly figure to the market
             LIQUIDITY_CAP_SETTING,
+            'profitCalc_liquidityCapBuying',
             'profitCalc_liquidityShare',
             'market_pooledHistory',
         ]) {

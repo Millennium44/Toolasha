@@ -114,6 +114,8 @@ vi.mock('../inventory/custom-tabs/custom-tabs-data.js', () => ({
     findTab: () => null,
     collectTabItems: () => new Set(),
     collectItemsAboveTab: () => new Set(),
+    marksOf: () => [],
+    picksShown: () => true,
 }));
 vi.mock('../combat/loadout-snapshot.js', () => ({
     default: { getAllSnapshots: () => [], whenReady: async () => true },
@@ -126,6 +128,7 @@ vi.mock('../../utils/inventory-reservations.js', () => ({
     ensureReservationsLoaded: async () => {},
     reservationsReadable: () => true,
     reservedElsewhere: () => 0,
+    reservationDetail: () => ({ total: 0, byOwner: [] }),
 }));
 vi.mock('../../utils/market-values.js', () => ({
     absurdAsksHeld: () => false,

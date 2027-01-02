@@ -61,6 +61,7 @@ import {
     syncPricingSideSelect,
 } from '../../utils/pricing-side-select.js';
 import { IRONCOW_VALUATION_SETTING, isIronCowCharacter } from '../../utils/ironcow-valuation.js';
+import { IRON_COW_ENABLED_SETTING, pricingRowsLocked } from '../settings/iron-cow-mode.js';
 import { appendMeasuredRate } from './alchemy-measured-rate.js';
 import { HIDDEN_KEY_PREFIX, EVENTS_FIELD, applyHiddenChange } from './alchemy-best-items-hidden.js';
 import {
@@ -581,6 +582,7 @@ class AlchemyBestItems {
                 config.onSettingChange(key, () => this.updatePricingSelects())
             ),
             config.onSettingsLoaded(onPricingChange),
+            config.onSettingChange(IRON_COW_ENABLED_SETTING, () => this.updatePricingSelects()),
             // The sort is a setting too: a change made in Settings applies to the open table
             config.onSettingChange(SORT_MODE_SETTING, () => this.handleSortSettingChange()),
             // Shop prices change what every row costs, so it re-ranks like a pricing change
@@ -592,6 +594,7 @@ class AlchemyBestItems {
             config.onSettingChange(VOLUME_CAP_SETTING, () => this.handlePricingChange()),
             // The display-wide cap bounds these rows too, and can be changed behind a folded table
             config.onSettingChange(DISPLAY_CAP_SETTING, () => this.handlePricingChange()),
+            config.onSettingChange('profitCalc_liquidityCapBuying', () => this.handlePricingChange()),
             config.onSettingChange('profitCalc_liquidityShare', () => this.handlePricingChange()),
             config.onSettingChange(RETRANSMUTE_SETTING, () => this.handleRetransmuteSettingChange()),
             config.onSettingChange(GOLD_RATE_SETTING, () => this.handleRetransmuteSettingChange()),
@@ -799,6 +802,18 @@ class AlchemyBestItems {
         for (const select of this.modal.querySelectorAll('[data-mwi-pricing-side]')) {
             syncPricingSideSelect(select);
         }
+        this._syncPricingVisibility();
+    }
+
+    /**
+     * Hide the header's dropdowns while the dialog is folded, and while Iron Cow Mode holds the pricing settings.
+     * @param {boolean} [folded] - Whether the dialog is minimized
+     */
+    _syncPricingVisibility(folded = Boolean(this.minimizeCtl?.collapsed)) {
+        const hidden = folded || pricingRowsLocked();
+        for (const select of this.modal?.querySelectorAll('[data-mwi-pricing-side]') ?? []) {
+            select.style.display = hidden ? 'none' : '';
+        }
     }
 
     /**
@@ -810,6 +825,7 @@ class AlchemyBestItems {
      * @param {'instant'|'patient'|'patientTick'} choice - The option chosen
      */
     choosePricingSide(side, choice) {
+        if (pricingRowsLocked()) return;
         this._applyingPricingChoice = true;
         try {
             applyPricingSideChoice(side, choice);
@@ -1204,7 +1220,9 @@ class AlchemyBestItems {
             : entry;
         // A rate that earns nothing is never checked
         const volumeCheck =
-            entry.profitPerHour > 0 ? volumeCheckOf(entry.profitData, sells, capped.unmeasured, buys) : null;
+            entry.profitPerHour > 0
+                ? volumeCheckOf(entry.profitData, sells, capped.unmeasured, liquidityCapEnabled('buying') ? buys : [])
+                : null;
         const bounded = volumeCheck ? { ...limited, volumeCheck } : limited;
         if (!entry.retransmute) return bounded;
         const { retransmute: _retransmute, plainProfitPerHour, ...row } = entry;
@@ -2114,7 +2132,9 @@ class AlchemyBestItems {
             return (
                 'Outputs are valued as materials you keep, at what they would cost you to buy (the buy side of ' +
                 'your pricing, no market tax). Nothing is sold' +
-                (this.volumeCapOn() ? ', so only what it buys is capped by market volume.\n' : '.\n') +
+                (this.volumeCapOn() && liquidityCapEnabled('buying')
+                    ? ', so only what it buys is capped by market volume.\n'
+                    : '.\n') +
                 `Selling every output instead: ${formatKMB(Math.round(item.marketProfitPerHour))}/hr` +
                 // Other rows' figures are volume capped; this one was never checked
                 (this.volumeCapOn() ? ' (not capped by market volume)' : '')
@@ -2947,8 +2967,7 @@ class AlchemyBestItems {
                 // A folded card must not keep the dark backdrop or swallow clicks meant for the game, and the
                 // price dropdowns have no room beside the status line
                 foldModalBackdrop(this.modal, content, collapsed);
-                buySelect.style.display = collapsed ? 'none' : '';
-                sellSelect.style.display = collapsed ? 'none' : '';
+                this._syncPricingVisibility(collapsed);
                 if (!collapsed && this.modal) this.renderTable();
             },
         });

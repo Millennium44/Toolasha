@@ -42,7 +42,13 @@
 import dataManager from '../../core/data-manager.js';
 import config from '../../core/config.js';
 import storage from '../../core/storage.js';
-import { registerSyncMerge, registerSyncRetention, onSyncPullApplied } from '../../utils/sync-merge-registry.js';
+import {
+    mergeForKey,
+    registerSyncMerge,
+    registerSyncRetention,
+    retentionDrops,
+    onSyncPullApplied,
+} from '../../utils/sync-merge-registry.js';
 import { readScoped } from '../../utils/character-key.js';
 import { timeChunkId, recordKeysFor, registerCharacterScopedPrefix } from '../../utils/chunked-history.js';
 import { detectFills, trimLedger, repairOverRecorded, LEDGER_RECORD_CAP } from '../../utils/trade-ledger.js';
@@ -120,6 +126,10 @@ const STATE_BASE = 'tradeLedgerState';
  * database costs a pause rather than the session.
  */
 export const MIGRATION_TIMEOUT_MS = 15000;
+
+/** How long until baselines a pull wrote are read again after a read that failed; doubles up to the longest */
+const PULL_RETRY_MS = 250;
+const PULL_RETRY_MAX_MS = 30000;
 
 /**
  * Resolve to `fallback` if `promise` has not settled within `timeoutMs`.
@@ -465,24 +475,239 @@ registerSyncMerge({
     label: 'Trade ledger fills',
     split: splitSingleKey,
 });
+/**
+ * What one upload works out about each character's doubled rows, by the upload's own pair of sides: every day record
+ * of a character is folded with the same pair, and a listing's fills can span days.
+ * @type {WeakMap<Array<Object>, Map<string, {cut: Set<string>, hold: Set<string>}>>}
+ */
+const uploadDoubles = new WeakMap();
+
+/**
+ * Every fill count some listings have in one or more log, archive and baseline records.
+ * @param {Array<[string, *]>} entries - Storage keys and their values, all of one character
+ * @param {Map<number, *>} wanted - The listings to look for, as its keys
+ * @returns {Map<number, {finals: Set<number>, highest: number}>} Per listing: the counts of rows the game itself
+ *   finished (`filled`, never one an import stamped), and the highest count of any kind
+ */
+function fillCounts(entries, wanted) {
+    const counts = new Map();
+    const note = (id, filled, final) => {
+        const count = Number(filled);
+        if (!wanted.has(id) || !(count > 0)) return;
+        if (!counts.has(id)) counts.set(id, { finals: new Set(), highest: 0 });
+        const entry = counts.get(id);
+        entry.highest = Math.max(entry.highest, count);
+        if (final) entry.finals.add(count);
+    };
+    for (const [key, value] of entries) {
+        if (key.startsWith(`${STATE_BASE}_`)) {
+            for (const [id, entry] of Object.entries(value || {})) note(Number(id), entry?.filledQuantity, false);
+        } else if (Array.isArray(value)) {
+            for (const row of value) {
+                const imported = row?.importedAt !== undefined && row?.importedAt !== null;
+                note(Number(row?.id), row?.filledQuantity, row?.status === TRUSTED_LOG_STATUS && !imported);
+            }
+        }
+    }
+    return counts;
+}
+
+/**
+ * @param {{finals: Set<number>, highest: number}|undefined} counts - From {@link fillCounts}
+ * @returns {number|null} The listing's final count, or null when there is none or the records disagree about it: two
+ *   different finals, or any count above the final
+ */
+function agreedFinal(counts) {
+    if (counts?.finals.size !== 1) return null;
+    const [final] = counts.finals;
+    return counts.highest > final ? null : final;
+}
+
+/**
+ * The units one listing's rows stand for, each fill counted once: a trimmed row and its original, or two trims of it,
+ * are copies of one fill, while two untrimmed rows at one millisecond are two.
+ * @param {Array<Object>} rows - Fill records of one listing
+ * @returns {number} Their units
+ */
+function unitsOnce(rows) {
+    const fills = new Map();
+    for (const row of rows) {
+        const fill = fills.get(row.t) || { whole: 0, trimmed: 0 };
+        const quantity = Number(row.quantity) || 0;
+        if (row.trimmed) fill.trimmed = Math.max(fill.trimmed, quantity);
+        else fill.whole += quantity;
+        fills.set(row.t, fill);
+    }
+    return [...fills.values()].reduce((sum, fill) => sum + Math.max(fill.whole, fill.trimmed), 0);
+}
+
+/**
+ * The rows of one listing that were recorded twice, going by its final count: what the load repair would not keep.
+ *
+ * Only whole rows are named. Where the count falls inside a row the repair makes a new, smaller one; until that very
+ * row is among these, every copy of that fill stays, the original and those other devices trimmed to other sizes.
+ * Nothing is named unless the repair gives the same answer with and without the named rows, and what stays still adds
+ * up to the count (or to all there was).
+ * @param {Array<Object>} unsorted - The listing's rows from both sides
+ * @param {number} final - Its final count
+ * @returns {Array<string>} Their {@link fillKey}s
+ */
+function rowsPastFinal(unsorted, final) {
+    // In time order, as the repair answers when it cuts: when it does not, it answers in the order it was given
+    const rows = [...unsorted].sort((a, b) => a.t - b.t);
+    const caps = new Map([[rows[0].listingId, final]]);
+    const { records, repairedIds } = repairOverRecorded(rows, caps);
+    if (repairedIds.size === 0) return [];
+    const have = new Set(rows.map(fillKey));
+    const kept = new Set(records.map(fillKey));
+    const unmade = new Set(records.filter((row) => !have.has(fillKey(row))).map(trimStamp));
+    const named = new Set(rows.map(fillKey).filter((id) => !kept.has(id)));
+    for (const row of rows) if (unmade.has(trimStamp(row))) named.delete(fillKey(row));
+    const stay = rows.filter((row) => !named.has(fillKey(row)));
+    if (unitsOnce(stay) < Math.min(final, unitsOnce(rows))) return [];
+    const left = repairOverRecorded(stay, caps).records;
+    const same = (a, b) => a.length === b.length && a.every((row, index) => fillKey(row) === fillKey(b[index]));
+    return same(records, left) ? [...named] : [];
+}
+
+/**
+ * The rows of one character an upload leaves out of the gist as recorded twice.
+ *
+ * The proof is a finished listing's own fill count, and it has to be in the gist: a log or archive row there that the
+ * game stamped `filled`. A listing whose records disagree about the count, on either side, is never cut.
+ *
+ * `hold` is judged by what the gist's own records will say once this upload lands, since the next device judges by
+ * those alone: rows it would cut must not be sent, or the two would upload for ever. Where this device knows a count
+ * that contradicts them and its records cannot carry it, it therefore cuts nothing and, with `cleaning`, adds nothing
+ * either; its next load moves the count into the archive, which does travel.
+ *
+ * Only what the upload will still hold is judged. Once the days are folded it drops every day below the highest cap
+ * floor of either side: a row there, often only on a device that has not been open since, must not stand in for a
+ * newer one, or the newer one is cut for it and then it goes too.
+ * @param {{sides: [Object, Object], cleanGist?: boolean}} context - The upload's fold context: this device's keys in
+ *   the store, then the gist's
+ * @param {string} charId - Whose rows
+ * @returns {{cut: Set<string>, hold: Set<string>}} Rows that may leave the gist, and rows of this device not to add
+ *   to it, by {@link fillKey}
+ */
+function doubledRows(context, charId) {
+    const inPlay = context.sides.flatMap((side) => Object.keys(side || {}));
+    const dropped = retentionDrops(LEDGER_STORE, inPlay);
+    const [mine, theirs] = context.sides.map((side) =>
+        Object.fromEntries(Object.entries(side || {}).filter(([key]) => !dropped.has(key)))
+    );
+    const byListing = new Map();
+    const seen = new Set();
+    const cut = new Set();
+    const hold = new Set();
+    for (const side of [theirs, mine]) {
+        for (const [key, value] of Object.entries(side)) {
+            if (!key.startsWith(`${RECORD_PREFIX}_${charId}_`) || !Array.isArray(value)) continue;
+            // The fold of this day could reach the record cap and lose its oldest rows: nothing is certain to stay
+            const other = side === mine ? theirs[key] : mine[key];
+            if (value.length + (other?.length ?? 0) > LEDGER_RECORD_CAP) return { cut, hold };
+            for (const row of value) {
+                if (!row?.itemHrid || !Number.isFinite(row.listingId) || seen.has(fillKey(row))) continue;
+                seen.add(fillKey(row));
+                if (byListing.has(row.listingId)) byListing.get(row.listingId).push(row);
+                else byListing.set(row.listingId, [row]);
+            }
+        }
+    }
+    for (const [id, rows] of byListing) if (rows.length < 2) byListing.delete(id);
+    if (byListing.size === 0) return { cut, hold };
+
+    const isEvidence = (key) =>
+        key === charKey(LISTING_LOG_BASE, charId) ||
+        key === charKey(STATE_BASE, charId) ||
+        key.startsWith(`${ARCHIVE_PREFIX}_${charId}_`);
+    const evidenceOf = (side) => Object.entries(side).filter(([key]) => isEvidence(key));
+    const landed = evidenceOf(theirs).filter(([key]) => !Object.hasOwn(mine, key));
+    for (const [key, value] of evidenceOf(mine)) {
+        if (!Object.hasOwn(theirs, key)) {
+            landed.push([key, value]);
+            continue;
+        }
+        const registration = mergeForKey(LEDGER_STORE, key);
+        // No fold to ask: both copies count, and a difference between them leaves the listing alone
+        if (!registration) landed.push([key, value], [key, theirs[key]]);
+        else landed.push([key, registration.merge(value, theirs[key], { ...context, key })]);
+    }
+    const inGist = fillCounts(evidenceOf(theirs), byListing);
+    const known = fillCounts([...evidenceOf(mine), ...evidenceOf(theirs)], byListing);
+    const after = fillCounts(landed, byListing);
+    for (const [id, rows] of byListing) {
+        const final = agreedFinal(after.get(id));
+        if (final === null || !inGist.get(id)?.finals.size) continue;
+        const agreed = agreedFinal(known.get(id)) === final;
+        if (!agreed && !context.cleanGist) continue;
+        for (const key of rowsPastFinal(rows, final)) {
+            hold.add(key);
+            if (agreed) cut.add(key);
+        }
+    }
+    return { cut, hold };
+}
+
+/**
+ * The fold an upload applies to one day record: the union, less rows the gist proves doubled (see {@link doubledRows}).
+ *
+ * This device's own such rows are never sent. Those the gist already holds leave it only with `context.cleanGist`:
+ * the releases before `LEDGER_CLEAN_FROM` upload the plain union and would put them back, and this device would take
+ * them out again, for ever. A day only one side holds is not folded at all: it goes up whole, and a later upload
+ * judges it. Without the upload's sides (a write-time or legacy fold) it is the plain union.
+ * @param {Array<Object>} base - One copy
+ * @param {Array<Object>} fresh - The other
+ * @param {{key?: string, sides?: [Object, Object], cleanGist?: boolean}} [context] - The upload's fold context
+ * @returns {Array<Object>} The day record the gist should hold
+ */
+function mergeDayForSync(base, fresh, context) {
+    const union = mergeRecords(base, fresh);
+    const charId = DAY_RECORD_RE.exec(context?.key ?? '')?.[1];
+    if (!charId || context.forUpload !== true || !Array.isArray(context.sides)) return union;
+    try {
+        let byChar = uploadDoubles.get(context.sides);
+        if (!byChar) uploadDoubles.set(context.sides, (byChar = new Map()));
+        if (!byChar.has(charId)) byChar.set(charId, doubledRows(context, charId));
+        const { cut, hold } = byChar.get(charId);
+        if (hold.size === 0) return union;
+        const day = context.sides[1]?.[context.key];
+        const inGist = new Set(Array.isArray(day) ? day.filter(Boolean).map(fillKey) : []);
+        return union.filter((row) => {
+            const id = fillKey(row);
+            return inGist.has(id) ? !(context.cleanGist && cut.has(id)) : !hold.has(id);
+        });
+    } catch (error) {
+        console.error('[TradeLedger] Could not judge a day for upload; keeping the union:', error);
+        return union;
+    }
+}
+
 /*
  * A pull folds a day record through the store's `_foldPulledDay`, not the plain union: the over-recorded repair
  * cuts doubled fills on load and leaves no tombstone, so the union with a gist that still holds them brought the
- * cut rows back on every pull, wrote the day, latched it and asked for a reload that cut them again. Uploads keep
- * the plain union (`merge`): the gist is every device's copy, and this device's cut is not another device's to
- * inherit.
+ * cut rows back on every pull, wrote the day, latched it and asked for a reload that cut them again. An upload folds
+ * through `mergeDayForSync`, which judges by what the gist itself proves rather than by this device's cut.
+ *
+ * A pull does not latch another character's day: this page holds none of its rows, every write of a day record folds
+ * what is stored inside its own transaction, and that character's page reads storage when it opens.
  */
 registerSyncMerge({
     store: LEDGER_STORE,
     prefix: `${RECORD_PREFIX}_`,
-    merge: mergeRecords,
+    merge: (base, fresh, context) => mergeDayForSync(base, fresh, context),
+    wantsContext: true,
+    // Nothing beside the key has to be read on a pull; naming none is what asks for `key` and `sides`
+    companions: () => [],
     pull: (local, incoming, context) => tradeLedgerStore._foldPulledDay(local, incoming, context),
+    livePullSafe: (key) => tradeLedgerStore._takesPull(key),
     label: 'Trade ledger fills (daily)',
 });
 registerSyncMerge({
     store: LEDGER_STORE,
     base: STATE_BASE,
     merge: mergeStates,
+    livePullSafe: (key) => tradeLedgerStore._takesPull(key),
     label: 'Trade ledger baselines',
 });
 
@@ -518,6 +743,8 @@ class TradeLedgerStore {
         this.unreadDays = [];
         /** One-shot callbacks waiting for the load to end (see {@link onceLoaded}) */
         this._loadWaiters = new Set();
+        /** Callbacks for each sync pull read into memory (see {@link onPulled}) */
+        this._pullListeners = new Set();
         this.initHandler = null;
         this.updateHandler = null;
         this._recordsChain = null;
@@ -537,6 +764,13 @@ class TradeLedgerStore {
         this._generation = 0;
         /** What waits while a login's re-read runs, oldest first (see {@link _afterReread}); null when none does */
         this._held = null;
+        /**
+         * A pull that writes this ledger: 'landing' from the moment it asks (see {@link _takesPull}) until it is
+         * announced, then 'landed' until memory has been read again. Until then memory's baselines may be behind
+         * the stored ones, so every live update is read only after a re-read.
+         * @type {'landing'|'landed'|null}
+         */
+        this._pulling = null;
         /**
          * The character id `records` and `states` were loaded for, set where {@link load} marks the ledger loaded and
          * cleared by {@link handleCharacterSwitch}. The data manager moves its current id one macrotask before it
@@ -653,6 +887,73 @@ class TradeLedgerStore {
     }
 
     /**
+     * Whether a day record belongs to a character this page neither shows nor holds in memory.
+     *
+     * Rows still waiting for storage (`_unsavedFills`) do not count: their write folds into whatever is stored when it
+     * lands, and never waited for a latch. Before a login names a character every day might be the one about to load.
+     * @param {string} key - Storage key
+     * @returns {boolean} True when nothing here could be behind the stored copy
+     * @private
+     */
+    _holdsNothingOf(key) {
+        const charId = this._ownerOfKey(key);
+        const current = dataManager.getCurrentCharacterId();
+        if (!charId || !current) return false;
+        return charId !== String(current) && charId !== String(this._loadedFor);
+    }
+
+    /**
+     * @param {string} key - Storage key of a day record or of a character's baselines
+     * @returns {string|null} Whose it is
+     * @private
+     */
+    _ownerOfKey(key) {
+        const day = DAY_RECORD_RE.exec(key)?.[1];
+        if (day) return day;
+        return key.startsWith(`${STATE_BASE}_`) ? key.slice(STATE_BASE.length + 1) : null;
+    }
+
+    /**
+     * Whether a sync pull may write a day record or the baselines now without a reload.
+     *
+     * Every write here folds (rows by union, baselines furthest along), so the pulled copy is safe; what can go
+     * wrong is a live update compared with a baseline from before the pull, which would record the pulled fill
+     * again. So the question itself, asked before the pull writes and again after, marks the ledger: from there
+     * on a live update waits for a re-read, until one has succeeded after the pull ({@link _rereadAfterPull}).
+     * Refused, which leaves the reload message, while a load or a login's re-read is running (it can have read the
+     * rows before the pull and the baselines after), between two characters, and on a store that is not split.
+     * @param {string} key - Storage key
+     * @returns {boolean} True when the pull may leave the key open
+     * @private
+     */
+    _takesPull(key) {
+        if (this._holdsNothingOf(key)) return true;
+        const current = dataManager.getCurrentCharacterId();
+        if (!current || this._ownerOfKey(key) !== String(current)) return false;
+        // Never switched on: nothing in memory, and switching it on reads what is stored
+        if (!this.isInitialized && !this.isLoaded) return true;
+        if (!this.isLoaded || this._departing() || this._legacy) return false;
+        // One a live update started while this pull lands is followed by another once the pull is announced
+        if (this._held && !this._pulling) return false;
+        // The pull report asks too, long after; only a pull under way has anything to wait for
+        if (storage.isRestoreInProgress?.()) this._pulling = 'landing';
+        return true;
+    }
+
+    /**
+     * Read the ledger again once a pull that wrote it is announced, rows and baselines together. Live updates wait
+     * meanwhile. Baselines that cannot be read are tried again, and what waits is not compared before they are in.
+     * @returns {Promise<void>}
+     * @private
+     */
+    async _rereadAfterPull() {
+        if (!this._pulling) return;
+        this._pulling = 'landed';
+        // A re-read already under way sees the mark when it ends, and reads once more before anything waiting is read
+        if (!this._held) await this._afterReread(() => {});
+    }
+
+    /**
      * Store a departing character's baselines from the gap before the switch lands (see {@link _departing}).
      *
      * {@link saveStates} reads the current id and stands down on the switch, which is right for every other
@@ -682,8 +983,8 @@ class TradeLedgerStore {
     /**
      * Write every held fill, each folded into its stored record as it lands.
      *
-     * The rows alone, in a transaction opened in this tick, so a page closing a moment later still lands them. Three
-     * things follow from writing only the rows and folding inside the write:
+     * In a transaction opened in this tick, so a page closing a moment later still lands them. Three
+     * things follow from writing only the new rows (and their baseline entries) and folding inside the write:
      *
      * - No read comes first, so one that fails cannot hold a fill back. That read guarded against a blind overwrite;
      *   a fold cannot be one, since it sees what is stored and adds to it. Only a failed write leaves a row held.
@@ -691,8 +992,8 @@ class TradeLedgerStore {
      *   there, and it stays up for all of that memory (`saveRecords`). A fill found after the restore is not
      *   pre-restore state and the fold takes nothing away. It cannot wait for the reload the latch asks for: a
      *   listing that ends in the meantime is gone from the next snapshot, so its row would never be found again.
-     * - Nothing new reaches disk: a row in a day record, as any build reads it, and past a latch on the baseline
-     *   record the entry that row accounts for, in the shape it always has (see {@link _writeFills}).
+     * - Nothing new reaches disk: a row in a day record, as any build reads it, and on the baseline record the
+     *   entry that row accounts for, in the shape it always has (see {@link _writeFills}).
      * @param {{force?: boolean}} [options] - `force` also writes rows whose earlier write has not answered, for page
      *   close
      * @returns {Promise<Array<void>>} Settles when every write in flight has answered; never rejects
@@ -728,10 +1029,10 @@ class TradeLedgerStore {
      * of the record was worked out before this row existed. A sync pull folds it against what is stored as it lands,
      * but a backup restore's goes down whole, row or no row.
      *
-     * With the character's baseline record latched, {@link saveStates} is refused until the reload, and the next load
-     * would find this fill again from the old baseline. So its entry moves here, past the latch like the row and in
-     * the same transaction: both land or neither does, and it stays out of a restore that is still running, whose copy
-     * can take the row away. A latch on the day records alone changes nothing here, and `saveStates` does this job.
+     * The fill's baseline entry moves in the same transaction: both land or neither does. A page that closes with
+     * the row stored and the old baseline would record the fill again on the next load, and with the record latched
+     * {@link saveStates} is refused until the reload. It stays out of a restore that is still running, whose copy can
+     * take the row away.
      * @param {string} charId - Whose fills
      * @param {string} key - The record they go in
      * @param {Array<{row: Object, writing: boolean, singleKey: boolean, advance: Object}>} entries - The held rows
@@ -746,7 +1047,7 @@ class TradeLedgerStore {
             [key]: (stored, rows) => (Array.isArray(stored) && Array.isArray(rows) ? mergeRecords(stored, rows) : rows),
         };
         const statesKey = charKey(STATE_BASE, charId);
-        if (!duringRestore && storage.isRestorePending?.(LEDGER_STORE, statesKey) === true) {
+        if (!duringRestore) {
             const advances = entries.map((entry) => entry.advance);
             batch[statesKey] = {};
             folds[statesKey] = (stored) => advanceStoredBaselines(stored, advances, storage.FOLD_DELETE);
@@ -1155,6 +1456,7 @@ class TradeLedgerStore {
         };
         this.updateHandler = (data) => {
             if (this._held) this._held.push(() => this.handleMarketUpdate(data));
+            else if (this._pulling) void this._afterReread(() => this.handleMarketUpdate(data));
             else this.handleMarketUpdate(data);
         };
 
@@ -1168,7 +1470,8 @@ class TradeLedgerStore {
      * A page that logs in again kept its baselines from before the connection dropped. Another tab may have had
      * the game meanwhile and recorded fills; compared with the old baselines the login shows those fills a second
      * time. Live updates that arrive during the read wait behind the login, in order. A read that fails or hangs
-     * leaves memory as it was, and the login is read against that. A ledger turned off, a character switch or the
+     * leaves memory as it was, and the login is read against that, unless a sync pull has just written: then the
+     * read is tried again until the pulled baselines are in. A ledger turned off, a character switch or the
      * page closing meanwhile does not wait: see {@link _readHeld}.
      * @param {() => void} readLogin - Reads the login's listings
      * @returns {Promise<void>}
@@ -1186,8 +1489,53 @@ class TradeLedgerStore {
         }
         const held = [readLogin];
         this._held = held;
-        await withTimeout(this.load({ reread: true }), MIGRATION_TIMEOUT_MS, undefined);
-        if (this._held === held) this._readHeld();
+        let landed;
+        let whole;
+        let current;
+        let wait = PULL_RETRY_MS;
+        // What waits is read against memory as it is if the page closes during the read below, so a pull's baselines
+        // are taken ahead of it. They are stored with their rows, so memory can hold them before it holds the rows.
+        if (this._pulling) await withTimeout(this._adoptStoredBaselines(), MIGRATION_TIMEOUT_MS, undefined);
+        if (this._held !== held) return;
+        do {
+            // A pull that wrote and was never announced (applying it threw afterwards) is over once its hold is
+            if (this._pulling === 'landing' && !storage.isRestoreInProgress?.()) this._pulling = 'landed';
+            landed = this._pulling === 'landed';
+            whole = await withTimeout(this.load({ reread: true }), MIGRATION_TIMEOUT_MS, false);
+            if (this._held !== held) return;
+            // What waits is never read against the baselines from before a pull that has landed: that records the
+            // fills it brought a second time, and nothing cuts them while the listing is open
+            current =
+                whole ||
+                this._pulling !== 'landed' ||
+                (await withTimeout(this._adoptStoredBaselines(), MIGRATION_TIMEOUT_MS, false));
+            if (this._held !== held) return;
+            if (!current) {
+                const delay = wait;
+                await new Promise((resolve) => setTimeout(resolve, delay));
+                if (this._held !== held) return;
+                wait = Math.min(wait * 2, PULL_RETRY_MAX_MS);
+            }
+            // A pull announced during that read may have landed between its rows and its baselines: read again
+        } while (!current || (!landed && this._pulling === 'landed'));
+        const pulled = landed && whole && this._pulling === 'landed';
+        if (pulled) this._pulling = null;
+        this._readHeld();
+        if (pulled) this._announcePulled();
+    }
+
+    /**
+     * Fold the stored baselines into memory, and nothing else: one read, where {@link load} makes many.
+     * @returns {Promise<boolean>} Whether memory now holds what is stored; false when it could not be read
+     * @private
+     */
+    async _adoptStoredBaselines() {
+        const charId = ledgerCharId();
+        const started = this._generation;
+        const probe = await storage.tryGet(charKey(STATE_BASE, charId), LEDGER_STORE);
+        if (!probe || this._generation !== started || ledgerCharId() !== charId) return false;
+        if (probe.found) this.states = mergeStates(probe.value, this.states);
+        return true;
     }
 
     /**
@@ -1211,6 +1559,27 @@ class TradeLedgerStore {
     }
 
     /**
+     * Call back each time a sync pull has been read into memory, for a view that is open while it lands.
+     * @param {() => void} callback - Called with nothing
+     * @returns {() => void} Stops calling
+     */
+    onPulled(callback) {
+        this._pullListeners.add(callback);
+        return () => this._pullListeners.delete(callback);
+    }
+
+    /** @private */
+    _announcePulled() {
+        for (const callback of [...this._pullListeners]) {
+            try {
+                callback();
+            } catch (error) {
+                console.error('[TradeLedger] Failed to tell a view about a pull:', error);
+            }
+        }
+    }
+
+    /**
      * Load records and listing-state baselines from storage.
      *
      * A read that could not be made is not an empty ledger: each key is probed
@@ -1225,7 +1594,7 @@ class TradeLedgerStore {
      * a single key that has come back from somewhere.
      * @param {{reread?: boolean}} [options] - `reread` for a ledger already in memory: a read that fails then leaves
      *   its answer about what could not be read as it was, since memory still holds what the first load read
-     * @returns {Promise<void>}
+     * @returns {Promise<boolean>} Whether everything stored was read, rows and baselines
      */
     async load({ reread = false } = {}) {
         // The character is captured once, before the first read, and every key
@@ -1242,11 +1611,12 @@ class TradeLedgerStore {
         const current = () => this._generation === started && ledgerCharId() === charId;
         const capsEpoch = this._capsEpoch;
         let unreadable = false;
+        let statesRead = false;
         /** Days that could not be read; one the split met after it was given up on does not reach this load */
         let days = [];
         try {
             const markerProbe = await storage.tryGet(charKey(SPLIT_MARKER_BASE, charId), LEDGER_STORE);
-            if (!current()) return;
+            if (!current()) return false;
             if (markerProbe === null) {
                 unreadable = true;
                 console.warn('[TradeLedger] Records could not be read; keeping the in-memory copy');
@@ -1255,19 +1625,19 @@ class TradeLedgerStore {
                 const buckets = await this._readBuckets(charId);
                 let stored = buckets.records;
                 const legacyProbe = await storage.tryGet(charKey(RECORDS_BASE, charId), LEDGER_STORE);
-                if (!current()) return;
+                if (!current()) return false;
                 unreadable = !buckets.readable || legacyProbe === null;
                 // Only when nothing else is missing do the days say all of it
                 if (legacyProbe !== null) days = buckets.unreadDays;
                 if (legacyProbe?.found && Array.isArray(legacyProbe.value)) {
                     stored = mergeRecords(stored, legacyProbe.value);
                     await withTimeout(this._absorbLegacy(charId, legacyProbe.value), MIGRATION_TIMEOUT_MS, undefined);
-                    if (!current()) return;
+                    if (!current()) return false;
                 }
                 this.records = mergeRecords(stored, this.records);
             } else {
                 const recordsProbe = await storage.tryGet(charKey(RECORDS_BASE, charId), LEDGER_STORE);
-                if (!current()) return;
+                if (!current()) return false;
                 if (recordsProbe === null) {
                     unreadable = true;
                     console.warn('[TradeLedger] Records could not be read; keeping the in-memory copy');
@@ -1275,7 +1645,7 @@ class TradeLedgerStore {
                     const stored = recordsProbe.found
                         ? recordsProbe.value
                         : (await readScoped(RECORDS_BASE, LEDGER_STORE, [])) || [];
-                    if (!current()) return;
+                    if (!current()) return false;
                     // A split that hangs must not hold up the features that
                     // initialize after this one: fall back to the legacy path
                     const unreadDays = [];
@@ -1284,7 +1654,7 @@ class TradeLedgerStore {
                         MIGRATION_TIMEOUT_MS,
                         false
                     );
-                    if (!current()) return;
+                    if (!current()) return false;
                     this._legacy = !split;
                     if (unreadDays.length > 0) {
                         unreadable = true;
@@ -1295,15 +1665,16 @@ class TradeLedgerStore {
             }
 
             const statesProbe = await storage.tryGet(charKey(STATE_BASE, charId), LEDGER_STORE);
-            if (!current()) return;
+            if (!current()) return false;
             if (statesProbe === null) {
                 console.warn('[TradeLedger] Listing baselines could not be read; keeping the in-memory copy');
             } else {
                 const stored = statesProbe.found
                     ? statesProbe.value
                     : (await readScoped(STATE_BASE, LEDGER_STORE, {})) || {};
-                if (!current()) return;
+                if (!current()) return false;
                 this.states = mergeStates(stored, this.states);
+                statesRead = true;
             }
         } catch (error) {
             unreadable = true;
@@ -1312,7 +1683,7 @@ class TradeLedgerStore {
             // Keep whatever is in memory; an empty ledger here would be written
             // back over the stored one by the next fill
         }
-        if (!current()) return;
+        if (!current()) return false;
         // Rows still waiting for storage are part of this ledger however the reads above went
         const unsaved = this._unsavedFills.get(charId);
         if (unsaved) {
@@ -1332,6 +1703,7 @@ class TradeLedgerStore {
         // would otherwise wait for this character's next fill to go
         if (!this._legacy && this.records.length >= LEDGER_RECORD_CAP) this.saveRecords(new Set());
         this._repairOverRecorded(null, capsEpoch);
+        return !unreadable && statesRead;
     }
 
     /**
@@ -2175,6 +2547,7 @@ class TradeLedgerStore {
     async handleCharacterSwitch() {
         this.disable();
         this._generation += 1;
+        this._pulling = null;
         this._statesOwed = false;
         this._writtenDays = new Map();
         this._pullCaps = null;
@@ -2212,6 +2585,11 @@ storage.onBeforeTeardown?.(() => {
 });
 
 // A row written while the pull was running has to be written again now it has landed (see `_writeFills`)
-onSyncPullApplied(() => tradeLedgerStore._retryUnsaved());
+onSyncPullApplied(async () => {
+    // Ahead of the re-read, which is long: a page closed inside it must not leave a row without its baseline
+    tradeLedgerStore._retryUnsaved();
+    await tradeLedgerStore._rereadAfterPull();
+    tradeLedgerStore._retryUnsaved();
+});
 
 export default tradeLedgerStore;

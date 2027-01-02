@@ -869,3 +869,42 @@ describe('patient, instant and your price settings', () => {
         config.onSettingChange.mockImplementation(() => () => {});
     });
 });
+
+describe('XP of a run', () => {
+    const end = '2026-12-29T00:54:00.000Z'; // ten minutes after the start
+    const several = { '/skills/total_level': 3000, '/skills/attack': 1000, '/skills/stamina': 2000 };
+    const xpLines = (row) => [...row.querySelectorAll('.mwi-loot-log-xp')];
+    const total = (amount) => `XP: ${formatLargeNumber(amount, 1)} total`;
+    const rated = (amount) => `${total(amount)}, ${formatLargeNumber(amount * 6, 1)}/hr`;
+
+    test.each([
+        ['several skills, total level left out', { xpGains: several, endTime: end }, rated(3000)],
+        ['one skill', { xpGains: { '/skills/alchemy': 500 }, endTime: end }, rated(500)],
+        ['a run too short for a rate', { xpGains: several }, total(3000)],
+        ['no duration', { xpGains: several, endTime: undefined }, total(3000)],
+        ['no priced drops', { xpGains: several, endTime: end, drops: {} }, rated(3000)],
+        ['no drops at all', { xpGains: several, endTime: end, drops: undefined }, rated(3000)],
+        ['enhancing', { xpGains: several, endTime: end, actionHrid: '/actions/enhancing/enhance' }, rated(3000)],
+        ['no XP', { xpGains: {}, endTime: end }, null],
+    ])('%s', (_name, extra, expected) => {
+        const entry = transmute(extra);
+        const row = drawNative(entry);
+        expect(xpLines(row).map((el) => el.textContent)).toEqual(expected ? [expected] : []);
+
+        // A grown entry is redrawn on the same row, still with one line
+        if (!expected) return;
+        const grown = { ...entry, xpGains: { '/skills/alchemy': 9000 } };
+        stats.currentLootLogData = [grown];
+        stats.processLootLogElement(row, 0, 1);
+        expect(xpLines(row)).toHaveLength(1);
+        expect(xpLines(row)[0].textContent).toContain(total(9000));
+    });
+
+    test('hover lists the skills by amount, and the copied text carries the total', () => {
+        const entry = transmute({ xpGains: several, endTime: end });
+        const title = xpLines(drawNative(entry))[0].title.split('\n');
+        expect(title.map((line) => line.split(':')[0])).toEqual(['stamina', 'attack']);
+        const text = buildLootLogSummaryText(entry, { itemInfo: () => ({ name: 'x' }), actionName: () => 'Run' });
+        expect(text).toContain(rated(3000));
+    });
+});

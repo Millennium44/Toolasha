@@ -410,26 +410,26 @@ describe('copying settings from another character', () => {
         ['an iron cow pulling from a market character', true, false],
         ['a market character pulling from an iron cow', false, true],
     ])('%s keeps its own mode and the held settings', async (_name, mine, theirs) => {
-        mocks.store.set(OWN, { ...entry('ironCow_enabled', mine), ...entry('itemTooltip_profit', !mine) });
-        mocks.store.set(COW, { ...entry('ironCow_enabled', theirs), ...entry('itemTooltip_profit', !theirs) });
+        mocks.store.set(OWN, { ...entry('ironCow_enabled', mine), ...entry('market_showOrderTotals', !mine) });
+        mocks.store.set(COW, { ...entry('ironCow_enabled', theirs), ...entry('market_showOrderTotals', !theirs) });
         await config.loadSettings();
 
         await config.copySettingsFromCharacter('bob', IRON_COW_SETTINGS);
         await settingsStorage.whenSaved();
 
         expect(mocks.store.get(OWN).ironCow_enabled.isTrue).toBe(mine);
-        expect(mocks.store.get(OWN).itemTooltip_profit.isTrue).toBe(!mine);
+        expect(mocks.store.get(OWN).market_showOrderTotals.isTrue).toBe(!mine);
     });
 });
 
 describe('copying to or from a character with nothing stored', () => {
-    const held = (map) => [map?.ironCow_enabled?.isTrue, map?.itemTooltip_profit?.isTrue];
+    const held = (map) => [map?.ironCow_enabled?.isTrue, map?.market_showOrderTotals?.isTrue];
 
     test('push and pull leave the mode off and the held settings at their defaults, not missing', async () => {
-        const fallback = Object.values(settingsGroups).find((group) => group.settings.itemTooltip_profit).settings
-            .itemTooltip_profit.default;
+        const fallback = Object.values(settingsGroups).find((group) => group.settings.market_showOrderTotals).settings
+            .market_showOrderTotals.default;
         const cow = { ironCow_enabled: { id: 'ironCow_enabled', isTrue: true } };
-        cow.itemTooltip_profit = { id: 'itemTooltip_profit', isTrue: !fallback };
+        cow.market_showOrderTotals = { id: 'market_showOrderTotals', isTrue: !fallback };
 
         await settingsStorage.syncSettingsToAllCharacters(cow, ['bob'], IRON_COW_SETTINGS);
         expect(held(mocks.store.get(COW))).toEqual([false, fallback]);
@@ -454,7 +454,7 @@ describe('copying to a character with an older map', () => {
         const lacked = [
             'market_enhanceProfitPerHour',
             'labyrinthMissingSuppliesButton',
-            'itemTooltip_multiActionProfit',
+            'market_showQueueLength',
             'networth_abilityBooksAsInventory',
         ];
         const whole = structuredClone(config.settingsMap);
@@ -489,33 +489,33 @@ describe('copying settings to another character', () => {
     });
 
     test('an iron cow keeps its mode and the settings the mode holds off', async () => {
-        config.setSetting('itemTooltip_profit', true);
+        config.setSetting('market_showOrderTotals', true);
         config.setSetting('chatCommands', false);
         mocks.store.set(COW, {
             ironCow_enabled: { id: 'ironCow_enabled', isTrue: true },
-            itemTooltip_profit: { id: 'itemTooltip_profit', isTrue: false },
+            market_showOrderTotals: { id: 'market_showOrderTotals', isTrue: false },
         });
 
         await copyToAll();
 
         const map = mocks.store.get(COW);
         expect(map.ironCow_enabled.isTrue).toBe(true);
-        expect(map.itemTooltip_profit.isTrue).toBe(false);
+        expect(map.market_showOrderTotals.isTrue).toBe(false);
         expect(map.chatCommands.isTrue).toBe(false);
     });
 
     test('an iron cow source neither switches the mode on nor carries what it holds off', async () => {
         config.setSetting('ironCow_enabled', true);
-        config.setSetting('itemTooltip_profit', false);
+        config.setSetting('market_showOrderTotals', false);
         mocks.store.set(COW, {
             ironCow_enabled: { id: 'ironCow_enabled', isTrue: false },
-            itemTooltip_profit: { id: 'itemTooltip_profit', isTrue: true },
+            market_showOrderTotals: { id: 'market_showOrderTotals', isTrue: true },
         });
 
         await copyToAll();
 
         expect(mocks.store.get(COW).ironCow_enabled.isTrue).toBe(false);
-        expect(mocks.store.get(COW).itemTooltip_profit.isTrue).toBe(true);
+        expect(mocks.store.get(COW).market_showOrderTotals.isTrue).toBe(true);
         expect(mocks.store.get(OWN).ironCow_enabled.isTrue).toBe(true);
     });
 });

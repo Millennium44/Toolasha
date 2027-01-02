@@ -191,6 +191,8 @@ export function createPricingQuickSettings({ selectCssText = '', onChange } = {}
         const locked = pricingQuickSettingsLocked();
         select.disabled = locked;
         select.title = locked ? IRON_COW_LOCK_TITLE : select.title;
+        // Not offered at all while Iron Cow Mode holds the pricing settings
+        select.style.display = pricingRowsLocked() ? 'none' : '';
     }
 
     /** Resync all three dropdowns to the current settings and lock state. */

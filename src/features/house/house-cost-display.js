@@ -15,7 +15,9 @@ import { unclaimedBoughtCount } from '../../utils/material-calculator.js';
 import { createTimerRegistry } from '../../utils/timer-registry.js';
 import { createAutofillManager } from '../../utils/marketplace-autofill.js';
 import { testerShopEnabled } from '../../utils/tester-shop.js';
-import { goalPlanner, missingMaterialsButton } from '../../utils/bundle-bridge.js';
+import { craftPlannerHandoff, goalPlanner, missingMaterialsButton } from '../../utils/bundle-bridge.js';
+import { cannotBuy } from '../../utils/ironcow-valuation.js';
+import { planShortfalls } from '../../utils/plan-shortfalls.js';
 import domObserver from '../../core/dom-observer.js';
 import { addStyles, removeStyles } from '../../utils/dom.js';
 import {
@@ -285,6 +287,16 @@ class HouseCostDisplay {
                 this.refresh();
             }
         });
+
+        // The footer's button follows Iron Cow Mode and the Craft Planner's switch. Deferred, so the planner has
+        // had the change first
+        for (const key of ['ironCow_enabled', 'craftPlanner']) {
+            config.onSettingChange(key, () => {
+                setTimeout(() => {
+                    if (this.isInitialized) this._refreshCurrentModal();
+                }, 0);
+            });
+        }
 
         // Materials are priced on the player's Buy side: an open modal reprices when it moves
         for (const key of ['profitCalc_pricingMode', ...PATIENT_TICK_SETTING_KEYS]) {
@@ -1014,11 +1026,11 @@ class HouseCostDisplay {
         if (vendorNote) totalDiv.title = vendorNote;
         footer.appendChild(totalDiv);
 
-        // Add Missing Mats Marketplace button if any materials are missing
+        // Add Missing Mats Marketplace button if any materials are missing; whoever cannot buy plans them instead
         const missingMaterials = this.getMissingMaterials(costData);
         if (missingMaterials.length > 0) {
-            const button = this.createMissingMaterialsButton(missingMaterials);
-            footer.appendChild(button);
+            if (!cannotBuy()) footer.appendChild(this.createMissingMaterialsButton(missingMaterials));
+            else if (craftPlannerHandoff()?.isAvailable()) footer.appendChild(this.createPlanButton(costData));
         }
 
         fragment.appendChild(footer);
@@ -1152,6 +1164,59 @@ class HouseCostDisplay {
     }
 
     /**
+     * The button that adds the missing materials to the Craft Planner, with what the last press said under it.
+     * @param {Object} costData - Cost data from calculator
+     * @returns {HTMLElement}
+     */
+    createPlanButton(costData) {
+        const room = billRoom;
+        const box = document.createElement('div');
+        const button = this.createMissingMaterialsButton(null);
+        button.textContent = 'Plan these';
+        button.title = 'Add the missing materials to the Craft Planner, to make them.';
+        button.dataset.planShortfalls = '1';
+        const note = document.createElement('div');
+        note.dataset.planNote = '1';
+        note.style.cssText = 'margin-top: 6px; font-size: 0.85rem; text-align: center; overflow-wrap: anywhere;';
+        const last = this._planNote;
+        if (last?.who === dataManager.getCurrentCharacterId?.() && last.room === room) note.textContent = last.text;
+        button.addEventListener('click', () => this.planMissingMaterials(costData, room));
+        box.append(button, note);
+        return box;
+    }
+
+    /**
+     * Hand what the bill is short of now to the Craft Planner. Coins are not a material to plan.
+     * @param {Object} costData - Cost data from calculator
+     * @param {string} room - The bill's house room
+     */
+    async planMissingMaterials(costData, room) {
+        const planner = craftPlannerHandoff();
+        const who = dataManager.getCurrentCharacterId?.() ?? null;
+        if (this._planBusy || !planner?.isAvailable()) return;
+        billRoom = room;
+        const wanted = new Map(
+            this.getMissingMaterials(costData)
+                .filter((material) => material.itemHrid !== '/items/coin')
+                .map((material) => [material.itemHrid, Math.ceil(material.missing)])
+        );
+        this._planBusy = true;
+        let text;
+        try {
+            text = await planShortfalls(planner, wanted, who);
+        } finally {
+            this._planBusy = false;
+        }
+        if (text === null) return;
+        this._planNote = { who: dataManager.getCurrentCharacterId?.(), room, text };
+        // The footer may have been rebuilt while the planner saved
+        const note =
+            this.currentModalContent?.querySelector('[data-plan-note]') ||
+            document.querySelector('.mwi-cumulative-footer [data-plan-note]');
+        if (note) note.textContent = text;
+    }
+
+    /**
      * Create missing materials marketplace button
      * @param {Array} missingMaterials - Array of missing material objects
      * @returns {HTMLElement} Button element
@@ -1190,10 +1255,12 @@ class HouseCostDisplay {
             button.style.boxShadow = '0 2px 4px rgba(0, 0, 0, 0.2)';
         });
 
-        // Click handler
-        button.addEventListener('click', async () => {
-            await this.handleMissingMaterialsClick(missingMaterials);
-        });
+        // Click handler (none for the plan button, which borrows the look and adds its own)
+        if (missingMaterials) {
+            button.addEventListener('click', async () => {
+                await this.handleMissingMaterialsClick(missingMaterials);
+            });
+        }
 
         return button;
     }

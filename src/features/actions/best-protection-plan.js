@@ -29,6 +29,7 @@ import {
     calculateEnhancementWholeAttempts,
     unclaimedBoughtCount,
 } from '../../utils/material-calculator.js';
+import { cannotBuy } from '../../utils/ironcow-valuation.js';
 
 /** Setting id: plan for the best protection when none is set */
 export const PLAN_BEST_PROTECTION_SETTING = 'enhanceSim_planBestProtection';
@@ -546,20 +547,20 @@ export function summarizeBestProtectionPlan(plan, holdings, { requirements = nul
         outLines.push(`Mirror route: build ${stepText}, then ${mirrorsText(mirrorsNeeded)} to +${plan.targetLevel}`);
         if (buys)
             outLines.push(
-                `Buys: ${buys.length ? buys.map((b) => `${formatCount(b.count)} ${b.name}`).join(' · ') : 'nothing missing'}${totalText ? `   ${totalText}` : ''}`
+                `${cannotBuy() ? 'Needs' : 'Buys'}: ${buys.length ? buys.map((b) => `${formatCount(b.count)} ${b.name}`).join(' · ') : 'nothing missing'}${totalText ? `   ${totalText}` : ''}`
             );
         outLines.push(
             next.kind === 'build'
                 ? `Next: build a +${next.level} copy (E fills ${next.attempts ?? '?'} attempts)`
                 : `Next: combine with ${mirrorsText(next.mirrors)} (E fills ${formatCount(next.mirrors)})`
         );
-        text = `Plan: ${stepText} → ${mirrorsNeeded} mirrors${buys ? ` · buys ${buysText}` : ''}${totalText ? ` · ${totalText}` : ''}`;
+        text = `Plan: ${stepText} → ${mirrorsNeeded} mirrors${buys ? ` · ${cannotBuy() ? 'needs' : 'buys'} ${buysText}` : ''}${totalText ? ` · ${totalText}` : ''}`;
     } else {
         const how =
             plan.protectFrom === 0
                 ? 'no protection'
                 : `protect from +${plan.protectFrom} with ${nameOf(plan.protectionItemHrid)}`;
-        const tail = buys ? ` · buys ${buysText}${totalText ? ` ${totalText}` : ''}` : '';
+        const tail = buys ? ` · ${cannotBuy() ? 'needs' : 'buys'} ${buysText}${totalText ? ` ${totalText}` : ''}` : '';
         outLines.push(`Best plan: ${how}${tail}`);
         text = `Plan: ${how}${tail}`;
     }

@@ -37,7 +37,7 @@ vi.mock('../../core/storage.js', () => ({
 vi.mock('../../core/config.js', () => ({
     default: {
         COLOR_TEXT_PRIMARY: '#fff',
-        getSetting: () => true,
+        getSetting: (id) => id !== 'ironCow_enabled',
         getSettingValue: (_id, value) => value,
         setSetting: () => {},
         onSettingChange: () => () => {},

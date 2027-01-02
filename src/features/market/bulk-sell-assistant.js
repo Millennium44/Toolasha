@@ -62,7 +62,14 @@ import { listingAutoFillStrategy } from '../../utils/pricing-side-select.js';
 import { captureOwner, stillOurs, noteTeardown } from '../../utils/init-ownership.js';
 import marketAPI from '../../api/marketplace.js';
 import { loadConfig as loadTabConfig, findTab } from '../inventory/custom-tabs/custom-tabs-data.js';
-import { hasRuleTab, liveRules, tabSellSets } from '../inventory/custom-tabs/custom-tabs-rules.js';
+import {
+    fillKey,
+    hasRuleTab,
+    liveRules,
+    marksOf,
+    picksShown,
+    tabSellSets,
+} from '../inventory/custom-tabs/custom-tabs-rules.js';
 import marketplaceShortcuts from './marketplace-shortcuts.js';
 import { navigateToMarketplace, insertTabInOrder } from '../../utils/marketplace-tabs.js';
 import { createMutationWatcher } from '../../utils/dom-observer-helpers.js';
@@ -80,7 +87,7 @@ import {
     parseShorthandAmount,
     parseItemCount,
 } from '../../utils/number-parser.js';
-import { holdKey, collectHolds, collectHeldKeys } from './bulk-sell-holds.js';
+import { holdKey, collectHolds, collectHeldKeys, loadoutGear } from './bulk-sell-holds.js';
 import sellChoices from './bulk-sell-choices.js';
 import {
     CanceledUnits,
@@ -101,6 +108,7 @@ import {
     reservedElsewhere,
     ensureReservationsLoaded,
     reservationsReadable,
+    reservationDetail,
 } from '../../utils/inventory-reservations.js';
 import { watchlistEntries } from '../inventory/watchlist.js';
 import bundledLoadoutSnapshot from '../combat/loadout-snapshot.js';
@@ -445,6 +453,74 @@ export function unitsKeptForPlans(itemHrid, enhancementLevel = 0, queued = null)
     return Math.max(0, Math.floor(claim));
 }
 
+/** What an unlimited queued row's inputs are said to be kept for */
+const UNLIMITED_WORDS = 'queued actions or reservations';
+/** Holders named in one place, and items named for each, before "and N more" */
+const NAMED_AT_MOST = 3;
+/** Past this a plan's name is cut: a task walk lists every one of its tasks */
+const PLAN_NAME_LENGTH = 60;
+
+/** What an owner is called when its claim carries no label */
+const UNLABELED_HOLDERS = [
+    ['goal:', 'a goal'],
+    ['craftingPlan:', 'a crafting plan'],
+    ['taskWalk:', 'a task walk'],
+    ['budgetCalculator', 'the budget calculator'],
+    ['missingMats', 'the missing materials panel'],
+];
+
+/**
+ * A reservation's owner, as it reads after "kept for". The ledger answers the owner id where there is no label.
+ * @param {{ownerId: string, label: string}} claim - One of `reservationDetail(...).byOwner`
+ * @returns {string} e.g. `your goal Sinister Cape +10`
+ */
+function holderPhrase({ ownerId, label }) {
+    if (!label || label === ownerId) {
+        return UNLABELED_HOLDERS.find(([prefix]) => String(ownerId).startsWith(prefix))?.[1] || 'a reservation';
+    }
+    if (label === 'Budget calculator') return 'the budget calculator';
+    if (label === 'Missing materials panel') return 'the missing materials panel';
+    const cut = (name) => (name.length > PLAN_NAME_LENGTH ? `${name.slice(0, PLAN_NAME_LENGTH).trimEnd()}…` : name);
+    const [, kind, name] = /^(Goal|Crafting plan|Task walk): (.+)$/.exec(label) || [];
+    if (kind === 'Crafting plan') return `your crafting plan for ${cut(name)}`;
+    if (kind === 'Task walk') return `your task walk for ${cut(name)}`;
+    if (kind === 'Goal') {
+        // The goal planner titles an item goal "Own X" and a coin goal "Have N coins"
+        if (name.startsWith('Have ')) return `your goal to have ${cut(name.slice(5))}`;
+        return `your goal ${cut(name.replace(/^Own /, ''))}`;
+    }
+    return cut(label);
+}
+
+/**
+ * The reservations behind {@link unitsKeptForPlans}' ledger half, by name. For wording only.
+ * @param {string} itemHrid - Item
+ * @param {number} [enhancementLevel=0] - Enhancement level
+ * @returns {{units: number, holders: Array<string>}} Nothing while the ledger is off or cannot be read
+ */
+function plansClaiming(itemHrid, enhancementLevel = 0) {
+    const level = Math.max(0, Math.floor(Number(enhancementLevel) || 0));
+    try {
+        const { total, byOwner } = reservationDetail(itemHrid, level, { excludeOwner: SELL_QUEUE_OWNER });
+        return { units: Math.max(0, Math.floor(total)), holders: [...new Set(byOwner.map(holderPhrase))] };
+    } catch (error) {
+        console.error('[BulkSellAssistant] Reading who reserved an item failed:', error);
+        return { units: 0, holders: [] };
+    }
+}
+
+/** The first few of a list and how many more there are */
+function capped(list) {
+    return { shown: list.slice(0, NAMED_AT_MOST), more: Math.max(0, list.length - NAMED_AT_MOST) };
+}
+
+/** "a", "a and b", "a, b and c", or the first three "and N more" */
+function listed(parts) {
+    const { shown, more } = capped(parts);
+    if (more) return `${shown.join(', ')} and ${more} more`;
+    return shown.length > 1 ? `${shown.slice(0, -1).join(', ')} and ${shown.at(-1)}` : shown[0] || '';
+}
+
 /**
  * Every piece of gear saved into a loadout, as hold keys.
  *
@@ -480,16 +556,13 @@ export function loadoutHolds() {
         // owned" loadout will wear the best copy owned now (the resolved key),
         // but the copy the snapshot was saved with may still be in the bags —
         // and a hold list that guards the wrong one lets the equipped copy sell
-        for (const piece of snapshot.equipment || []) {
-            if (piece?.itemHrid) add(piece.itemHrid, piece.enhancementLevel);
-        }
+        const gear = loadoutGear(store, snapshot);
+        for (const piece of gear.saved) add(piece.itemHrid, piece.enhancementLevel);
         // Food and drinks the loadout brings into a fight: the next switch to it needs them in the bags
         for (const slot of [...(snapshot.food || []), ...(snapshot.drinks || [])]) {
             if (slot?.itemHrid) add(slot.itemHrid, 0);
         }
-        for (const piece of store.resolveEquipment?.(snapshot) || []) {
-            if (piece?.itemHrid) add(piece.itemHrid, piece.enhancementLevel);
-        }
+        for (const piece of gear.resolved) add(piece.itemHrid, piece.enhancementLevel);
     }
     return holds;
 }
@@ -603,6 +676,8 @@ class BulkSellAssistant {
         this._retractPost = null;
         /** Item quantity held back, not stack count — a stack of 900 held back is 900, not 1 */
         this.heldCount = 0;
+        /** The part of `heldCount` that named reservations account for, and each holder's item names */
+        this.heldPlans = { units: 0, holders: new Map() };
         /** Of those, units held because an unlimited queue row consumes the item */
         this.heldUnlimited = 0;
         /** Whether the last queue build could read the loadout store at all */
@@ -773,8 +848,10 @@ class BulkSellAssistant {
      */
     _skipNote({ bare = false } = {}) {
         const parts = [];
-        if (this.heldCount > 0) {
-            const held = formatWithSeparator(this.heldCount);
+        // Units a named plan keeps are said by name below, not counted here a second time
+        const unnamed = this.heldCount - this.heldPlans.units;
+        if (unnamed > 0) {
+            const held = formatWithSeparator(unnamed);
             // "in a loadout" is only one of the reasons when loadouts were among
             // the things looked at
             const names = this.heldLoadouts.length ? `: ${this.heldLoadouts.join(', ')}` : '';
@@ -785,6 +862,7 @@ class BulkSellAssistant {
                     : `${held} held back (claimed elsewhere${unlimited})`
             );
         }
+        if (this.heldPlans.holders.size) parts.push(this._heldForPlansNote());
         // Said even though it is not a count: silence here, and a bare "0 held
         // back", both read as "nothing needed holding" when the truth is that
         // nothing was looked at, and the gear at risk is exactly the gear a
@@ -1028,7 +1106,7 @@ class BulkSellAssistant {
         const tabConfig = this._liveTabConfig() ?? run.config;
         if (!run.ruled && !hasRuleTab(tabConfig.tabs)) return false;
         const filter = this._tabFilter(tabConfig, run.tabId);
-        if (!filter || (filter.tab.rule || null) !== run.rule) return true;
+        if (!filter || fillKey(filter.tab) !== run.rule) return true;
         const key = holdKey(this.current.itemHrid, this.current.enhancementLevel);
         return !filter.tabItems.has(key) || filter.aboveItems.has(key);
     }
@@ -3993,6 +4071,8 @@ class BulkSellAssistant {
         // hrids for +0 items and "hrid+level" for enhanced ones
         let tabItems = null;
         let aboveItems = null;
+        // Copies of a divided pile that belong to other tabs, by hold key
+        let splitKeep = new Map();
         let watchedHrids = null;
         let tabName = '';
         let waitingForMarks = false;
@@ -4031,10 +4111,10 @@ class BulkSellAssistant {
                 }
                 // Tabs above the selected one act as keep-lists: an item also
                 // assigned to any of them is never sold
-                ({ tabItems, aboveItems } = filter);
+                ({ tabItems, aboveItems, keep: splitKeep } = filter);
                 tabName = filter.tab.name;
-                const rule = filter.tab.rule || null;
-                waitingForMarks = rule !== null && !liveRules()?.has(rule);
+                const rule = fillKey(filter.tab);
+                waitingForMarks = !picksShown(filter.tab) && !marksOf(filter.tab).some((id) => liveRules()?.has(id));
                 this._runTab = {
                     tabId: sourceId,
                     rule,
@@ -4119,9 +4199,14 @@ class BulkSellAssistant {
             queuedInputs = new Map();
         }
         const claimLeft = new Map();
+        const splitLeft = new Map(splitKeep);
         const offered = new Map();
         const unlimitedKeys = unlimitedRowInputs();
         let heldUnlimited = 0;
+        // Which of the held units named reservations account for, shared across a key's stacks like `claimLeft`
+        const planLeft = new Map();
+        const planCounted = new Map();
+        this.heldPlans = { units: 0, holders: new Map() };
         const items = (dataManager.characterItems || []).filter((item) => {
             if (!this._isSellableStack(item, clientData)) return false;
             const key = holdKey(item.itemHrid, item.enhancementLevel);
@@ -4180,14 +4265,27 @@ class BulkSellAssistant {
                     key,
                     unitsKeptForPlans(item.itemHrid, item.enhancementLevel, queuedInputs) + (holds.units.get(key) || 0)
                 );
-            const keep = Math.min(claimLeft.get(key), item.count || 0);
+            // Another tab's copies first; what is kept for plans comes on top of them
+            const theirs = Math.min(splitLeft.get(key) || 0, item.count || 0);
+            if (theirs > 0) splitLeft.set(key, splitLeft.get(key) - theirs);
+            const keep = Math.min(claimLeft.get(key), (item.count || 0) - theirs);
             claimLeft.set(key, claimLeft.get(key) - keep);
             if (keep > 0) {
                 held += keep;
                 if (unlimitedKeys.has(key.replace('+', '@'))) heldUnlimited += keep;
-                if (keep >= (item.count || 0)) return false;
-                offered.set(item, (item.count || 0) - keep);
+                else {
+                    const level = item.enhancementLevel || 0;
+                    if (!planLeft.has(key)) planLeft.set(key, plansClaiming(item.itemHrid, level));
+                    const plans = planLeft.get(key);
+                    const named = Math.min(plans.units, keep);
+                    plans.units -= named;
+                    planCounted.set(item, named);
+                    const name = clientData.itemDetailMap[item.itemHrid]?.name || item.itemHrid.split('/').pop();
+                    this._noteHeldForPlans(level > 0 ? `${name} +${level}` : name, plans.holders, named);
+                }
             }
+            if (keep + theirs >= (item.count || 0)) return false;
+            if (keep + theirs > 0) offered.set(item, (item.count || 0) - keep - theirs);
             return true;
         });
         this.heldCount = held;
@@ -4207,6 +4305,9 @@ class BulkSellAssistant {
                     enhancementLevel,
                     count: offered.get(item) ?? item.count,
                     counted: item.count - (offered.get(item) ?? item.count),
+                    planCounted: planCounted.get(item) || 0,
+                    // Held to what it was when the queue was built: a mark not yet brought down must not free it
+                    splitKept: splitKeep.get(holdKey(item.itemHrid, enhancementLevel)) || 0,
                     name: clientData.itemDetailMap[item.itemHrid]?.name || item.itemHrid.split('/').pop(),
                     stackValue: (price?.ask ?? price?.bid ?? 0) * (offered.get(item) ?? item.count),
                 };
@@ -4371,7 +4472,7 @@ class BulkSellAssistant {
         const forPlans = Math.min(reserved, cut);
         const parts = [
             [cut - forPlans, 'held', 'held for another claim'],
-            [forPlans, 'reserved', 'kept for queued actions or reservations'],
+            [forPlans, 'reserved', `kept for ${listed(this._claimNames()) || 'queued actions or reservations'}`],
         ].filter(([units]) => units > 0);
         const say = (words) => parts.map((part) => `${formatWithSeparator(part[0])} ${part[words]}`).join(', ');
         return { short: ` · ${say(1)}`, full: sentence(say(2)) };
@@ -4379,7 +4480,57 @@ class BulkSellAssistant {
 
     /** What the strip says the current step's kept units are kept for */
     _keptFor() {
-        return this._callerUnits() > 0 ? 'another claim' : 'queued actions or reservations';
+        const names = this._claimNames();
+        if (this._splitUnits() > 0) names.push('another tab');
+        if (this._callerUnits() > 0) {
+            // An unlimited row keeps the words it had
+            return names[0] === UNLIMITED_WORDS ? 'another claim' : listed([...names, 'another claim']);
+        }
+        return listed(names) || 'queued actions or reservations';
+    }
+
+    /**
+     * Who claims the current step's item: the action queue, then each reservation by name. An unlimited queued row
+     * keeps the general words.
+     * @returns {Array<string>} Empty where nothing is claimed
+     */
+    _claimNames() {
+        const { itemHrid, enhancementLevel } = this.current;
+        const key = enhancementLevel > 0 ? `${itemHrid}@${enhancementLevel}` : itemHrid;
+        if (unlimitedRowInputs().has(key)) return [UNLIMITED_WORDS];
+        let queued = 0;
+        try {
+            queued = calculateQueuedMaterialsForAction(null).get(key) || 0;
+        } catch (error) {
+            console.error('[BulkSellAssistant] Reading the action queue failed:', error);
+        }
+        return [...(queued > 0 ? ['queued actions'] : []), ...plansClaiming(itemHrid, enhancementLevel).holders];
+    }
+
+    /**
+     * Note which reservations keep units that were just counted as held.
+     * @param {string} itemName - The item, with its level
+     * @param {Array<string>} holders - The holders, as phrases
+     * @param {number} units - The units they account for
+     */
+    _noteHeldForPlans(itemName, holders, units) {
+        if (!(units > 0) || !holders.length) return;
+        this.heldPlans.units += units;
+        for (const holder of holders) {
+            if (!this.heldPlans.holders.has(holder)) this.heldPlans.holders.set(holder, new Set());
+            this.heldPlans.holders.get(holder).add(itemName);
+        }
+    }
+
+    /** @returns {string} e.g. `Kept for your goal Sinister Cape +10: Gobo Essence, Twilight Essence` */
+    _heldForPlansNote() {
+        const { shown, more } = capped([...this.heldPlans.holders]);
+        const groups = shown.map(([holder, names]) => {
+            const items = capped([...names]);
+            return `${holder}: ${items.shown.join(', ')}${items.more ? ` and ${items.more} more` : ''}`;
+        });
+        if (more) groups.push(`and ${more} more`);
+        return `Kept for ${groups.join('; ')}`;
     }
 
     /** Skip the current entry because a hold claimed it after the queue was built. */
@@ -4419,7 +4570,17 @@ class BulkSellAssistant {
      */
     _countKeptAsHeld(raw) {
         const counted = this.current.counted || 0;
-        this.heldCount += Math.max(0, raw - counted);
+        const added = Math.max(0, raw - counted);
+        this.heldCount += added;
+        const { itemHrid, enhancementLevel, name } = this.current;
+        const key = enhancementLevel > 0 ? `${itemHrid}@${enhancementLevel}` : itemHrid;
+        if (added > 0 && !unlimitedRowInputs().has(key)) {
+            const plans = plansClaiming(itemHrid, enhancementLevel);
+            const named = this.current.planCounted || 0;
+            const units = Math.min(added, Math.max(0, plans.units - named));
+            this._noteHeldForPlans(enhancementLevel > 0 ? `${name} +${enhancementLevel}` : name, plans.holders, units);
+            this.current.planCounted = named + units;
+        }
         this.current.counted = Math.max(counted, raw);
     }
 
@@ -4430,7 +4591,18 @@ class BulkSellAssistant {
      */
     _keptNow() {
         if (!this.current) return 0;
-        return unitsKeptForPlans(this.current.itemHrid, this.current.enhancementLevel) + this._callerUnits();
+        const planned = unitsKeptForPlans(this.current.itemHrid, this.current.enhancementLevel);
+        return planned + this._callerUnits() + this._splitUnits();
+    }
+
+    /** @returns {number} Copies of the current step's stack that other tabs hold */
+    _splitUnits() {
+        const run = this._runTab;
+        const built = this.current?.splitKept || 0;
+        if (!run || !this.current) return built;
+        const filter = this._tabFilter(this._liveTabConfig() ?? run.config, run.tabId);
+        const key = holdKey(this.current.itemHrid, this.current.enhancementLevel);
+        return Math.max(built, filter?.keep.get(key) || 0);
     }
 
     /**

@@ -71,7 +71,8 @@ vi.mock('../../utils/adoption-consent.js', () => ({
     requestAdoptionConsent: () => Promise.resolve(null),
 }));
 const archive = vi.hoisted(() => ({ rows: [] }));
-vi.mock('../market/listing-archive.js', () => ({
+vi.mock('../market/listing-archive.js', async (importOriginal) => ({
+    ...(await importOriginal()),
     ARCHIVE_PREFIX: 'marketListingArchiveRec',
     default: { read: async () => archive.rows },
 }));
@@ -90,9 +91,18 @@ vi.mock('../../core/config.js', () => ({
     default: { getSetting: () => true, onSettingChange: () => {}, onSettingsLoaded: () => () => {} },
 }));
 
-const { default: tradeLedgerStore, recordKey, bucketOf } = await import('../market/trade-ledger-store.js');
-const { applyPayload, addsToRemote, exchangeBaseline, resetLeftOutLogForTests } = await import('./sync-payload.js');
-const { registerSyncMerge } = await import('../../utils/sync-merge-registry.js');
+// Registers the listing log's own fold
+await import('../market/estimated-listing-age.js');
+const {
+    default: tradeLedgerStore,
+    recordKey,
+    bucketOf,
+    mergeRecords,
+} = await import('../market/trade-ledger-store.js');
+const { applyPayload, addsToRemote, exchangeBaseline, mergeForUpload, resetLeftOutLogForTests } =
+    await import('./sync-payload.js');
+const { isLivePullSafeKey, isLiveSafeKey, registerSyncMerge } = await import('../../utils/sync-merge-registry.js');
+const { repairOverRecorded } = await import('../../utils/trade-ledger.js');
 const { mergeBoards, boardKey } = await import('../../utils/rank-badge-data.js');
 
 const STORE = 'marketListings';
@@ -674,5 +684,303 @@ describe('the download goes to a registration of its own pull fold, and nowhere 
         const written = importedPayloads[0].stores[STORE][KEY];
         expect(written[key].at).toBe(2000);
         expect(written[key].rows).toEqual([['Theirs', 1]]);
+    });
+});
+
+describe("another character's days", () => {
+    test('a pull leaves them unlatched; the character being loaded or left, and a restore, still latch', () => {
+        const key = (charId) => recordKey(charId, bucketOf({ t: T(10) }));
+        tradeLedgerStore._loadedFor = 'leaving456';
+        tradeLedgerStore.isInitialized = true;
+
+        expect(isLivePullSafeKey(STORE, key('other789'))).toBe(true);
+        expect(isLivePullSafeKey(STORE, key('market123'))).toBe(false);
+        expect(isLivePullSafeKey(STORE, key('leaving456'))).toBe(false);
+        expect(isLiveSafeKey(STORE, key('other789'))).toBe(false);
+        tradeLedgerStore._loadedFor = null;
+        tradeLedgerStore.isInitialized = false;
+    });
+});
+
+describe('an upload and the rows the gist proves doubled', () => {
+    // Not the character on screen: the evidence is the gist's, so any character's page can clean it
+    const LOG = 'marketListingTimestamps_alt456';
+    const MONTH = 'marketListingArchiveRec_alt456_2026-08';
+    const STATES = 'tradeLedgerState_alt456';
+    const everything = (entries) => JSON.stringify({ ...JSON.parse(payloadOf(entries)), syncScope: 'everything' });
+    const dayKey = (t) => recordKey('alt456', bucketOf({ t }));
+    const daysOf = (rows) => {
+        const days = {};
+        for (const row of rows) (days[dayKey(row.t)] ||= []).push(structuredClone(row));
+        return days;
+    };
+    const rowsIn = (stores) =>
+        Object.keys(stores)
+            .filter((key) => key.startsWith('tradeLedgerRec_alt456_'))
+            .sort()
+            .flatMap((key) => stores[key]);
+    const upload = (mine, gist, options) =>
+        JSON.parse(mergeForUpload(everything(mine), everything(gist), null, options).text).stores[STORE];
+    const times = (stores) => rowsIn(stores).map((row) => row.t);
+
+    const first = fill(5, T(10), { quantity: 4 });
+    const again = fill(5, T(10, 9), { quantity: 4 });
+    const third = fill(5, T(12), { quantity: 4 });
+    const all = [T(10), T(10, 9), T(12)];
+    const active = { ...logRow(5, 4), status: 'active', orderQuantity: 50 };
+
+    test.each([
+        ['the log counts 4: later copies go, other days too', { [LOG]: [logRow(5, 4)] }, {}, [T(10)]],
+        ['the archive counts 4', { [MONTH]: [logRow(5, 4)] }, {}, [T(10)]],
+        ['cancelled part way, 4 of 50 filled', { [LOG]: [{ ...logRow(5, 4), orderQuantity: 50 }] }, {}, [T(10)]],
+        ['two equal real fills of one listing', { [LOG]: [logRow(5, 8)] }, {}, [T(10), T(10, 9)]],
+        ['three equal real fills', { [LOG]: [logRow(5, 12)] }, {}, all],
+        ['the count falls inside a row: that row stays whole', { [LOG]: [logRow(5, 6)] }, {}, [T(10), T(10, 9)]],
+        ['still filling', { [LOG]: [active] }, {}, all],
+        ['no log row at all', {}, {}, all],
+        ['a count of zero', { [LOG]: [logRow(5, 0)] }, {}, all],
+        ['a log row an import stamped', { [LOG]: [{ ...logRow(5, 4), importedAt: T(20) }] }, {}, all],
+        ['an expired row', { [LOG]: [{ ...logRow(5, 4), status: 'expired' }] }, {}, all],
+        ['proof only this device holds', {}, { [LOG]: [logRow(5, 4)] }, all],
+        ['a stale gist count, a higher one here', { [LOG]: [logRow(5, 4)] }, { [LOG]: [logRow(5, 12)] }, all],
+        ['two final counts in the gist', { [LOG]: [logRow(5, 4)], [MONTH]: [logRow(5, 8)] }, {}, all],
+        [
+            'a higher count of an open row here',
+            { [LOG]: [logRow(5, 4)] },
+            { [LOG]: [{ ...active, filledQuantity: 9 }] },
+            all,
+        ],
+        ['a higher baseline here', { [LOG]: [logRow(5, 4)] }, { [STATES]: { 5: { filledQuantity: 12 } } }, all],
+    ])('%s', (_name, evidence, mineToo, expected) => {
+        const days = daysOf([first, again, third]);
+
+        const merged = upload({ ...days, ...mineToo }, { ...days, ...evidence }, { cleanGist: true });
+
+        expect(times(merged)).toEqual(expected);
+    });
+
+    describe('where the count falls inside a row other devices trimmed to other sizes', () => {
+        const of = (quantity, t, trimmed) => fill(5, t, { quantity, ...(trimmed ? { trimmed } : {}) });
+        const before = [of(20, T(9)), of(10, T(10))];
+        const whole = of(1000, T(12));
+        const sizes = (rows) => rows.map((row) => row.quantity).sort((a, b) => a - b);
+
+        test.each([
+            ['another trim of it: every copy stays', [whole, of(990, T(12), true)], [10, 20, 990, 1000]],
+            [
+                'the trim the count makes is there: the other copies go',
+                [whole, of(990, T(12), true), of(970, T(12), true)],
+                [10, 20, 970],
+            ],
+        ])('%s', (_name, copies, expected) => {
+            const gist = { ...daysOf([...before, ...copies]), [LOG]: [logRow(5, 1000)] };
+            const mine = daysOf([before[1], copies[1]]);
+            expect(sizes(rowsIn(upload(mine, gist, { cleanGist: true })))).toEqual(expected);
+        });
+
+        test('a device holding both copies sends them while the gate is shut', () => {
+            const gist = { ...daysOf(before), [dayKey(T(12))]: [], [LOG]: [logRow(5, 1000)] };
+            const mine = daysOf([whole, of(990, T(12), true)]);
+            expect(sizes(rowsIn(upload(mine, gist)))).toEqual([10, 20, 990, 1000]);
+        });
+    });
+
+    describe('days the same upload drops below a cap floor do not count', () => {
+        const dayOne = fill(5, T(10), { quantity: 4 });
+        const whole = fill(5, T(40), { quantity: 10 });
+        const trim = { ...whole, quantity: 6, trimmed: true };
+        const floorDay = bucketOf(whole);
+        const floor = { [`tradeLedgerRecFloor_alt456_${floorDay}`]: { floor: floorDay } };
+        const log = { [LOG]: [logRow(5, 10)] };
+
+        test.each([
+            ['a stale device, the floor in the gist', [dayOne, trim], {}, [whole], floor],
+            ['the floor on this device, the old day in the gist', [trim], floor, [dayOne, whole], {}],
+            [
+                'an older floor beside it',
+                [dayOne, trim],
+                { 'tradeLedgerRecFloor_alt456_2026-01-01': { floor: '2026-01-01' } },
+                [whole],
+                floor,
+            ],
+        ])('%s: the newer fill stays whole', (_name, mineRows, mineToo, gistRows, gistToo) => {
+            const mine = { ...daysOf(mineRows), ...mineToo };
+            const gist = { ...daysOf(gistRows), ...gistToo, ...log };
+            const merged = upload(mine, gist, { cleanGist: true });
+            expect(merged[dayKey(whole.t)]).toContainEqual(whole);
+            expect(merged).not.toHaveProperty(dayKey(dayOne.t));
+            expect(addsToRemote(everything(mine), everything(merged), { cleanGist: true })).toBe(false);
+        });
+
+        test('a fill only this device holds is sent although the dropped day fills the count', () => {
+            const gist = { ...daysOf([{ ...dayOne, quantity: 10 }]), [dayKey(whole.t)]: [], ...floor, ...log };
+            expect(rowsIn(upload(daysOf([whole]), gist))).toEqual([whole]);
+        });
+    });
+
+    test('an archive month deleted by the same upload takes its proof along, and no real fill', () => {
+        const days = daysOf([first, again, third]);
+        const stones = { marketListingArchiveRecTomb_alt456: { 5: { at: Date.now(), fp: '', rev: 9e15 } } };
+        const devices = [{ ...days, ...stones }, days];
+        let gist = { ...days, [MONTH]: [logRow(5, 4)] };
+        const writes = [];
+        for (let turn = 0; turn < 8; turn += 1) {
+            const [mine, held] = [everything(devices[turn % 2]), everything(gist)];
+            const merged = mergeForUpload(mine, held, null, { cleanGist: true });
+            const writing = merged.dropsFromRemote || addsToRemote(merged.text, held, { cleanGist: true });
+            if (writing) gist = JSON.parse(merged.text).stores[STORE];
+            writes.push(writing);
+            expect(times(gist)).toContain(T(10));
+        }
+        expect(gist).not.toHaveProperty(MONTH);
+        expect(writes.slice(4)).toEqual(Array(4).fill(false));
+    });
+
+    test('instant orders without a listing id are never judged, equal or not', () => {
+        const rows = [T(10), T(10, 1), T(10, 2)].map((t) => fill(undefined, t));
+        const gist = { ...daysOf(rows), [LOG]: [logRow(5, 4)] };
+        expect(times(upload(daysOf(rows), gist, { cleanGist: true }))).toEqual(rows.map((row) => row.t));
+    });
+
+    test('while an older build may write the gist, its rows stay and this device adds none', () => {
+        const other = fill(6, T(10, 20));
+        const mine = daysOf([first, again, third, other]);
+        const gist = { ...daysOf([first, again]), [dayKey(T(12))]: [], [LOG]: [logRow(5, 4)] };
+
+        expect(times(upload(mine, gist))).toEqual([T(10), T(10, 9), T(10, 20)]);
+    });
+
+    describe.each([2, 3, 4])('%i devices settle', (count) => {
+        /** Ten rounds of every device uploading what it has not seen the gist hold; what each round wrote */
+        const run = (olds) => {
+            const real = [first, fill(7, T(11), { quantity: 2 }), fill(7, T(11, 5), { quantity: 2 })];
+            const log = [logRow(5, 4), logRow(7, 4)];
+            const devices = Array.from({ length: count }, (_, index) => ({
+                old: olds.includes(index),
+                stores: { ...daysOf([...real, again, third, fill(8, T(13, index))]), [LOG]: log },
+            }));
+            let gist = structuredClone(devices[0].stores);
+            const cleanGist = olds.length === 0;
+            const writes = [];
+            for (let round = 0; round < 10; round += 1) {
+                let wrote = 0;
+                for (const { old, stores } of devices) {
+                    if (old) {
+                        // 3.110.0 uploads the plain union of the days
+                        const union = daysOf(
+                            [...new Map([...rowsIn(gist), ...rowsIn(stores)].map((row) => [row.t, row])).values()].sort(
+                                (a, b) => a.t - b.t
+                            )
+                        );
+                        const next = { ...gist, ...union };
+                        if (rowsIn(next).length === rowsIn(gist).length) continue;
+                        gist = next;
+                    } else {
+                        if (!addsToRemote(everything(stores), everything(gist), { cleanGist })) continue;
+                        gist = upload(stores, gist, { cleanGist });
+                    }
+                    wrote += 1;
+                }
+                writes.push(wrote);
+            }
+            const held = new Set(times(gist));
+            for (const { t } of [...real, ...devices.map((_, index) => fill(8, T(13, index)))]) {
+                expect(held.has(t)).toBe(true);
+            }
+            return { writes, doubled: [again, third].filter((row) => held.has(row.t)).length };
+        };
+
+        test('all updated: the doubles leave once and nothing is written again', () => {
+            const { writes, doubled } = run([]);
+            expect(doubled).toBe(0);
+            expect(writes.slice(1)).toEqual(Array(9).fill(0));
+        });
+
+        test('one still on the older build: the doubles stay and nobody uploads for ever', () => {
+            const { writes, doubled } = run([count - 1]);
+            expect(doubled).toBe(2);
+            expect(writes.slice(1)).toEqual(Array(9).fill(0));
+        });
+    });
+
+    test('seeded: whatever each device trimmed or lost before, no upload takes a real unit, and uploads stop', () => {
+        let seed = 7;
+        const int = (n) => {
+            seed = (seed + 0x6d2b79f5) | 0;
+            let x = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+            x = (x + Math.imul(x ^ (x >>> 7), 61 | x)) ^ x;
+            return ((x ^ (x >>> 14)) >>> 0) % n;
+        };
+        /** Units with each fill counted once: a trim and its original are one fill */
+        const unitsOf = (rows) => {
+            const fills = new Map();
+            for (const row of rows) {
+                const at = fills.get(row.t) || [0, 0];
+                fills.set(row.t, row.trimmed ? [at[0], Math.max(at[1], row.quantity)] : [at[0] + row.quantity, at[1]]);
+            }
+            return [...fills.values()].reduce((sum, at) => sum + Math.max(...at), 0);
+        };
+        const problems = [];
+        let cuts = 0;
+        for (let round = 0; round < 300; round += 1) {
+            const real = Array.from({ length: 1 + int(4) }, (_, i) =>
+                fill(5, T(10) + i * 9e7 + int(8e7), { quantity: [1, 2, 4, 20, 1000][int(5)] })
+            );
+            const total = unitsOf(real);
+            const again = Array.from({ length: int(4) }, () => ({ ...real[int(real.length)], t: T(14) + int(2e8) }));
+            // One case in four the final count is lower than what filled
+            const final = int(4) ? total : 1 + int(total);
+            const old = int(3) === 0;
+            const devices = Array.from({ length: 2 + int(3) }, () => {
+                let rows = [...real, ...again].filter(() => int(4) > 0);
+                for (let trims = int(3); trims > 0; trims -= 1) {
+                    const count = int(2) ? final : 1 + int(total);
+                    rows = repairOverRecorded(
+                        rows.filter(() => int(4) > 0),
+                        new Map([[5, count]])
+                    ).records;
+                }
+                const log = [[logRow(5, final)], [logRow(5, final)], [{ ...active, filledQuantity: 1 + int(total) }]];
+                return { ...daysOf(rows), [LOG]: log[int(3)] };
+            });
+            let gist = { ...daysOf([...real, ...again].filter(() => int(3) > 0)), [LOG]: [logRow(5, final)] };
+            // One case in three, a side past the cap dropped its older days; the others still hold them
+            const floorDay = !old && round % 3 === 0 ? bucketOf(real.at(-1)) : '';
+            if (floorDay) {
+                const capped = [gist, ...devices][int(devices.length + 1)];
+                for (const key of Object.keys(daysOf(rowsIn(capped))))
+                    if (key.slice(-10) < floorDay) delete capped[key];
+                capped[`tradeLedgerRecFloor_alt456_${floorDay}`] = { floor: floorDay };
+            }
+            let late = 0;
+            for (let turn = 0; turn < 8; turn += 1) {
+                for (const [index, mine] of devices.entries()) {
+                    let gone = rowsIn(gist);
+                    if (old && index === 0) {
+                        const next = { ...gist };
+                        for (const [key, rows] of Object.entries(daysOf(rowsIn(mine)))) {
+                            next[key] = mergeRecords(gist[key], rows);
+                        }
+                        late += turn > 3 && rowsIn(next).length > gone.length ? 1 : 0;
+                        gist = next;
+                        continue;
+                    }
+                    const options = { cleanGist: !old };
+                    if (!addsToRemote(everything(mine), everything(gist), options)) continue;
+                    gist = upload(mine, gist, options);
+                    // The floor itself takes the days below it out
+                    if (Object.hasOwn(gist, `tradeLedgerRecFloor_alt456_${floorDay}`)) {
+                        gone = gone.filter((row) => bucketOf(row) >= floorDay);
+                    }
+                    late += turn > 3 ? 1 : 0;
+                    cuts += rowsIn(gist).length < gone.length ? 1 : 0;
+                    const [had, has] = [unitsOf(gone), unitsOf(rowsIn(gist))];
+                    if (has < Math.min(final, had)) problems.push({ round, turn, final, had, has });
+                }
+            }
+            if (late > 0) problems.push({ round, late });
+        }
+        expect(problems).toEqual([]);
+        expect(cuts).toBeGreaterThan(50);
     });
 });

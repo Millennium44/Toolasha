@@ -74,6 +74,7 @@ import {
 } from './sync-crypto.js';
 import { createSplitSource, createVerbatimSplitSource, unpackSplit } from './sync-split.js';
 import { isSplitManifest, withoutLayoutFields } from './sync-layout.js';
+import { gistCleanable } from './sync-devices.js';
 import { scriptVersion } from '../../utils/script-version.js';
 import {
     buildPayloadJSON,
@@ -1380,10 +1381,13 @@ class SyncManager {
         const baseline = await readBookkeeping(KEY_BASELINE, null);
         // A stale copy from a build older than 3.65: this device's whole-value keys are kept
         const ownSeq = readSeq(await readBookkeeping(KEY_LAST_SYNCED_SEQ, null));
+        // Rows the gist's own evidence proves doubled leave it only once no device writing it would put them back
+        const cleanGist = gistCleanable(remote.manifest);
         let merged;
         try {
             merged = await mergeForUploadSliced(localText, remote.payload, baseline, {
                 keepLocal: keepLocalFor(remote.manifest, ownSeq),
+                cleanGist,
             });
         } catch (error) {
             this._logStuckOnce('unmergeable', error);
@@ -1405,7 +1409,8 @@ class SyncManager {
 
         // An upload that only sheds stores this device's scope no longer syncs
         // adds nothing, yet is the write that stops every device downloading them
-        const changesRemote = merged.dropsFromRemote || (await addsToRemoteSliced(merged.text, remote.payload));
+        const changesRemote =
+            merged.dropsFromRemote || (await addsToRemoteSliced(merged.text, remote.payload, { cleanGist }));
         if (!this._stillOwns(opToken)) return this._supersededResult(silent, 'push', opToken);
         // Records whose fold threw went up as the gist's copy alone. This device's data is then not
         // fully exchanged, so no fingerprint of it is remembered below and the next automatic push tries again
@@ -2999,7 +3004,9 @@ class SyncManager {
         try {
             if (silent && !mergeHeld?.length) {
                 mergedRebuild = await phase('build-local', () => buildPayloadJSON(this._scopeFor(opToken)));
-                pushOwed = await phase('push-check', () => addsToRemoteSliced(mergedRebuild, payload));
+                pushOwed = await phase('push-check', () =>
+                    addsToRemoteSliced(mergedRebuild, payload, { cleanGist: gistCleanable(manifest) })
+                );
                 // Also owed when this device's scope or cleaning would take something
                 // out of the gist (a Settings-only device pulling a gist that still
                 // holds history stores): the trimmed upload is what stops every

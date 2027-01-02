@@ -222,6 +222,7 @@ vi.mock('../../core/config.js', () => ({
         getSetting: (key, fallback = false) => {
             if (key === 'combatSim_upgradeSkipSkillingRooms') return mocks.skipSkillingRooms;
             if (key === 'combatSim_partyFinder') return mocks.partyFinder;
+            if (key === 'ironCow_enabled') return mocks.ironCow === true;
             if (key === 'combatSim_talismanLineRanking') return mocks.talismanRanking;
             return fallback;
         },
@@ -378,7 +379,7 @@ vi.mock('../../core/data-manager.js', () => ({
         getSkills: () => [],
         getCurrentCharacterId: () => mocks.characterId,
         getCurrentCharacterName: () => mocks.characterName ?? 'Me',
-        getCurrentCharacterGameMode: () => 'standard',
+        getCurrentCharacterGameMode: () => mocks.gameMode ?? 'standard',
         getLearnedAbilities: () => mocks.learned || [],
         getInitClientData: () => ({
             levelExperienceTable: Array.from({ length: 201 }, (_, level) => 1000 * level),
@@ -4792,6 +4793,38 @@ describe('runs waiting for live player profiles', () => {
             .mockReturnValue([{ zoneHrid: '/actions/combat/fly', name: 'Fly', difficultyTier: 0 }]);
     };
 
+    it.each([
+        ['Iron Cow Mode', true, 'score'],
+        ['outside the mode', false, 'score'],
+    ])('%s: a picked All Zones sort holds for the next run', async (_name, on, picked) => {
+        mocks.ironCow = on;
+        onTestFinished(() => (mocks.ironCow = false));
+        mocks.allZonesResult = [
+            {
+                zone: { name: 'Fly', difficultyTier: 0, zoneHrid: '/actions/combat/fly' },
+                simResult: mocks.simResult,
+            },
+        ];
+        mocks.buildPlayerDTOs = async () => profileResult();
+        configureAllZones();
+        const header = () => ui.panel.querySelector('#mwi-csim-results th[data-col="score"]');
+        const drawn = vi.spyOn(ui, '_displayAllZonesResults');
+        const run = async (times) => {
+            ui.panel.querySelector('#mwi-csim-run').click();
+            await vi.waitFor(() => expect(drawn.mock.calls.filter((call) => call[4]?.newRun)).toHaveLength(times));
+            await vi.waitFor(() => expect(ui.isRunning || ui._runStarting).toBeFalsy());
+        };
+
+        await run(1);
+        header().click();
+        await Promise.resolve();
+        if (ui._allZonesSortCol !== picked) header().click();
+        await run(2);
+
+        expect(ui._allZonesSortCol).toBe(picked);
+        expect(header().textContent).toMatch(/[▲▼]/);
+    });
+
     test('openSeek fills the Seek tab for the item finder and starts nothing', () => {
         ui._seekItems = [{ itemHrid: '/items/cheese', name: 'Cheese' }];
         expect(ui.openSeek('/items/cheese')).toBe(true);
@@ -6350,6 +6383,35 @@ describe('the all-zones table', () => {
             expect(headers).not.toEqual(expect.arrayContaining(['clearsPerDay', 'failsPerDay', 'avgClearTime']));
         });
 
+        it.each([
+            ['a real Iron Cow', 'ironcow', false, 'totalXP'],
+            ['Iron Cow Mode', 'standard', true, 'totalXP'],
+            ['neither', 'standard', false, 'score'],
+        ])('%s: the unpicked All Zones sort, the Revenue heading and the cost note', async (_n, mode, on, col) => {
+            mocks.gameMode = mode;
+            mocks.ironCow = on;
+            onTestFinished(() => {
+                mocks.gameMode = undefined;
+                mocks.ironCow = false;
+            });
+            const valued = col === 'totalXP';
+            ui._allZonesSortCol = 'score';
+            ui._allZonesSortPicked = false;
+
+            await ui._displayAllZonesResults([zoneResult('Fly')], 1, {});
+
+            expect(ui._allZonesSortCol).toBe(col);
+            expect(ui.panel.querySelector('th[data-col="revenue"]').textContent).toContain(
+                valued ? 'Drop value' : 'Rev/hr'
+            );
+            expect(ui.upgradeCostNoteHtml().includes('not a cost')).toBe(valued);
+
+            // A picked sort wins
+            ui.panel.querySelector('th[data-col="score"]').click();
+            await Promise.resolve();
+            expect(ui._allZonesSortCol).not.toBe('totalXP');
+        });
+
         test('a saved sort on a now-hidden dungeon column falls back to the default Score sort', async () => {
             ui._allZonesSortCol = 'avgClearTime';
             ui._allZonesSortAsc = true;
@@ -6995,6 +7057,16 @@ describe('upgrade row handoff', () => {
             cost: 4_000_000,
             label: 'Dojo Lv5',
         });
+    });
+
+    test('Iron Cow Mode keeps Save and draws no Market or Watch', () => {
+        mocks.ironCow = true;
+        onTestFinished(() => (mocks.ironCow = false));
+        const row = candidate({ upgradeHrid: '/items/plate', upgradeLevel: 7, type: 'tier' });
+        const html = upgradeRowActionsHtml(row);
+        expect(html).toContain('Save for this');
+        expect(html).not.toContain('data-buy-action="market"');
+        expect(html).not.toContain('data-buy-action="watch"');
     });
 
     test('a row that buys nothing draws no buttons', () => {

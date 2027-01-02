@@ -1861,7 +1861,7 @@ class Config {
      * @param {string} sourceId - The character to copy from
      * @returns {Promise<{success: boolean, error?: string}>}
      */
-    async copySettingsFromCharacter(sourceId, modeManagedIds) {
+    async copySettingsFromCharacter(sourceId, modeManagedIds, ownValues) {
         try {
             const characterId = dataManager.getCurrentCharacterId();
             if (!characterId) {
@@ -1895,7 +1895,7 @@ class Config {
             const timeouts = storage.writeTimeoutCount?.();
             let copied = false;
             try {
-                copied = await settingsStorage.copySettingsFromCharacter(sourceId, modeManagedIds);
+                copied = await settingsStorage.copySettingsFromCharacter(sourceId, modeManagedIds, ownValues);
             } finally {
                 if (!copied) await this.settleBefore(characterId, before, { timeouts, replaced: true });
             }

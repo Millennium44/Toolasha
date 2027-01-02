@@ -115,6 +115,7 @@ vi.mock('../../../utils/inventory-reservations.js', () => ({
     ensureReservationsLoaded: async () => {},
     reservationsReadable: () => true,
     reservedElsewhere: () => 0,
+    reservationDetail: () => ({ total: 0, byOwner: [] }),
 }));
 vi.mock('../../../utils/material-calculator.js', async (importOriginal) => ({
     ...(await importOriginal()),

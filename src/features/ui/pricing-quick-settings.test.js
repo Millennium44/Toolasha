@@ -160,6 +160,9 @@ describe('under Iron Cow mode', () => {
             expect(select.disabled).toBe(true);
             expect(select.title).toMatch(/Iron Cow/i);
         }
+        // Buy and Sell are not offered at all
+        const [buy, sell] = selectsOf(element);
+        expect([buy.style.display, sell.style.display]).toEqual(['none', 'none']);
     });
 
     test('a change event on any of the three selects writes nothing', () => {

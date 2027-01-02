@@ -16,6 +16,7 @@
 import { GAME_COLORS, GAME_FRAME, styleGameButton } from './game-look.js';
 import { PANEL_Z_CAP } from './panel-z-index.js';
 import { markToolashaSurface } from './surface-marker.js';
+import { hasCoarsePointer } from './mobile.js';
 
 /** The game's own warning colors, for the choice that cannot be undone */
 const DANGER = { rest: 'var(--color-warning, #db3333)', hover: 'var(--color-warning-hover, #e65c5c)' };
@@ -35,9 +36,11 @@ const DANGER = { rest: 'var(--color-warning, #db3333)', hover: 'var(--color-warn
  * @param {Array<{value: string, label: string, hint?: string}>} [options.checkboxes] - Tick boxes shown above the
  *   buttons; the ticked values are written into `options.checked` (a Set the caller passes) whichever button is pressed
  * @param {Set<string>} [options.checked] - Receives the ticked checkbox values
+ * @param {string} [options.focus] - The choice to focus instead of the first: the one already in force
+ * @param {AbortSignal} [options.signal] - Aborting closes the dialog as a dismissal does
  * @returns {Promise<string|null>} The chosen value, or null when dismissed
  */
-export function askChoice({ title, message = '', choices = [], checkboxes = [], checked = new Set() }) {
+export function askChoice({ title, message = '', choices = [], checkboxes = [], checked = new Set(), focus, signal }) {
     return new Promise((resolve) => {
         const backdrop = document.createElement('div');
         Object.assign(backdrop.style, {
@@ -148,7 +151,8 @@ export function askChoice({ title, message = '', choices = [], checkboxes = [], 
                 fontSize: '13px',
                 padding: '5px 14px',
                 height: 'auto',
-                minHeight: '1.875rem',
+                // A finger needs more than the desktop's height; rem is small on a phone
+                minHeight: hasCoarsePointer() ? '40px' : '1.875rem',
             });
             if (choice.tone === 'danger') {
                 // Filled in the game's warning color so it still reads as the dangerous one; the listeners
@@ -159,6 +163,7 @@ export function askChoice({ title, message = '', choices = [], checkboxes = [], 
                 button.addEventListener('mouseout', () => (button.style.background = DANGER.rest));
             }
             button.addEventListener('click', () => finish(choice.value));
+            if (focus !== undefined && choice.value === focus) button.dataset.choiceFocus = 'true';
             buttons.appendChild(button);
             if (choice.needsTick) tickButtons.push(button);
         }
@@ -175,6 +180,7 @@ export function askChoice({ title, message = '', choices = [], checkboxes = [], 
         document.body.appendChild(backdrop);
         // Focused so Enter and Tab work from the keyboard, and so the dialog
         // takes focus away from whatever was behind it
-        buttons.firstElementChild?.focus();
+        (buttons.querySelector('[data-choice-focus]') || buttons.firstElementChild)?.focus();
+        signal?.addEventListener('abort', () => finish(null));
     });
 }

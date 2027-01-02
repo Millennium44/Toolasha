@@ -16,7 +16,13 @@ import { formatDateTime, isSameLocalDay } from '../../utils/formatters.js';
 import { GAME_COLORS, GAME_FRAME, styleGameButton } from '../../utils/game-look.js';
 import { PANEL_Z_CAP } from '../../utils/panel-z-index.js';
 import { markToolashaSurface } from '../../utils/surface-marker.js';
-import { IRON_COW_ENABLED_SETTING, IRON_COW_SETTINGS } from './iron-cow-mode.js';
+import {
+    IRON_COW_ENABLED_SETTING,
+    IRON_COW_SETTINGS,
+    IRON_COW_RELEASED,
+    ironCowOwnSince,
+    isIronCowForcedValue,
+} from './iron-cow-mode.js';
 
 /**
  * Settings a return never writes. Iron Cow Mode is turned on and off only by its button, which keeps the originals
@@ -53,6 +59,9 @@ const BEFORE_LABELS = {
 
 /** The dialog on screen, if any: `{close}` */
 let open = null;
+
+/** `ironCowOwnSince` of the character whose history is open */
+let ownSince = null;
 
 /**
  * @param {Object} definition - Schema definition
@@ -196,15 +205,20 @@ export async function storedValues() {
  * no longer takes. The settings Iron Cow Mode locks are left out while it is on, and when it was on in the copy:
  * the values in it are then the mode's, not the player's. `byHand` names those that differ and are only ever set by
  * the player: the split gist layout, and anything that would turn sync on or have it send more.
- * @param {{values: Object}} copy
+ * The released settings are left out too where the copy may hold them only as the mode forced them: taken with it on,
+ * before this device gave them back.
+ * @param {{values: Object, at?: number, heldAt?: number}} copy
+ * @param {number|null} [since] - From `ironCowOwnSince`
  * @returns {{changes: Array<{id: string, label: string, now: string, then: string, nowValue: *, value: *, shared: boolean,
  *   definition: Object}>, locked: number, unusable: number, byHand: string[], modeThen: boolean, modeNow: boolean}}
  */
-export function planReturn(copy) {
+export function planReturn(copy, since = ownSince) {
     const modeNow = config.getSetting(IRON_COW_ENABLED_SETTING) === true;
     const modeThen = copy.values[IRON_COW_ENABLED_SETTING] === true;
     const shared = new Set([...(settingsStorage.sharedSettingIds?.() ?? []), ...DEVICE_WIDE]);
     const now = currentValues();
+    const beforeRelease = modeThen && !(since !== null && (copy.heldAt ?? copy.at) >= since);
+    const forced = (id) => beforeRelease && IRON_COW_RELEASED.has(id) && isIronCowForcedValue(id, copy.values[id]);
     const plan = { changes: [], locked: 0, unusable: 0, byHand: [], modeThen, modeNow };
     const splitGist = settingsGroups.sync?.settings[BY_HAND_ONLY];
     if (splitGist && Object.hasOwn(copy.values, BY_HAND_ONLY) && copy.values[BY_HAND_ONLY] !== now[BY_HAND_ONLY]) {
@@ -215,7 +229,7 @@ export function planReturn(copy) {
             if (NEVER_WRITTEN.has(id) || definition.type === 'password') continue;
             if (!Object.hasOwn(copy.values, id) || !Object.hasOwn(now, id)) continue;
             if (comparable(definition, copy.values[id]) === comparable(definition, now[id])) continue;
-            if ((modeNow || modeThen) && IRON_COW_SETTINGS.has(id)) {
+            if (((modeNow || modeThen) && IRON_COW_SETTINGS.has(id)) || forced(id)) {
                 plan.locked += 1;
                 continue;
             }
@@ -656,6 +670,7 @@ export async function openSettingsHistory({ copyAt, onReturned } = {}) {
 
     let history = { readable: false, days: [], before: [] };
     try {
+        ownSince = await ironCowOwnSince(characterId);
         history = await settingsHistory.read(characterId);
     } catch (error) {
         console.error('[SettingsHistory] Reading the copies failed:', error);

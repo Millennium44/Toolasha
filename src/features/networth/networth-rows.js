@@ -21,7 +21,8 @@
  * Toolasha's own.
  */
 
-import { registerRow } from '../../utils/overlay-rows.js';
+import config from '../../core/config.js';
+import { registerRow, unregisterRow } from '../../utils/overlay-rows.js';
 import { abilityBookPanel, abilityPlans } from '../abilities/ability-book-panel.js';
 import { cheapestNextLevel } from '../../utils/ability-books.js';
 import { formatLargeNumber, formatWithSeparator } from '../../utils/formatters.js';
@@ -98,24 +99,41 @@ registerRow({
     onOpen: openHistoryChart,
 });
 
-registerRow({
-    key: 'marketListings',
-    empty: 'No listings',
-    name: 'Market Listings',
-    defaultSize: { width: 180, height: 30 },
-    version: () => figureVersion((data) => data.currentAssets?.listings?.value),
-    render: (container) => {
-        const listings = fromNetworth((data) => data.currentAssets?.listings?.value);
-        if (listings === null) return blank(container);
+function registerListingsRow() {
+    registerRow({
+        key: 'marketListings',
+        empty: 'No listings',
+        name: 'Market Listings',
+        defaultSize: { width: 180, height: 30 },
+        version: () => figureVersion((data) => data.currentAssets?.listings?.value),
+        render: (container) => {
+            const listings = fromNetworth((data) => data.currentAssets?.listings?.value);
+            if (listings === null) return blank(container);
 
-        row(container, [
-            glyph('market'),
-            { text: formatLargeNumber(Math.round(listings)), color: ROW_COLORS.accent, bold: true, push: true },
-        ]);
-        container.title = 'What your open market listings are worth.\nDouble-click for the net worth history chart.';
-    },
-    onOpen: openHistoryChart,
-});
+            row(container, [
+                glyph('market'),
+                { text: formatLargeNumber(Math.round(listings)), color: ROW_COLORS.accent, bold: true, push: true },
+            ]);
+            container.title =
+                'What your open market listings are worth.\nDouble-click for the net worth history chart.';
+        },
+        onOpen: openHistoryChart,
+    });
+}
+registerListingsRow();
+
+// A player in Iron Cow Mode has no listings, so the tile is withdrawn while it is on
+let listingsWithdrawn = false;
+function syncListingsRow() {
+    const withdraw = config.getSetting('ironCow_enabled') === true;
+    if (withdraw === listingsWithdrawn) return;
+    listingsWithdrawn = withdraw;
+    if (withdraw) unregisterRow('marketListings');
+    else registerListingsRow();
+}
+config.onSettingChange?.('ironCow_enabled', syncListingsRow);
+config.onSettingsLoaded?.(syncListingsRow);
+syncListingsRow();
 
 registerRow({
     key: 'inventoryValue',

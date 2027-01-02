@@ -198,6 +198,12 @@ const enhancementSession = (n, at) => ({
     [`session_${at}`]: { id: `session_${at}`, startTime: at, lastUpdateTime: at + HOUR, totalAttempts: 10 * n },
 });
 const FIXTURES = {
+    'Market prices': {
+        store: 'marketListings',
+        key: 'mooketPrices',
+        a: { '/items/cheese:0': { ask: 100, bid: 90, askQty: 5, bidQty: 3, at: EARLIER, rise: 0 } },
+        b: { '/items/milk:0': { ask: 5, bid: 4, askQty: 0, bidQty: 0, at: LATER, rise: 0 } },
+    },
     'Roadmap inputs': {
         store: 'settings',
         key: `roadmapInputs_${CHAR}`,
@@ -913,10 +919,11 @@ describe('who asks for the context', () => {
      * clock rather than a device setting: a pull ages only the incoming side's expiring markers (ageing this
      * device's own by the clock made a fold of its own upload read as a change), an upload ages both, so the gist's
      * markers still expire. The enhancement sessions, their deletions and the running one are judged by each other,
-     * so their merges read both sides' copies of all three (`context.sides`).
+     * so their merges read both sides' copies of all three (`context.sides`). The daily ledger fills read both sides'
+     * days and listing evidence the same way, and only for an upload.
      */
     const ASKING =
-        /^(.+ (records|legacy key)|[A-Za-z0-9]+ deletions|Labyrinth room logs|Market listing log|Saved meter sessions|(Deleted e|E)nhancement sessions|Running enhancement session|Combat Sim (saved parties|saved rosters|party finder roster))$/;
+        /^(.+ (records|legacy key)|[A-Za-z0-9]+ deletions|Labyrinth room logs|Market listing log|Saved meter sessions|(Deleted e|E)nhancement sessions|Running enhancement session|Trade ledger fills \(daily\)|Combat Sim (saved parties|saved rosters|party finder roster))$/;
 
     test('a merge reads the context exactly when it asked for it', () => {
         const wrong = registered()

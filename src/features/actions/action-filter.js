@@ -20,6 +20,7 @@ import {
     PRICING_SIDE_TOOLTIP_SETTING_KEYS,
     syncPricingSideSelect,
 } from '../../utils/pricing-side-select.js';
+import { IRON_COW_ENABLED_SETTING, pricingRowsLocked } from '../settings/iron-cow-mode.js';
 import { IRONCOW_VALUATION_SETTING } from '../../utils/ironcow-valuation.js';
 import { SELL_TAX_EXCLUDED_TOOLTIP } from '../../utils/profit-constants.js';
 import { TILE_SCROLLS_SETTING, listPickerScrolls, onTileScrollsChanged, setPickerScroll } from './tile-scrolls.js';
@@ -193,6 +194,11 @@ class ActionFilter {
             })
         );
 
+        // Iron Cow Mode locks pricing, so the dropdowns are not offered while it is on
+        for (const key of [IRON_COW_ENABLED_SETTING, 'actionPanel_showPricingMode']) {
+            this.unregisterHandlers.push(config.onSettingChange(key, () => this._syncPricingVisibility()));
+        }
+
         // A character switch reloads settings with an empty previous map, so the
         // per-key change callbacks above never fire — the pricing dropdowns, the craft button and
         // the profit sections they drive would keep the previous character's
@@ -205,6 +211,8 @@ class ActionFilter {
             config.onSettingsLoaded(() => {
                 if (this._updateScrollsBtn) this._updateScrollsBtn();
                 if (this._updatePricingSelects) this._updatePricingSelects();
+                // A page can be drawn before this character's settings land
+                this._syncPricingVisibility();
                 if (this._updateCraftBtn) this._updateCraftBtn();
                 if (this._updateSellTaxBtn) this._updateSellTaxBtn();
                 this._scheduleProfitRefresh();
@@ -479,6 +487,7 @@ class ActionFilter {
             flex-shrink: 0;
         `;
         const choosePricingSide = (side) => async (choice) => {
+            if (pricingRowsLocked()) return;
             // Each setting written fires its listeners, and the tick listeners
             // re-render the profit sections: hold those off and refresh once
             this._applyingPricingChoice = true;
@@ -514,10 +523,7 @@ class ActionFilter {
         this.buyPricingSelect = buySelect;
         this.sellPricingSelect = sellSelect;
 
-        if (!config.getSetting('actionPanel_showPricingMode')) {
-            buySelect.style.display = 'none';
-            sellSelect.style.display = 'none';
-        }
+        this._syncPricingVisibility();
 
         // Create craft toggle button
         const craftBtn = document.createElement('button');
@@ -1320,6 +1326,17 @@ class ActionFilter {
         }
 
         return text || null;
+    }
+
+    /**
+     * Show the Buy and Sell dropdowns only where their setting asks and pricing is the player's to choose.
+     * @returns {void}
+     */
+    _syncPricingVisibility() {
+        const shown = config.getSetting('actionPanel_showPricingMode') && !pricingRowsLocked();
+        for (const select of [this.buyPricingSelect, this.sellPricingSelect]) {
+            if (select) select.style.display = shown ? '' : 'none';
+        }
     }
 
     /**

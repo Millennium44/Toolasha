@@ -14,6 +14,9 @@ import { otherBeltHrid, resolveStoredHrid } from '../../../utils/talisman-belt-a
 
 const STORAGE_KEY = 'inventoryTabs_config';
 const STORE = 'settings';
+
+/** The mark that fills a tab with the gear the loadouts wear (`custom-tabs-loadout-mark.js`) */
+export const LOADOUT_RULE_ID = 'loadouts';
 const CONFIG_VERSION = 1;
 
 export const LINEBREAK_HRID = '__linebreak__';
@@ -473,6 +476,30 @@ function foldItemList(winner, loser, graves, cleared) {
 }
 
 /**
+ * What a marked tab holds beside `rule`, its first mark: `ruleMore` is `{at, also, picks}`. It counts only while `at`
+ * is the tab's `ruleAt`: a build that does not know it changes `rule` and `ruleAt` and leaves it behind, and that
+ * later choice stands.
+ * @returns {?Object}
+ */
+function ruleMoreOf(tab) {
+    const more = tab?.ruleMore;
+    return more && typeof more === 'object' && Number(more.at) === (Number(tab.ruleAt) || 0) ? more : null;
+}
+
+/** @returns {string[]} The ids of the marks that fill a tab, `rule` first; none for a tab of picks alone */
+export function marksOf(tab) {
+    if (typeof tab?.rule !== 'string' || tab.rule === '') return [];
+    const also = ruleMoreOf(tab)?.also;
+    const more = Array.isArray(also) ? also.filter((id) => typeof id === 'string' && id !== '') : [];
+    return [...new Set([tab.rule, ...more])];
+}
+
+/** @returns {boolean} Whether the player's picked items are in the tab: always with no mark, else when ticked */
+export function picksShown(tab) {
+    return marksOf(tab).length === 0 || ruleMoreOf(tab)?.picks === true;
+}
+
+/**
  * Which of two copies of a tab has the later word on its rule, by `ruleAt` alone (set and clear both write it); equal
  * dates, which only a hand-made record or two devices in one millisecond have, are told apart by the rule id.
  *
@@ -484,8 +511,13 @@ function foldItemList(winner, loser, graves, cleared) {
 function ruleWinner(a, b) {
     const [atA, atB] = [Number(a.ruleAt) || 0, Number(b.ruleAt) || 0];
     const [ruleA, ruleB] = [a.rule ?? '', b.rule ?? ''];
-    if (atA === atB && ruleA === ruleB) return null;
-    return atA > atB || (atA === atB && ruleA > ruleB) ? a : b;
+    // At one date and rule, the copy holding the extras of it wins over one an older build stripped them from
+    const more = (tab) => (ruleMoreOf(tab) ? JSON.stringify([marksOf(tab), picksShown(tab)]) : '');
+    const [moreA, moreB] = [more(a), more(b)];
+    if (atA === atB && ruleA === ruleB && moreA === moreB) return null;
+    if (atA !== atB) return atA > atB ? a : b;
+    if (ruleA !== ruleB) return ruleA > ruleB ? a : b;
+    return moreA > moreB ? a : b;
 }
 
 /**
@@ -597,7 +629,7 @@ function mergeSubtree(winner, loser, graves, cleared) {
         if (!keepChildren && childrenChanged) next.children = children;
         if (itemsAtChanged) next.itemsUpdatedAt = olderItemsAt;
         if (ruleMoved) {
-            for (const field of ['rule', 'ruleAt']) {
+            for (const field of ['rule', 'ruleAt', 'ruleMore']) {
                 if (Object.hasOwn(ruled, field)) next[field] = ruled[field];
                 else delete next[field];
             }
@@ -1380,9 +1412,16 @@ export function sanitizeImportedConfig(parsed, now = serverNow()) {
                     ...fields
                 } = tab;
                 // Its rule date is another config's too
+                const [, ...also] = marksOf(fields);
+                const picks = picksShown(fields);
                 delete fields.ruleAt;
+                delete fields.ruleMore;
                 if (!isRuleId(fields.rule)) delete fields.rule;
-                else fields.ruleAt = now;
+                else {
+                    fields.ruleAt = now;
+                    const more = also.filter(isRuleId);
+                    if (more.length || picks) fields.ruleMore = { at: now, also: more, picks };
+                }
                 return {
                     ...fields,
                     id,
@@ -1857,31 +1896,47 @@ export function setTabSellButton(config, tabId, on) {
 }
 
 /**
- * Fill a tab by a mark (stored as `rule`, the rule's id), or by the items the player picked (no field). The picked
- * items stay stored either way. A tab with loadout bindings keeps filling from them: it cannot take a rule.
+ * Fill a tab by marks, by the items the player picked, or both. Stored as `rule` (the first mark's id) and, where there
+ * is more to say, `ruleMore` (`marksOf`); no mark is no field at all. The picked items stay stored either way. A tab
+ * with loadout bindings takes no new mark but the loadout one, whose bindings go on keeping its picks up to date; one
+ * that got others too, through a sync, can still give them up one by one.
  * @param {Object} config
  * @param {string} tabId
- * @param {string|null} ruleId
+ * @param {string[]} markIds
+ * @param {boolean} picks - Ignored with no mark, where the picks are all there is
  * @returns {Object} new config
  */
-export function setTabRule(config, tabId, ruleId) {
+export function setTabFill(config, tabId, markIds, picks) {
     const c = clone(config);
     const result = _findNode(c.tabs, tabId);
     if (!result) return c;
     // A date kept from elsewhere (an older build's import) can be ahead of this device's: the change goes past it
     const heldRuleAt = result.tab.ruleAt;
-    if (ruleId) {
+    const [first, ...also] = [...new Set(markIds)];
+    if (first !== undefined) {
         const bound = Object.keys(result.tab.loadoutBindings ?? {}).length > 0;
-        if (bound || !isRuleId(ruleId)) return c;
-        result.tab.rule = ruleId;
+        // An id already stored is not judged again: one this build cannot read must not refuse the other ticks
+        const held = marksOf(result.tab);
+        const allowed = (id) => held.includes(id) || (bound ? id === LOADOUT_RULE_ID : isRuleId(id));
+        if (![first, ...also].every(allowed)) return c;
+        result.tab.rule = first;
     } else {
         if (result.tab.rule === undefined) return c;
         delete result.tab.rule;
     }
+    delete result.tab.ruleMore;
     stampTab(c, tabId, serverNow(), { keepOrder: true });
     // Kept by a clear too, so a copy that still holds the rule is known to be behind (`ruleWinner`)
     result.tab.ruleAt = stampAfter([heldRuleAt], result.tab.updatedAt);
+    if (first !== undefined && (also.length || picks)) {
+        result.tab.ruleMore = { at: result.tab.ruleAt, also, picks: picks === true };
+    }
     return c;
+}
+
+/** Fill a tab by one mark alone, or (null) by the picked items alone ({@link setTabFill}) */
+export function setTabRule(config, tabId, ruleId) {
+    return setTabFill(config, tabId, ruleId ? [ruleId] : [], !ruleId);
 }
 
 /**

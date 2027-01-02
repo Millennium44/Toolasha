@@ -2,7 +2,7 @@
  * Rule tabs: what a rule claims against the other tabs, the `setRules` contract, and the stored field.
  */
 
-import { describe, test, expect, vi, beforeEach } from 'vitest';
+import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest';
 
 const world = vi.hoisted(() => ({ characterId: 'c1', switching: false, listeners: {} }));
 
@@ -12,9 +12,20 @@ vi.mock('../../../core/data-manager.js', () => ({
         getCurrentCharacterId: () => world.characterId,
         getIsCharacterSwitching: () => world.switching,
         on: (event, listener) => (world.listeners[event] ||= []).push(listener),
+        getInventory: () => world.inv || [],
+        getItemDetails: (hrid) => (/ring/.test(hrid) ? { equipmentDetail: {} } : {}),
     },
 }));
 vi.mock('../../../utils/adoption-consent.js', () => ({}));
+vi.mock('../../../core/config.js', () => ({ default: { getSetting: (key) => Boolean(world.settings?.[key]) } }));
+vi.mock('../../combat/loadout-snapshot.js', () => ({
+    default: {
+        get snapshotsReady() {
+            return world.unread !== true;
+        },
+        getAllSnapshots: () => world.loadouts || [],
+    },
+}));
 
 const rules = await import('./custom-tabs-rules.js');
 const data = await import('./custom-tabs-data.js');
@@ -182,6 +193,9 @@ describe('the stored field', () => {
         bound.tabs[0].loadoutBindings = { Milking: [X] };
         expect(data.setTabRule(bound, base.tabId, 'flip')).toEqual(bound);
         expect(data.sanitizeImportedConfig(set).tabs[0].rule).toBe('flip');
+        const both = data.setTabFill(set, base.tabId, ['flip', 'alchemy'], true);
+        const imported = data.sanitizeImportedConfig(both, 7).tabs[0];
+        expect([data.marksOf(imported), data.picksShown(imported)]).toEqual([['flip', 'alchemy'], true]);
         for (const value of ['Bad Id', 7, '']) {
             const odd = { tabs: [{ ...set.tabs[0], rule: value }] };
             expect(Object.hasOwn(data.sanitizeImportedConfig(odd).tabs[0], 'rule')).toBe(false);
@@ -305,4 +319,270 @@ test('a change to the rule is dated past a rule date ahead of this device', () =
     base.config.tabs[0].ruleAt = 9e15;
     const set = data.setTabRule(base.config, base.tabId, 'flip');
     expect(set.tabs[0].ruleAt).toBe(9e15 + 1);
+});
+
+describe('a tab filled by several marks, and by picks beside them', () => {
+    const P = '/items/picked';
+    const Z = '/items/z';
+    const marks = { a: [X, P], b: [Y, X] };
+    const tab = (extra) => hand('t', [P], { ruleAt: 5, ...extra });
+    const more = (also, picks, at = 5) => ({ ruleMore: { at, also, picks } });
+
+    test.each([
+        ['one mark, as stored before', { rule: 'a' }, [X, P], [Z, X, P]],
+        ['two marks, each item once', { rule: 'a', ...more(['b'], false) }, [X, P, Y], [Z, X, P, Y]],
+        ['marks and picks', { rule: 'b', ...more(['a'], true) }, [P, X, Y], [Z, P, X, Y]],
+        ['no mark', {}, [P], [Z, P]],
+        ['a mark from a newer build beside picks', { rule: 'new', ...more([], true) }, [P], [Z, P]],
+        ['a rule an older build changed since', { rule: 'a', ...more(['b'], true, 4) }, [X, P], [Z, X, P]],
+    ])('%s', (_name, fields, held, sells) => {
+        const config = { tabs: [hand('top', [Z]), tab(fields)] };
+        const before = structuredClone(config);
+        const view = rules.resolveRuleTabs(config, supplied(marks), true);
+        expect(view.tabs[1].items).toEqual(held);
+        expect(config).toEqual(before);
+        const { tabItems, aboveItems } = rules.tabSellSets(config, 't', {
+            live: supplied(marks),
+            topTabPriority: true,
+        });
+        expect([...aboveItems, ...tabItems]).toEqual(sells);
+        // Saving another edit keeps every field
+        const saved = data.renameTab(config, 't', 'renamed').tabs[1];
+        expect(saved).toMatchObject({ ...fields, items: [P] });
+    });
+
+    test('a bound tab that got marks through a sync gives them up one at a time, and takes no new one', () => {
+        const config = { tabs: [tab({ rule: 'a', ...more(['b'], false), loadoutBindings: { Boss: [P] } })] };
+        const fill = (marksIds, picks) => {
+            const out = data.setTabFill(config, 't', marksIds, picks).tabs[0];
+            return [data.marksOf(out), data.picksShown(out)];
+        };
+        expect(fill(['a'], false)).toEqual([['a'], false]);
+        expect(fill(['a', 'b'], true)).toEqual([['a', 'b'], true]);
+        expect(fill(['a', 'b', 'c'], false)).toEqual([['a', 'b'], false]);
+    });
+
+    test('two devices ticking different marks: the later ticks stand whole, and an older copy cannot strip them', () => {
+        const merge = mergeForKey('settings', 'c1_inventoryTabs_config').merge;
+        vi.useFakeTimers();
+        vi.setSystemTime(1_000_000);
+        const base = data.addTab({ version: 1, tabs: [] }, null, 'Marks');
+        const id = base.tabId;
+        const picked = data.addItem(base.config, id, P);
+        vi.setSystemTime(2_000_000);
+        const first = data.setTabFill(picked, id, ['a', 'b'], false);
+        vi.setSystemTime(3_000_000);
+        const second = data.setTabFill(picked, id, ['a', 'c'], true);
+        // An older build takes the rule and its date onto its own record, and leaves the rest
+        const stripped = structuredClone(second);
+        delete stripped.tabs[0].ruleMore;
+        stripped.tabs[0].updatedAt += 1;
+        for (const [mine, theirs] of [
+            [first, second],
+            [second, first],
+            [second, stripped],
+            [stripped, second],
+        ]) {
+            const out = merge(mine, theirs).tabs[0];
+            expect([data.marksOf(out), data.picksShown(out), out.items]).toEqual([['a', 'c'], true, [P]]);
+        }
+        vi.useRealTimers();
+    });
+});
+
+describe('a counted mark divides a pile', () => {
+    const bag = (count, key = X) => {
+        const [itemHrid, level = 0] = key.split('+');
+        world.inv = [
+            { itemHrid, enhancementLevel: Number(level), count, itemLocationHrid: '/item_locations/inventory' },
+        ];
+    };
+    const counted = (marks) =>
+        new Map(Object.entries(marks).map(([id, n]) => [id, { items: [X], counts: { [X]: n } }]));
+    const flips = ruled('f', 'a');
+    const load = hand('lo', [X]);
+    const closed = hand('lo', [X], { open: false });
+
+    afterEach(() => (world.inv = []));
+
+    test.each([
+        ['no copies', [flips, load], { a: 0 }, {}, null],
+        ['fewer than the pile', [flips, load], { a: 5 }, { f: 5, lo: 1 }, 'lo'],
+        ['all of the pile', [flips, load], { a: 6 }, { f: 6 }, 'f'],
+        ['more than the pile', [flips, load], { a: 9 }, { f: 6 }, 'f'],
+        ['no other tab', [flips], { a: 5 }, { f: 5 }, ''],
+        ['no other tab and no copies', [flips], { a: 0 }, {}, null],
+        ['the other tab closed', [flips, closed], { a: 5 }, { f: 5, lo: 1 }, 'lo'],
+        ['two marks and a pick', [flips, ruled('s', 'b'), load], { a: 2, b: 3 }, { f: 2, s: 3, lo: 1 }, 'lo'],
+        ['three sharers, some left over', [flips, ruled('s', 'b')], { a: 2, b: 3 }, { f: 2, s: 3 }, ''],
+        ['marks take everything', [flips, ruled('s', 'b')], { a: 4, b: 4 }, { f: 4, s: 2 }, 's'],
+        ['a pick above the mark', [load, flips], { a: 5 }, {}, null],
+    ])('%s', (_name, tabs, marks, units, real) => {
+        for (const priority of [true, false]) {
+            bag(6);
+            const view = rules.resolveRuleTabs({ tabs }, counted(marks), priority);
+            const share = rules.shareOut(view, rules.bagCounts(), priority).get(X);
+            expect(Object.fromEntries(share?.units ?? [])).toEqual(units);
+            expect(share?.real ?? null).toBe(real);
+        }
+    });
+
+    test('a level is its own pile', () => {
+        bag(3, `${X}+5`);
+        const key = `${X}+5`;
+        const marks = new Map([['a', { items: [key], counts: { [key]: 2 } }]]);
+        const view = rules.resolveRuleTabs({ tabs: [flips, hand('h', [X])] }, marks, true);
+        expect(Object.fromEntries(rules.shareOut(view, rules.bagCounts(), true).get(key).units)).toEqual({
+            f: 2,
+            h: 1,
+        });
+    });
+
+    test('each tab may sell only its part, and a walk leaves the stack out', () => {
+        bag(6);
+        const config = { tabs: [flips, load] };
+        const options = { live: counted({ a: 5 }), topTabPriority: true };
+        for (const [tab, kept] of [
+            ['f', 1],
+            ['lo', 5],
+        ]) {
+            const sets = rules.tabSellSets(config, tab, options);
+            expect([sets.tabItems.has(X), sets.aboveItems.has(X), sets.keep.get(X)]).toEqual([true, false, kept]);
+            expect(rules.actableEntries(config, tab, options)).toEqual([]);
+            expect(rules.splitEntries(config, tab, options)).toEqual([X]);
+        }
+        // Nothing of the pile is the tab's: it sells none
+        expect(rules.tabSellSets(config, 'lo', { live: counted({ a: 6 }), topTabPriority: true }).tabItems.has(X)).toBe(
+            false
+        );
+        expect(rules.actableEntries(config, 'f', { live: counted({ a: 6 }), topTabPriority: true })).toEqual([X]);
+    });
+
+    test('counts are validated, never stored, and a change of counts alone is a change', () => {
+        const rule = (counts) => [{ id: 'flips', label: 'Flips', glyph: '', items: [X], ...(counts && { counts }) }];
+        const heard = vi.fn();
+        const stop = rules.onRulesChange(heard);
+        rules.setRules('c1', rule({ [X]: 5, [Y]: 2, constructor: 1 }));
+        expect(rules.liveRules().get('flips').counts).toEqual({ [X]: 5 });
+        rules.setRules('c1', rule({ [X]: 4 }));
+        expect(heard).toHaveBeenCalledTimes(2);
+        for (const bad of [{ [X]: -1 }, { [X]: 1.5 }, { [X]: '2' }, [1], 'x']) {
+            expect(rules.setRules('c1', rule(bad))).toEqual({ ok: true });
+            expect(rules.liveRules().get('flips')).not.toHaveProperty('counts');
+        }
+        rules.setRules('c1', null);
+        stop();
+    });
+});
+
+describe('the built-in loadout mark', () => {
+    const RING = '/items/ring';
+    const stack = (count, itemLocationHrid = '/item_locations/inventory') => ({
+        itemHrid: RING,
+        enhancementLevel: 0,
+        count,
+        itemLocationHrid,
+    });
+    const worn = stack(1, '/item_locations/ring');
+    const loadout = (...equipment) => ({
+        equipment,
+        food: [{ itemHrid: '/items/food' }],
+        drinks: [{ itemHrid: '/items/tea' }],
+    });
+    const ring = { itemHrid: RING, enhancementLevel: 0 };
+    const config = { tabs: [ruled('gear', 'loadouts'), hand('rest', [RING])] };
+    const divided = () => {
+        const view = rules.resolveRuleTabs(config, rules.liveRules(), true);
+        return Object.fromEntries(rules.shareOut(view, rules.bagCounts(), true).get(RING)?.units ?? []);
+    };
+
+    beforeEach(() => {
+        world.settings = { loadoutSnapshot: true };
+        world.unread = false;
+        world.loadouts = [loadout(ring), loadout(ring)];
+        world.inv = [stack(6)];
+    });
+    afterEach(() => {
+        world.settings = {};
+        world.loadouts = [];
+        world.inv = [];
+    });
+
+    test.each([
+        ['two loadouts of one piece need one copy', [], { gear: 1, rest: 5 }],
+        ['a worn copy is the one they need', [worn], {}],
+    ])('%s, with no companion script', (_name, equipped, units) => {
+        world.inv.push(...equipped);
+        expect(rules.liveRules().get('loadouts').items).toEqual([RING]);
+        expect(divided()).toEqual(units);
+    });
+
+    test('only gear, following a loadout edit, and no supplied rule can drop or replace it', () => {
+        const before = rules.rulesVersionNow();
+        rules.setRules('c1', [{ id: 'loadouts', label: 'Mine', glyph: '', items: [X] }]);
+        rules.setRules('c1', null);
+        expect(rules.liveRules().get('loadouts').items).toEqual([RING]);
+        expect(rules.rulesVersionNow()).toBe(before);
+        world.loadouts = [loadout({ itemHrid: RING, enhancementLevel: 5 })];
+        expect(rules.liveRules().get('loadouts').items).toEqual([`${RING}+5`]);
+        expect(rules.rulesVersionNow()).toBeGreaterThan(before);
+    });
+
+    test.each([
+        ['the loadouts are unread', () => (world.unread = true)],
+        ['Loadout Snapshot is off', () => (world.settings = {})],
+    ])('while %s the tab waits rather than reading empty', (_name, make) => {
+        make();
+        expect(rules.liveRules()).toBeNull();
+        expect(rules.resolveRuleTabs(config, rules.liveRules(), true).tabs[0]).toMatchObject({
+            waiting: true,
+            missing: true,
+        });
+    });
+
+    test('while the loadouts cannot be told, no tab walks gear, and the rest goes on', () => {
+        world.settings = {};
+        const both = { tabs: [ruled('gear', 'loadouts'), hand('rest', [RING, X])] };
+        const options = { live: rules.liveRules(), topTabPriority: true };
+        expect(rules.actableEntries(both, 'rest', options)).toEqual([X]);
+        expect(rules.splitEntries(both, 'rest', options)).toEqual([RING]);
+        const without = { tabs: [hand('rest', [RING, X])] };
+        expect(rules.actableEntries(without, 'rest', options)).toEqual([RING, X]);
+    });
+
+    test('a piece that is also picked in the same tab is never walked, and the other picks are', () => {
+        const mixed = {
+            tabs: [
+                hand('gear', [RING, X], { rule: 'loadouts', ruleAt: 5, ruleMore: { at: 5, also: [], picks: true } }),
+            ],
+        };
+        const options = { live: rules.liveRules(), topTabPriority: true };
+        world.inv = [stack(1)];
+        expect(rules.actableEntries(mixed, 'gear', options)).toEqual([X]);
+        expect(rules.splitEntries(mixed, 'gear', options)).toEqual([RING]);
+    });
+
+    test.each([
+        ['a hand tab', () => hand('above', [RING, X])],
+        ['a counted mark', () => ruled('above', 'flip')],
+    ])('a loadout piece that %s above takes first is not walked there', (_name, above) => {
+        world.inv = [stack(1)];
+        rules.setRules('c1', [{ id: 'flip', label: 'F', glyph: '', items: [RING, X], counts: { [RING]: 1 } }]);
+        const tabs = [above(), ruled('gear', 'loadouts')];
+        const options = { live: rules.liveRules(), topTabPriority: true };
+        expect(rules.actableEntries({ tabs }, 'above', options)).toEqual([X]);
+        expect(rules.splitEntries({ tabs }, 'above', options)).toEqual([RING]);
+        // With no tab for the loadouts, as before
+        expect(rules.actableEntries({ tabs: [tabs[0]] }, 'above', options)).toEqual([RING, X]);
+        rules.setRules('c1', null);
+    });
+
+    test('its copies are never sold or walked', () => {
+        const options = { live: rules.liveRules(), topTabPriority: true };
+        expect(rules.tabSellSets(config, 'gear', options).tabItems.has(RING)).toBe(false);
+        expect(rules.actableEntries(config, 'gear', options)).toEqual([]);
+        world.inv = [stack(1)];
+        expect(rules.actableEntries(config, 'gear', options)).toEqual([]);
+        expect(rules.splitEntries(config, 'gear', options)).toEqual([RING]);
+    });
 });
