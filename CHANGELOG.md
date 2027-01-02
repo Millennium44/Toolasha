@@ -6,6 +6,12 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Locked Equipment Watch cards hold their items
+
+- With "Share one inventory between plans" on, a locked card holds the items it still needs, and no more. Bulk Sell and other plans leave those alone until you have the piece or unlock the card.
+- Cards needing the same item share it in list order.
+- With the setting off, the card says its items are not held and has a Hold them button, which turns the setting on for all plans.
+
 ### Labyrinth Path shows the clear chances it used
 
 Pressing Path now puts the clear chance on every room it checked, so a red Shroud tag shows how low the chance is without pressing Calc first.
