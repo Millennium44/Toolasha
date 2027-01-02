@@ -465,6 +465,7 @@ export const simUiCrossingGlobals = new Map(
         ['src/features/enhancement/enhancement-params-source.js', 'enhancementParamsSource'],
         ['src/features/guild/guild-token-value.js', 'guildTokenValue'],
         ['src/features/combat/labyrinth-formulas.js', 'labyrinthFormulas'],
+        ['src/features/combat-sim/lab-token-buffs.js', 'labTokenBuffs'],
         ['src/features/combat-sim/all-zones-runner.js', 'allZonesRunner'],
         ['src/features/combat-sim/engine/extra-buffs.js', 'extraBuffs'],
         ['src/features/combat-sim/engine/sim-result.js', 'simResult'],

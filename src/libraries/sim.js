@@ -49,6 +49,7 @@ import * as talismanBeltAliases from '../utils/talisman-belt-aliases.js';
 import * as enhancementParamsSource from '../features/enhancement/enhancement-params-source.js';
 import * as guildTokenValue from '../features/guild/guild-token-value.js';
 import * as labyrinthFormulas from '../features/combat/labyrinth-formulas.js';
+import * as labTokenBuffs from '../features/combat-sim/lab-token-buffs.js';
 import * as allZonesRunner from '../features/combat-sim/all-zones-runner.js';
 import * as upgradeFold from '../features/combat-sim/upgrade-fold.js';
 import * as extraBuffs from '../features/combat-sim/engine/extra-buffs.js';
@@ -112,6 +113,7 @@ toolashaRoot.Sim = {
     enhancementParamsSource,
     guildTokenValue,
     labyrinthFormulas,
+    labTokenBuffs,
     allZonesRunner,
     upgradeFold,
     extraBuffs,
