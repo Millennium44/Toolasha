@@ -2832,6 +2832,28 @@ describe('Export', () => {
         expect(JSON.parse(JSON.parse(writeText.mock.calls[2][0])['1']).labyrinth).toEqual(own);
     });
 
+    test.each([
+        ['crates picked', ['/items/expert_tea_crate', '/items/basic_food_crate']],
+        ['no crates', []],
+    ])('from the Lab it carries the levels and crates its sims run under: %s', async (_label, crates) => {
+        const editor = new SimEditor({
+            editorEl: document.createElement('div'),
+            labMode: true,
+            labyrinthSetup: () => ({ levels: { labyrinthCombatDamageLevel: 9 }, crates }),
+        });
+        await editor.initEditor();
+        editor.resetToSelf();
+        game.buildExport = () => ({});
+        game.characterData.characterInfo = { labyrinthCombatDamageLevel: 12 };
+
+        await editor._exportActivePlayer();
+
+        expect(JSON.parse(writeText.mock.calls[0][0])).toEqual({
+            labyrinth: { labyrinthCombatDamageLevel: 9 },
+            labyrinthCrates: crates,
+        });
+    });
+
     test('the Export Party button only appears once more than one player is loaded', () => {
         const el = document.createElement('div');
         const editor = new SimEditor({ editorEl: el });

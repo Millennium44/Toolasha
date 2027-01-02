@@ -8,7 +8,7 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ### Combat Sim's Export includes your Labyrinth shop upgrades
 
-Export and Export Party now carry your own damage, attack speed, cast speed, crit and experience levels, so others can test your labyrinth setup.
+Export and Export Party now carry your own damage, attack speed, cast speed, crit and experience levels, so others can test your labyrinth setup. From the Lab Simulator it also carries the crates you picked there.
 
 ### Lab Simulator shows only what counts in the labyrinth
 

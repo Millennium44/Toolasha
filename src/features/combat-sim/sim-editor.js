@@ -235,6 +235,8 @@ export class SimEditor {
      * @param {function(): boolean} [options.openWithSelf] - Whether a load brings in only this character (combat only)
      * @param {Function} [options.onSoloModeChange] - Called with the new boolean whenever the
      *   Solo checkbox is toggled by hand, so the owner can persist it
+     * @param {function(): {levels: Object|null, crates: Array<string>}} [options.labyrinthSetup] - What the Lab's
+     *   sims run under, for the export
      * @param {Function} [options.onRender] - Called after every full editor render, so the owner
      *   can follow the loaded roster (e.g. offer a mode only while a party is loaded)
      * @param {Function} [options.onScenarioReplaced] - Called when the whole loaded roster is swapped for
@@ -262,6 +264,7 @@ export class SimEditor {
         openWithSelf,
         onSoloModeChange = null,
         onRender = null,
+        labyrinthSetup = null,
         onScenarioReplaced = null,
         onRosterReloaded = null,
         onPlayerReplaced = null,
@@ -338,6 +341,7 @@ export class SimEditor {
         this._partyMode = null;
         this._onSoloModeChange = onSoloModeChange;
         this._onRender = onRender;
+        this._labyrinthSetup = labyrinthSetup;
         this._onScenarioReplaced = onScenarioReplaced;
         this._onRosterReloaded = onRosterReloaded;
         this._onPlayerReplaced = onPlayerReplaced;
@@ -3255,14 +3259,18 @@ export class SimEditor {
 
     /**
      * One player's export. The own character's carries their Labyrinth shop levels, which no zone sim reads and so no
-     * DTO holds; another player's are never known.
+     * DTO holds; another player's are never known. From the Lab it is the levels and crates its sims run under.
      * @private
      */
     _exportedPlayer(hrid, dto, name, clientData) {
         const player = buildShykaiExportPlayer(dto, name, clientData);
-        const own = Boolean(this._selfHrid) && hrid === this._selfHrid;
-        const labyrinth = own ? buildShykaiLabyrinth(dataManager.characterData?.characterInfo) : null;
-        return labyrinth ? { ...player, labyrinth } : player;
+        if (!this._selfHrid || hrid !== this._selfHrid) return player;
+        const setup = this._labyrinthSetup?.();
+        const labyrinth = buildShykaiLabyrinth(setup?.levels ?? dataManager.characterData?.characterInfo);
+        if (labyrinth) player.labyrinth = labyrinth;
+        // An empty list says no crates were used, which is not the same as not knowing
+        if (setup) player.labyrinthCrates = setup.crates;
+        return player;
     }
 
     /**

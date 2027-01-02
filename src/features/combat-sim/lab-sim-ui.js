@@ -1683,6 +1683,7 @@ class LabSimUI {
         this._editor = new SimEditor({
             editorEl: editorArea,
             labMode: true,
+            labyrinthSetup: () => ({ levels: this._resolvedTokenLevels(), crates: this.getSelectedCrates() }),
             onRender: () => this._scheduleEditorEditCheck(),
         });
         // Most of the editor's inputs write straight into its DTOs without redrawing, so the edits that
