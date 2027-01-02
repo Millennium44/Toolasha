@@ -1778,6 +1778,35 @@ describe('buildShykaiExportPlayer round trips through parseShykaiImport', () => 
         expect(setup.crates).toEqual(labyrinthCrates ?? null);
     });
 
+    test('shrines and achievements are also written the way Shykai reads them', () => {
+        mocks.clientData.achievementDetailMap = {
+            '/achievements/novice_a': { tierHrid: '/achievement_tiers/novice' },
+            '/achievements/novice_b': { tierHrid: '/achievement_tiers/novice' },
+            '/achievements/veteran_a': { tierHrid: '/achievement_tiers/veteran' },
+            '/achievements/elite_a': { tierHrid: '/achievement_tiers/elite' },
+            '/achievements/adept_a': { tierHrid: '/achievement_tiers/adept' },
+        };
+        const exportObj = buildShykaiExportPlayer(fullDTO(), 'Milkman');
+        expect(exportObj.guildBuffs).toEqual({ '/guild_buffs/force_combat': 4 });
+        // Rare Find is switched off, so its tier is written as not done
+        expect(exportObj.achievements).toEqual({
+            '/achievements/novice_a': true,
+            '/achievements/novice_b': true,
+            '/achievements/veteran_a': false,
+            '/achievements/elite_a': true,
+        });
+
+        // Unknown shrines stay unknown, and a build with none names none
+        expect(buildShykaiExportPlayer({ ...fullDTO(), guildShrineLevels: null }, 'M').guildBuffs).toBeUndefined();
+        expect(buildShykaiExportPlayer({ ...fullDTO(), guildShrineLevels: {} }, 'M').guildBuffs).toBeUndefined();
+
+        // A reader that knows only Shykai's keys gets the same build
+        const { guildCombatBuffLevels: _g, achievementCombatBuffs: _a, achievementBuffsOff: _o, ...plain } = exportObj;
+        const back = parseShykaiImport(JSON.stringify(plain)).players[0];
+        expect(back.guildShrineLevels).toEqual({ '/guild_buffs/force_combat': 4 });
+        expect(back.achievementBuffsOff).toEqual(['/buff_types/rare_find']);
+    });
+
     test('an unknown Intelligence level exports as a number plus a marker and re-imports as unknown', () => {
         const dto = { ...fullDTO(), intelligenceUnknown: true };
         const exportObj = buildShykaiExportPlayer(dto, 'Milkman');

@@ -20,7 +20,12 @@ import { combatLevel } from '../../utils/combat-level.js';
 import { runningCombatAction } from '../../utils/combat-actions.js';
 import { sharedProfileStatus } from '../../utils/shared-profile-status.js';
 import { COMBAT_SCROLL_BUFF_TYPES } from '../../utils/combat-scroll-buffs.js';
-import { manualAchievementCombatBuffs, deriveAchievementCombatBuffs } from '../../utils/achievement-combat-buffs.js';
+import {
+    MANUAL_ACHIEVEMENT_COMBAT_BUFFS,
+    activeAchievementBuffTypes,
+    manualAchievementCombatBuffs,
+    deriveAchievementCombatBuffs,
+} from '../../utils/achievement-combat-buffs.js';
 import { MARKET_TAX, COWBELL_BAG_HRID, COWBELL_BAG_TAX, floorPriceAfterTax } from '../../utils/profit-constants.js';
 import { calculatePriceAfterTax } from '../../utils/profit-helpers.js';
 import { getItemPrice, getItemPriceInfo } from '../../utils/market-data.js';
@@ -1130,16 +1135,36 @@ function buildGuildCombatBuffLevelsExport(dto) {
 }
 
 /**
+ * The `achievements` block Shykai's simulator reads (achievement hrid → done), from which it grants a tier's buff
+ * once the whole tier is done. The player's build holds only the buffs, so every achievement of a combat tier says
+ * whether that tier's buff is on. A false is written too: Shykai leaves the boxes it is not told about as they were.
+ * @param {Object} dto - Player DTO
+ * @param {Object|null} [gameData]
+ * @returns {Object|null} Null when the achievement list is not loaded
+ */
+function shykaiAchievements(dto, gameData) {
+    const detailMap = gameData?.achievementDetailMap ?? dataManager.getInitClientData?.()?.achievementDetailMap;
+    const active = new Set(activeAchievementBuffTypes(dto));
+    const tierOn = new Map(
+        MANUAL_ACHIEVEMENT_COMBAT_BUFFS.map(({ tierHrid, typeHrid }) => [tierHrid, active.has(typeHrid)])
+    );
+    const entries = Object.entries(detailMap || {})
+        .filter(([, detail]) => tierOn.has(detail?.tierHrid))
+        .map(([hrid, detail]) => [hrid, tierOn.get(detail.tierHrid)]);
+    return entries.length > 0 ? Object.fromEntries(entries) : null;
+}
+
+/**
  * Turn a sim editor player DTO back into the Shykai/Toolasha export format
  * `parseShykaiImport` accepts, so a build made or edited in the Configure tab
  * can be exported and re-imported (by this or another Toolasha session)
  * without losing anything the import side reads.
  *
- * The plain Shykai format alone cannot carry guild shrine levels, achievement
- * combat buffs, or active labyrinth scrolls — those are Toolasha extensions
- * (`guildCombatBuffLevels`, `achievementCombatBuffs`/`achievementBuffsOff`,
- * `scrollBuffs`) that a plain Shykai-format importer ignores as unknown keys,
- * and that this side's own `parseShykaiImport` reads back out.
+ * Guild shrine levels and achievement buffs are written twice: as Toolasha's own
+ * keys (`guildCombatBuffLevels`, `achievementCombatBuffs`/`achievementBuffsOff`),
+ * which `parseShykaiImport` prefers and which alone can say "unknown" or "switched
+ * off", and as the `guildBuffs` and `achievements` Shykai's simulator reads.
+ * `scrollBuffs` is a Toolasha extension a plain Shykai-format importer ignores.
  *
  * @param {Object} dto - Player DTO from the sim editor
  * @param {string} name - Display name to carry in the export's `name` field
@@ -1249,7 +1274,17 @@ export function buildShykaiExportPlayer(dto, name, gameData) {
     };
 
     const guildCombatBuffLevels = buildGuildCombatBuffLevelsExport(dto);
-    if (guildCombatBuffLevels) exportObj.guildCombatBuffLevels = guildCombatBuffLevels;
+    if (guildCombatBuffLevels) {
+        exportObj.guildCombatBuffLevels = guildCombatBuffLevels;
+        // Zeros are left out, which Shykai reads as no buff
+        const guildBuffs = Object.fromEntries(
+            Object.entries(getGuildBuffDetailMap())
+                .filter(([, detail]) => detail?.isCombat && detail.shrineHrid)
+                .map(([hrid, detail]) => [hrid, guildCombatBuffLevels[detail.shrineHrid.split('/').pop()]])
+                .filter(([, level]) => level > 0)
+        );
+        if (Object.keys(guildBuffs).length > 0) exportObj.guildBuffs = guildBuffs;
+    }
 
     if (Array.isArray(dto.achievementCombatBuffs) && dto.achievementCombatBuffs.length) {
         exportObj.achievementCombatBuffs = dto.achievementCombatBuffs;
@@ -1260,6 +1295,9 @@ export function buildShykaiExportPlayer(dto, name, gameData) {
         // it "Derived" — a claim about actual achievement data this player
         // never had.
         exportObj.achievementBuffsManual = Boolean(dto.achievementBuffsManual);
+
+        const achievements = shykaiAchievements(dto, gameData);
+        if (achievements) exportObj.achievements = achievements;
     }
 
     if (dto.mooPass === true) exportObj.mooPass = true;
