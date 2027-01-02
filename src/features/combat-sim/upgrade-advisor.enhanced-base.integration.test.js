@@ -113,7 +113,7 @@ vi.mock('../../core/config.js', () => ({
 vi.mock('../../utils/inventory-reservations.js', async (importOriginal) => ({
     ...(await importOriginal()),
     reservedElsewhere: (hrid, level = 0, { excludeOwner } = {}) =>
-        state.reservedBy === excludeOwner ? 0 : state.reserved[`${hrid}:${level}`] || 0,
+        [excludeOwner].flat().includes(state.reservedBy) ? 0 : state.reserved[`${hrid}:${level}`] || 0,
 }));
 vi.mock('../../api/marketplace.js', () => ({ default: { on: () => {}, getPrice: () => null } }));
 vi.mock('../../utils/action-context.js', () => {
@@ -425,10 +425,13 @@ describe('a held enhanced base', () => {
         expect(both(target(7)).craft?.baseAcquisition).not.toBe('owned');
     });
 
-    test('the claim Missing Materials makes for this craft does not hide the base from it', () => {
+    test.each([
+        ['Missing Materials makes for this craft', 'missingMats'],
+        ['its locked Equipment Watch card makes', `equipmentWatch:${GEMINI}::7`],
+    ])('the claim %s does not hide the base from it', (_label, owner) => {
         state.inventory = [bag(CHRONO, 10)];
         state.reserved[`${CHRONO}:10`] = 1;
-        state.reservedBy = 'missingMats';
+        state.reservedBy = owner;
         expect(both(target(7)).craft.baseAcquisition).toBe('owned');
     });
 

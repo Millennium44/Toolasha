@@ -566,7 +566,10 @@ let loading = null;
 const claimActions = new Map();
 
 /** Owner ids that spell out the items their plan makes: `<prefix><itemHrid>[+<itemHrid>...]` */
-const PLAN_OWNER_PREFIXES = ['craftingPlan:', 'taskWalk:'];
+const PLAN_OWNER_PREFIXES = ['craftingPlan:', 'taskWalk:', 'equipmentWatch:'];
+
+/** A locked Equipment Watch card: `equipmentWatch:<itemHrid>[::<level>]` */
+const isCard = (ownerId) => typeof ownerId === 'string' && ownerId.startsWith('equipmentWatch:');
 
 /**
  * Whether a claim is held for the job an action belongs to: the action is one of those the claim was made for, or
@@ -580,7 +583,7 @@ function worksOn(ownerId, actionHrids) {
     if (actions && actionHrids.some((hrid) => actions.has(hrid))) return true;
     const prefix = PLAN_OWNER_PREFIXES.find((start) => ownerId.startsWith(start));
     if (!prefix) return false;
-    const targets = ownerId.slice(prefix.length).split('+');
+    const targets = ownerId.slice(prefix.length).split('::')[0].split('+');
     const actionMap = dataManager.getInitClientData?.()?.actionDetailMap;
     return actionHrids.some((hrid) => targets.includes(actionMap?.[hrid]?.outputItems?.[0]?.itemHrid));
 }
@@ -1133,7 +1136,9 @@ export function restate(ownerId, lines, { label = '', actions = [] } = {}) {
  * ledger and saved once, so storage ends up holding either the old set or the
  * new one, never a prefix of it.
  *
- * @param {Array<{ownerId: string, lines: Array<Object>, label?: string, enhances?: string}>} entries - The claims
+ * @param {Array<{ownerId: string, lines: Array<Object>, label?: string, enhances?: string, actions?: Array<string>,
+ *   actionsOnly?: boolean}>} entries - The claims. `actions` as {@link reserve}'s; with `actionsOnly` the claim stands
+ *   as it is and only those are given again, which a reload forgets
  * @param {Object} [options]
  * @param {() => boolean} [options.abandoned] - Checked after the ledger loads, the only await before the
  *   edit; true means the caller's context (the character) has moved on and nothing is written
@@ -1163,9 +1168,17 @@ export async function reserveMany(entries, { abandoned, missingOnly = false, eve
         sweepExpired(ledger, now);
         const changed = [];
         const onlyMissing = new Map();
+        let renamed = false;
         for (const entry of entries) {
             const ownerId = entry?.ownerId;
             if (typeof ownerId !== 'string' || !ownerId || ownerId === RELEASED_KEY) continue;
+            if (entry.actionsOnly) {
+                const known = claimActions.get(ownerId);
+                if (known?.size === entry.actions.length && entry.actions.every((hrid) => known.has(hrid))) continue;
+                claimActions.set(ownerId, new Set(entry.actions));
+                renamed = true;
+                continue;
+            }
             const clean = cleanLines(entry.lines);
             // A released claim is not missing: it was let go on purpose
             const released = !evenReleased && ledger[RELEASED_KEY]?.[ownerId];
@@ -1184,13 +1197,17 @@ export async function reserveMany(entries, { abandoned, missingOnly = false, eve
             if (missingOnly) onlyMissing.set(ownerId, stampOf(ledger[RELEASED_KEY]?.[ownerId]));
             ledger[ownerId] = { label: String(entry.label || ownerId), updatedAt, lines: clean };
             if (entry.enhances) ledger[ownerId].enhances = String(entry.enhances);
+            if (entry.actions) claimActions.set(ownerId, new Set(entry.actions));
             if (ledger[RELEASED_KEY]) {
                 delete ledger[RELEASED_KEY][ownerId];
                 if (!Object.keys(ledger[RELEASED_KEY]).length) delete ledger[RELEASED_KEY];
             }
             changed.push(ownerId);
         }
-        if (!changed.length) return false;
+        if (!changed.length) {
+            if (renamed) notifyChanged();
+            return false;
+        }
         sweepTombstones(ledger, now);
         capOwners(ledger);
         notifyChanged();
@@ -1394,6 +1411,7 @@ export function reservationDetail(
     const level = Math.max(0, Math.floor(Number(enhancementLevel) || 0));
     const asking = [excludeOwner].flat();
     const drawnFor = [forAction].flat().filter(Boolean);
+    const forCard = asking.some(isCard);
     const claims = [];
 
     for (const [ownerId, reservation] of Object.entries(allReservations())) {
@@ -1403,7 +1421,9 @@ export function reservationDetail(
             if (line?.itemHrid !== itemHrid || (line.enhancementLevel || 0) !== level) continue;
             count += Math.max(0, Number(line.count) || 0);
         }
-        if (!(count > 0) || (drawnFor.length && worksOn(ownerId, drawnFor))) continue;
+        if (!(count > 0)) continue;
+        // Two locked cards on one recipe each need their own: a card never reads another's claim as its own job's
+        if (drawnFor.length && !(forCard && isCard(ownerId)) && worksOn(ownerId, drawnFor)) continue;
         claims.push({ ownerId, label: reservation.label || ownerId, count });
     }
 

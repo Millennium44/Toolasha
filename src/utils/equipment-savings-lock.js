@@ -31,6 +31,16 @@ const BAG = '/item_locations/inventory';
 /** The missing-materials tabs' own claim, which their count (and so this one) leaves in */
 const BILL_OWNER = 'missingMats';
 
+/** How the reservation ledger's owner ids of this list's cards begin; the ledger reads the piece back out of one */
+export const CARD_OWNERS = 'equipmentWatch:';
+
+/**
+ * Who a locked card claims its materials as.
+ * @param {string} key - The target's key on the list
+ * @returns {string}
+ */
+export const cardOwner = (key) => `${CARD_OWNERS}${key}`;
+
 /** Short names, for the table and the chip */
 export const ROUTE_LABELS = {
     buy: 'Buy',
@@ -173,7 +183,7 @@ const baseCount = (lock, baseHrid) => copiesHeld(baseHrid, lock.enhance ? null :
  * @param {number} target - The level wanted
  * @returns {number|'unclear'|null|undefined} Its level; null when gone; undefined when none has been in hand
  */
-function ownCopy(lock, itemHrid, target) {
+export function ownCopy(lock, itemHrid, target) {
     const inHand = lock?.route === 'lower' ? lock.owned || lock.got !== undefined : lock?.made !== undefined;
     if (!lock || !inHand) return undefined;
     const from = lock.made ?? lock.got ?? lock.level;
@@ -560,14 +570,15 @@ function ownLine(itemHrid, level, required, fresh = false) {
 }
 
 /** The lines the missing-materials tabs would be built from for this card, or null when they cannot be counted */
-function craftBill(target) {
+export function craftBill(target) {
     try {
         return calculateMaterialRequirements(
             target.recipe.actionHrid,
             1,
             !config.getSetting('actions_missingMaterialsButton_ignoreQueue'),
             {
-                ownerId: BILL_OWNER,
+                // Its own claim is for this bill; another card's is not
+                ownerId: [BILL_OWNER, cardOwner(target.key)],
                 upgradeItemLevel: target.upgradeBaseLevel || 0,
                 upgradeBaseAcquisition: target.upgradeBaseAcquisition || null,
                 loadoutId: null,

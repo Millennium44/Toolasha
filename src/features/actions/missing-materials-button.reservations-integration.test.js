@@ -298,6 +298,42 @@ describe('a bill for one craft', () => {
     });
 });
 
+describe('a bill a locked Equipment Watch card already claims', () => {
+    const CARD = `equipmentWatch:${SWORD}::13`;
+    const ACTION = '/actions/cheesesmithing/cheese_sword';
+    const lines = [{ itemHrid: MIRROR, count: 1 }];
+    const openers = {
+        'a list': () =>
+            missingMaterials.openMaterialsList(lines, {
+                ownedInputs: [{ itemHrid: SWORD, enhancementLevel: 12, sourceLocation: BAG, count: 1 }],
+                claimedBy: CARD,
+            }),
+        'a craft': () => {
+            state.actionMaterials = [
+                { itemHrid: MIRROR, itemName: 'Mirror', required: 1, missing: 1, isTradeable: true },
+            ];
+            return missingMaterials.openMissingMaterials(ACTION, 1, { claimedBy: CARD });
+        },
+    };
+
+    test.each(['a list', 'a craft'])('%s: the tabs make no second claim beside it', async (kind) => {
+        await settle(openers[kind]());
+        await finishWrites();
+        // Not claimed by the card yet: the tabs hold it
+        expect(allReservations().missingMats).toBeTruthy();
+        await reserve(CARD, [...lines, { itemHrid: SWORD, enhancementLevel: 12, count: 1 }]);
+        await finishWrites();
+        expect(allReservations().missingMats).toBeUndefined();
+
+        await settle(openers[kind]());
+        await finishWrites();
+        expect(Object.keys(allReservations())).toEqual([CARD]);
+        expect(document.querySelector(`[data-item-hrid="${MIRROR}"]`)).toBeTruthy();
+        if (kind === 'a list') expect(document.querySelector('[data-owned-inputs]')).toBeTruthy();
+        else expect(JSON.stringify(state.calcCalls.at(-1))).toContain(`["missingMats","${CARD}"]`);
+    });
+});
+
 describe('overlapping owned and purchasable requirements', () => {
     const LOGS = '/items/log';
     const WORN = '/item_locations/main_hand';

@@ -100,7 +100,9 @@ import {
     ROW_COLORS,
 } from '../../utils/overlay-format.js';
 import { navigateToMarketplace } from '../../utils/marketplace-tabs.js';
+import { createCardClaims, holdNote } from '../../utils/equipment-savings-claims.js';
 import {
+    cardOwner,
     lockedAlternatives,
     lockedRow,
     lockCard,
@@ -315,6 +317,7 @@ async function reload() {
             state.selected = moved ? moved[0] : null;
         }
         targetsLoaded = true;
+        cardClaims.loaded();
     } catch (error) {
         console.error('[EquipmentSavings] Reading the equipment savings list failed:', error);
     }
@@ -324,6 +327,17 @@ reload();
 // Module-scope state outlives the feature's own re-initialisation on a switch
 dataManager.on('character_initialized', reload);
 dataManager.on('character_switched', reload);
+
+/** What the locked cards hold back from other plans */
+const cardClaims = createCardClaims({
+    targets: () => state.targets,
+    loadedFor: savingsLoadedFor,
+    // What is held depends on neither the coins nor the income
+    cost: (key) => inPass(() => costTarget(key, state.targets[key], 0, null)),
+});
+// A route can come back into force on a new price, and a tea changes what a craft takes
+marketAPI.on(() => cardClaims.recount());
+dataManager.on('consumables_updated', () => cardClaims.recount());
 
 /**
  * How many times the game has told us something the savings figures depend on.
@@ -570,6 +584,7 @@ function persist() {
     saveSavingsRecord({ ...state }).catch((error) =>
         console.error('[EquipmentSavings] Saving the list failed:', error)
     );
+    cardClaims.recount(true);
 }
 
 /**
@@ -784,6 +799,7 @@ const baseHridOf = (itemHrid) => recipeFor(itemHrid)?.upgradeItemHrid;
 function observeMyLocks() {
     if (!savingsLoadedFor(dataManager.getCurrentCharacterId?.())) return;
     if (observeLocks(state.targets, baseHridOf)) persist();
+    cardClaims.moved();
 }
 dataManager.on('items_updated', observeMyLocks);
 dataManager.on('action_completed', observeMyLocks);
@@ -4222,7 +4238,7 @@ function targetCard(target) {
 
     if (target.route === 'mirror' && target.mirrorBuild) {
         card.appendChild(mirrorLines(target));
-        append(routeButton(() => pressLocks(mirrorBillButton(target.mirrorBuild), target, card)));
+        append(routeButton(() => pressLocks(mirrorBillButton(target), target, card)));
     } else if (target.route === 'lower' && target.start) {
         for (const line of startLines(target)) card.appendChild(line);
         if (target.ladder) card.appendChild(ladderLine(target.ladder, target.enhancementLevel));
@@ -4260,22 +4276,7 @@ function targetCard(target) {
         else if (target.ladder) card.appendChild(ladderLine(target.ladder, target.enhancementLevel));
     } else if (target.route === 'craft' || (target.route === null && target.crafted)) {
         card.appendChild(recipeLines(target));
-        if (target.recipe?.actionHrid)
-            append(
-                routeButton(() =>
-                    pressLocks(
-                        missingMatsButton(
-                            target.recipe.actionHrid,
-                            target.upgradeBaseLevel || 0,
-                            target.upgradeBaseAcquisition,
-                            undefined,
-                            target.craftDepth
-                        ),
-                        target,
-                        card
-                    )
-                )
-            );
+        if (target.recipe?.actionHrid) append(routeButton(() => pressLocks(missingMatsButton(target), target, card)));
         if (target.enhancing && target.ladder) card.appendChild(ladderLine(target.ladder, target.enhancementLevel));
     } else if (target.ask > 0) {
         card.appendChild(
@@ -4338,18 +4339,12 @@ function targetCard(target) {
                 targets: state.targets,
                 baseHridOf,
                 highestHeld: highestOwnedLevel,
-                matsButton: (label) =>
-                    missingMatsButton(
-                        target.recipe.actionHrid,
-                        target.upgradeBaseLevel || 0,
-                        target.upgradeBaseAcquisition,
-                        label,
-                        target.craftDepth
-                    ),
-                mirrorButton: (label) => mirrorBillButton(target.mirrorBuild, label),
+                matsButton: (label) => missingMatsButton(target, label),
+                mirrorButton: (label) => mirrorBillButton(target, label),
             })
         );
     }
+    append(holdNote(target, () => equipmentSavingsPanel.render()));
     const craftRoute = target.routes.find((route) => route.id === 'craft');
     if (craftRoute?.eligibility) {
         const availability = document.createElement('div');
@@ -4457,22 +4452,16 @@ function appendProgress(card, target) {
  * asked. It calls the action feature's own handler through the global rather
  * than rebuilding the marketplace tabs here, so the two cannot drift apart.
  *
- * @param {string} actionHrid - The craft
- * @param {Object|null} [upgradeBaseAcquisition] - Source/target levels and the chosen enhancement inputs
- * @param {number} [upgradeBaseLevel] - The enhancement level the craft's base piece was
- *   costed at, from `upgradeBaseRoute`. A refinement that retains enhancement is made
+ * @param {Object} target - A costed target counted along a craft. Its `upgradeBaseLevel` is the enhancement level the craft's base piece was
+ *   costed at. A refinement that retains enhancement is made
  *   FROM a base already at the output's level, and the card counted buying one — so the
  *   button has to open that level's listing or it quotes a different piece than the card
- *   did. 0 (the default, and every plain craft) opens the +0 listing as before.
+ *   did. 0 (every plain craft) opens the +0 listing.
+ * @param {string} [label] - What the button says
  * @returns {HTMLElement}
  */
-function missingMatsButton(
-    actionHrid,
-    upgradeBaseLevel = 0,
-    upgradeBaseAcquisition = null,
-    label = 'Missing Mats Marketplace',
-    craftDepth = 'cheapest'
-) {
+function missingMatsButton(target, label = 'Missing Mats Marketplace') {
+    const { upgradeBaseLevel, upgradeBaseAcquisition, craftDepth } = target;
     const button = document.createElement('button');
     button.textContent = label;
     styleGameButton(button, 'primary', true);
@@ -4493,8 +4482,9 @@ function missingMatsButton(
         }
         button.textContent = 'Opening…';
         try {
-            await open(actionHrid, 1, {
-                upgradeItemLevel: upgradeBaseLevel,
+            await open(target.recipe.actionHrid, 1, {
+                upgradeItemLevel: upgradeBaseLevel || 0,
+                claimedBy: cardOwner(target.key),
                 ...(upgradeBaseAcquisition ? { upgradeBaseAcquisition } : {}),
             });
         } catch (error) {
@@ -4716,10 +4706,12 @@ function mirrorLines(target) {
  * inputs not owned, and the mirror), not the old route's listing. Owned copies remain required
  * prerequisites, reserved and revalidated without offering an unpriced replacement purchase.
  *
- * @param {Object} build - From `mirrorBuildRoute`
+ * @param {Object} target - A costed target with a priced `mirrorBuild`
+ * @param {string} [label] - What the button says
  * @returns {HTMLElement}
  */
-function mirrorBillButton(build, label = 'Missing Mats Marketplace') {
+function mirrorBillButton(target, label = 'Missing Mats Marketplace') {
+    const build = target.mirrorBuild;
     const button = document.createElement('button');
     button.textContent = label;
     button.dataset.mirrorBill = 'true';
@@ -4735,7 +4727,11 @@ function mirrorBillButton(build, label = 'Missing Mats Marketplace') {
         }
         button.textContent = 'Opening…';
         try {
-            const opened = await open(build.bill, { ownedInputs: build.ownedInputs, enhancing: build.itemHrid });
+            const opened = await open(build.bill, {
+                ownedInputs: build.ownedInputs,
+                enhancing: build.itemHrid,
+                claimedBy: cardOwner(target.key),
+            });
             if (opened === false) button.textContent = 'Could not open the marketplace';
         } catch (error) {
             console.error('[EquipmentSavings] Opening the missing materials failed:', error);

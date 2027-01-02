@@ -55,6 +55,7 @@
 
 import dataManager from '../core/data-manager.js';
 import storage from '../core/storage.js';
+import { characterKey } from './character-key.js';
 import { createCuratedRecord, mergeMaps } from './persisted-record.js';
 import { FALLBACK_MAX_HOUSE_ROOM_LEVEL, gameMaximumsLoaded, maxHouseRoomLevel } from './game-maximums.js';
 
@@ -596,6 +597,21 @@ export async function saveSavingsRecord(gear) {
  */
 export function savingsRecordLoadedFor(characterId) {
     return loaded && Boolean(characterId) && String(owner) === String(characterId);
+}
+
+/**
+ * The gear targets as stored, with this tab's own edits written first: another tab, or a pull, may have moved past
+ * the list held here.
+ * @returns {Promise<Object|null>} By key, empty when nothing was ever saved; null when it could not be read, or the character changed meanwhile
+ */
+export async function storedSavingsTargets() {
+    const who = currentWho();
+    const key = characterKey(STORAGE_KEY);
+    await savings.flushed();
+    if (currentWho() !== who) return null;
+    const probe = await storage.tryGet(key, 'settings');
+    if (!probe || currentWho() !== who) return null;
+    return probe.found ? migrateSavingsTargets(probe.value?.targets) : {};
 }
 
 /** @returns {string|null} The character on screen now */

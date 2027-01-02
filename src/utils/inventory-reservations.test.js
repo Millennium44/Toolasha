@@ -1459,3 +1459,32 @@ describe('a claim stamped ahead of this clock', () => {
         }
     });
 });
+
+describe('the claims of locked Equipment Watch cards', () => {
+    const SPEAR = '/actions/cheesesmithing/spear';
+    const LOG = '/items/log';
+    const CARD = 'equipmentWatch:/items/spear::7';
+    const OTHER = 'equipmentWatch:/items/spear::8';
+
+    test('a card counts another card on its recipe against itself, and the craft panel counts neither', async () => {
+        await reserveMany([
+            { ownerId: CARD, lines: [{ itemHrid: LOG, count: 20 }], actions: [SPEAR] },
+            { ownerId: OTHER, lines: [{ itemHrid: LOG, count: 30 }], actions: [SPEAR] },
+        ]);
+        expect(reservedElsewhere(LOG, 0, { excludeOwner: ['missingMats', CARD], forAction: SPEAR })).toBe(30);
+        expect(reservedElsewhere(LOG, 0, { excludeOwner: 'missingMats', forAction: SPEAR })).toBe(0);
+        expect(reservedElsewhere(LOG, 0, { forAction: '/actions/cheesesmithing/shield' })).toBe(50);
+    });
+
+    test('what a standing claim works on can be given again without a write', async () => {
+        await reserveMany([{ ownerId: CARD, lines: [{ itemHrid: LOG, count: 20 }] }]);
+        mockStorage.update.mockClear();
+        mockStorage.set.mockClear();
+        const before = structuredClone(allReservations()[CARD]);
+        await reserveMany([{ ownerId: CARD, actions: [SPEAR], actionsOnly: true }]);
+        expect(allReservations()[CARD]).toEqual(before);
+        expect(reservedElsewhere(LOG, 0, { forAction: SPEAR })).toBe(0);
+        expect(mockStorage.update).not.toHaveBeenCalled();
+        expect(mockStorage.set).not.toHaveBeenCalled();
+    });
+});

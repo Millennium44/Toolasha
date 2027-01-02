@@ -3889,6 +3889,7 @@ describe("the Philosopher's Mirror build as a route", () => {
                 ]);
                 expect(options).toEqual({
                     enhancing: REFINED,
+                    claimedBy: `equipmentWatch:${REFINED}::13`,
                     ownedInputs: [
                         {
                             itemHrid: REFINED,
@@ -4107,6 +4108,7 @@ describe("the Philosopher's Mirror build as a route", () => {
         ]);
         expect(bills[0][1]).toEqual({
             enhancing: REFINED,
+            claimedBy: `equipmentWatch:${REFINED}::13`,
             ownedInputs: [
                 {
                     itemHrid: REFINED,

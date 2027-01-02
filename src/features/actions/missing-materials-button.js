@@ -73,6 +73,7 @@ import { testerShopEnabled, testerShopCoinCost } from '../../utils/tester-shop.j
 // panel — see utils/tester-shop-nav.js
 import { findTesterTab, setShopFilter, openTesterShopPage } from '../../utils/tester-shop-nav.js';
 import {
+    allReservations,
     effectiveInventory,
     onReservationsChanged,
     INVENTORY_LOCATION,
@@ -161,6 +162,13 @@ let storedMaterialList = null;
 const NO_CREDIT = Object.freeze({ openFilled: 0, addBack: 0 });
 /** The level the open bill's upgrade item is wanted at, kept so live updates do not lose it */
 let storedUpgradeBaseAcquisition = null;
+/** The locked Equipment Watch card the open bill is for: while its own claim stands, the tabs make none beside it */
+let storedClaimedBy = null;
+
+/** Who the open craft's bill is counted for: the tabs, and the card behind them */
+function billOwners(claimedBy = storedClaimedBy) {
+    return claimedBy ? [RESERVATION_OWNER, claimedBy] : RESERVATION_OWNER;
+}
 let storedUpgradeItemLevel = 0; // null: the panel's upgrade slot was empty
 let storedLoadoutId = null; // the panel's Loadout pick the open craft bill was counted with
 const panelPickWatches = new Map(); // panel -> stops watching its Loadout pick and upgrade slot
@@ -1206,6 +1214,7 @@ async function handleEnhancementMissingMaterialsClick(
     };
     billGeneration++;
     storedUpgradeBaseAcquisition = null;
+    storedClaimedBy = null;
     storedActionHrid = null;
     storedNumActions = 0;
     storedUpgradeItemLevel = 0;
@@ -1465,6 +1474,7 @@ function updateAlchemyButton(panel) {
 async function handleAlchemyMissingMaterialsClick(ctx) {
     billGeneration++;
     storedUpgradeBaseAcquisition = null;
+    storedClaimedBy = null;
     storedActionHrid = null;
     storedNumActions = 0;
     storedEnhancementContext = null;
@@ -1550,7 +1560,8 @@ async function handleMissingMaterialsClick(
     numActions,
     upgradeItemLevel = 0,
     upgradeBaseAcquisition = null,
-    loadoutId = null
+    loadoutId = null,
+    claimedBy = null
 ) {
     // Validate before changing the open bill. A rejected stale Watch route must
     // leave any existing shopping context and reservation untouched.
@@ -1560,7 +1571,7 @@ async function handleMissingMaterialsClick(
     const ignoreQueue = config.getSetting('actions_missingMaterialsButton_ignoreQueue') || false;
     const accountForQueue = !ignoreQueue;
     const freshMaterials = calculateMaterialRequirements(actionHrid, numActions, accountForQueue, {
-        ownerId: RESERVATION_OWNER,
+        ownerId: billOwners(claimedBy),
         upgradeItemLevel: level,
         upgradeBaseAcquisition: acquisition,
         loadoutId,
@@ -1575,6 +1586,7 @@ async function handleMissingMaterialsClick(
     storedNumActions = numActions;
     storedLoadoutId = loadoutId;
     storedUpgradeBaseAcquisition = acquisition;
+    storedClaimedBy = claimedBy;
     storedEnhancementContext = null;
     storedMaterialList = null;
     storedAlchemyContext = null;
@@ -1587,7 +1599,7 @@ async function handleMissingMaterialsClick(
         if (storedUpgradeBaseAcquisition !== acquisition || dataManager.getCurrentCharacterId?.() !== characterId)
             return;
         const current = calculateMaterialRequirements(actionHrid, numActions, accountForQueue, {
-            ownerId: RESERVATION_OWNER,
+            ownerId: billOwners(claimedBy),
             upgradeItemLevel: level,
             upgradeBaseAcquisition: acquisition,
             loadoutId,
@@ -1621,6 +1633,8 @@ async function handleMissingMaterialsClick(
  * @returns {Promise<boolean>} Whether a write landed
  */
 async function claimOpenBill(materials) {
+    // One bill, one claim: the card's, which outlives the tabs
+    if (storedClaimedBy && allReservations()[storedClaimedBy]) return release(RESERVATION_OWNER);
     return reserve(
         RESERVATION_OWNER,
         (materials || []).flatMap((material) => {
@@ -3272,16 +3286,18 @@ function setupInventoryListener() {
     // lists opened without this feature's initialize() lifecycle.
     billCharacterHandler = handleMarketplaceCleanup;
     dataManager.on('character_switching', billCharacterHandler);
-    if (storedUpgradeBaseAcquisition || storedMaterialList?.ownedInputs?.length) {
+    if (storedUpgradeBaseAcquisition || storedClaimedBy || storedMaterialList?.ownedInputs?.length) {
         // Checking ownership writes nothing. Calling the full tab update here
         // would reserve again and recursively trigger this same notification.
         const validateBase = () => {
+            // The card claimed after the tabs did; a release with nothing held is not a change
+            if (storedClaimedBy && allReservations()[storedClaimedBy]) release(RESERVATION_OWNER);
             if (storedMaterialList?.ownedInputs?.length) {
                 if (listMaterials(storedMaterialList).some((line) => line.acquisitionUnavailable))
                     handleMarketplaceCleanup();
                 return;
             }
-            if (!storedUpgradeBaseAcquisition || !storedActionHrid) return;
+            if (!storedActionHrid) return;
             const lines = productionBillLines();
             if (lines.some((line) => line.acquisitionUnavailable)) handleMarketplaceCleanup();
         };
@@ -3309,7 +3325,7 @@ function productionBillLines() {
         storedNumActions,
         !config.getSetting('actions_missingMaterialsButton_ignoreQueue'),
         {
-            ownerId: RESERVATION_OWNER,
+            ownerId: billOwners(),
             upgradeItemLevel: storedUpgradeItemLevel,
             upgradeBaseAcquisition: storedUpgradeBaseAcquisition,
             loadoutId: storedLoadoutId,
@@ -3455,6 +3471,7 @@ function handleMarketplaceCleanup() {
     // Clear stored context — only when genuinely leaving the marketplace
     billGeneration++;
     storedUpgradeBaseAcquisition = null;
+    storedClaimedBy = null;
     storedActionHrid = null;
     storedNumActions = 0;
     storedEnhancementContext = null;
@@ -3616,7 +3633,8 @@ function listMaterials(context) {
     const ownerId = context.ownerId || RESERVATION_OWNER;
     // The goals this bill is shopping for: their claims are this bill's own materials
     const goalOwners = (context.rooms || []).flatMap((room) => goalPlanner()?.houseClaimOwners?.(room) || []);
-    const notAgainst = goalOwners.length ? [ownerId, ...goalOwners] : ownerId;
+    const sameBill = [...goalOwners, context.claimedBy].filter(Boolean);
+    const notAgainst = sameBill.length ? [ownerId, ...sameBill] : ownerId;
     const { enhancing } = context;
     const ownedMaterials = [];
     const ownedInBag = new Map();
@@ -3885,6 +3903,7 @@ function assertOwnedListAvailable(materials) {
  * @param {() => Array<Object>|null} [options.recount] - The lines as of now, for a caller whose need moves with the
  *   queue or its own plan: asked at every update, so what a queued craft delivers is not counted off twice. A stack
  *   newly short gets a tab; null keeps the last count
+ * @param {string|null} [options.claimedBy] - As {@link openMissingMaterials}'s
  * @param {Array<string>} [options.rooms] - The house rooms the bill is for: their goals' claims are not either
  * @returns {Promise<boolean>} Whether the marketplace opened and the tabs were drawn
  */
@@ -3898,6 +3917,7 @@ export async function openMaterialsList(
         enhancing = null,
         rooms = [],
         recount = null,
+        claimedBy = null,
     } = {}
 ) {
     const wanted = (lines || []).filter((line) => line?.itemHrid && Number(line.count) > 0);
@@ -3912,6 +3932,7 @@ export async function openMaterialsList(
         craftBill,
         enhancing,
         rooms,
+        claimedBy,
     });
     context.recount = recount;
     // A line may carry `onOrder`, resting buy-order units its count was already netted by. Snapshot those
@@ -3933,6 +3954,7 @@ export async function openMaterialsList(
     storedUpgradeItemLevel = 0;
     storedAlchemyContext = null;
     storedMaterialList = context;
+    storedClaimedBy = claimedBy;
     announceBillClosed();
 
     // A caller that keeps a claim of its own has already made it (the crafting
@@ -4031,14 +4053,23 @@ export function openBillOwner() {
  *   is wanted at. A refinement that retains enhancement is made FROM a base already at the
  *   output's level, so a caller saving towards a ★+12 needs the +12 listing rather than the
  *   +0 one. Defaults to 0, which is every action panel and every plain craft — unchanged.
+ * @param {string|null} [options.claimedBy] - The reservation owner of a caller that claims this same bill for
+ *   longer than the tabs are up: its claim is not counted against the bill, and while it stands the tabs make none
  * @returns {Promise<void>}
  */
 export async function openMissingMaterials(
     actionHrid,
     numActions = 1,
-    { upgradeItemLevel = 0, upgradeBaseAcquisition = null } = {}
+    { upgradeItemLevel = 0, upgradeBaseAcquisition = null, claimedBy = null } = {}
 ) {
-    await handleMissingMaterialsClick(actionHrid, numActions, upgradeItemLevel, upgradeBaseAcquisition);
+    await handleMissingMaterialsClick(
+        actionHrid,
+        numActions,
+        upgradeItemLevel,
+        upgradeBaseAcquisition,
+        null,
+        claimedBy
+    );
 }
 
 /** The finite action queue's hold, as a craft bill's `queued` and `queuedBy` fields */
