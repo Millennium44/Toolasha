@@ -6553,49 +6553,53 @@ class LabyrinthClearRate {
     }
 
     /**
-     * Bring the floor's skilling badges up to the results the Path just
-     * planned with.
+     * Show the clear chances the Path just planned with on their rooms, as Calc's badges.
      *
-     * A badge is the result of the floor pass that drew it, and nothing redraws
-     * it when what it was computed from changes — a loadout assignment, its
-     * gear, a crate, an upgrade, a level. The Path scores every skilling room
-     * afresh, so without this a badge reading 5% sat beside a plan that
-     * routed through the room at 15%. Only rooms that already carry a badge (or
-     * a stored result) and whose recorded inputs no longer match are redrawn;
-     * the rest are left as the floor pass left them.
+     * Without it a red Shroud tag stood on a room with nothing saying how low its chance was, and a badge
+     * reading 5% sat beside a plan that routed through the room at 15%: nothing redraws a badge when what it
+     * was computed from changes. A fight badge drawn under the same inputs stands, as it may be an uncapped
+     * Calc's. A fight whose inputs changed while the sims ran is left as it was.
      *
      * @param {Array<Object|null>} flat - Flat room grid the plan was built on
      * @param {Array<HTMLElement>} cells - Grid cells, same order as `flat`
      * @param {number} cols - Grid width
-     * @param {Map<string, Object>} results - `${skillHrid}:${roomLevel}` → result
+     * @param {Map<string, Object>} skillingResults - `${skillHrid}:${roomLevel}` → result
+     * @param {Map<string, {result: Object, inputs: string}>} [fightResults] - `${monsterHrid}:${roomLevel}` → result
+     *   and the inputs it was worked out from
      */
-    syncSkillingTileBadges(flat, cells, cols, results) {
-        if (!results.size || !cols) return;
+    syncPathTileBadges(flat, cells, cols, skillingResults, fightResults = new Map()) {
+        if (!(skillingResults.size || fightResults.size) || !cols) return;
         if (!this._tileResults) this._tileResults = new Map();
         if (!this._calculatedTileInputs) this._calculatedTileInputs = new Map();
         if (!this.calculatedTileKeys) this.calculatedTileKeys = new Set();
         const inputsOf = this._tileInputsReader();
+        const cap = this._tileSimCap(false);
         let changed = false;
         for (let i = 0; i < flat.length; i++) {
             const room = flat[i];
             const cell = cells[i];
-            if (!room?.skillHrid || !cell || room.isCleared) continue;
+            if (!(room?.skillHrid || room?.monsterHrid) || !cell || room.isCleared) continue;
             if (String(room.roomType || '').endsWith('/treasure')) continue;
             const roomLevel = Math.max(0, Math.floor(Number(room.recommendedLevel) || 0));
-            const result = results.get(`${room.skillHrid}:${roomLevel}`);
+            const fight = room.skillHrid ? null : fightResults.get(`${room.monsterHrid}:${roomLevel}`);
+            const result = fight ? fight.result : skillingResults.get(`${room.skillHrid}:${roomLevel}`);
             if (!result) continue;
-            const tileKey = `${i % cols},${Math.floor(i / cols)}`;
-            const shown = !!cell.querySelector(`.${TILE_BADGE_CLASS}`) || this._tileResults.has(tileKey);
-            if (!shown) continue;
             const inputs = inputsOf(room, roomLevel);
-            const recorded = this._calculatedTileInputs.get(tileKey);
-            if (recorded?.inputs === inputs && this._tileResults.get(tileKey)?.clearChance === result.clearChance) {
-                continue;
+            if (fight && fight.inputs !== inputs) continue;
+            const tileKey = `${i % cols},${Math.floor(i / cols)}`;
+            const drawn = !!cell.querySelector(`.${TILE_BADGE_CLASS}`);
+            const held = this._tileResults.get(tileKey);
+            if (this._calculatedTileInputs.get(tileKey)?.inputs === inputs && held) {
+                if (fight || held.clearChance === result.clearChance) {
+                    // A repaint of the grid wiped it: the same result goes back
+                    if (!drawn) this.appendTileBadge(cell, held);
+                    continue;
+                }
             }
             this.appendTileBadge(cell, result);
             this._tileResults.set(tileKey, result);
             this.calculatedTileKeys.add(tileKey);
-            this._calculatedTileInputs.set(tileKey, { inputs, cap: '' });
+            this._calculatedTileInputs.set(tileKey, { inputs, cap: fight ? cap : '' });
             changed = true;
         }
         if (changed) refreshRoomDistribution();
@@ -6777,6 +6781,7 @@ class LabyrinthClearRate {
             // brought up to date from these same objects below, so a badge and
             // the plan drawn beside it can never quote two different figures
             const skillingResults = new Map();
+            const fightResults = new Map();
             const chanceOf = (room, roomLevel) => {
                 if (room.skillHrid && roomLevel > 0) {
                     const key = `${room.skillHrid}:${roomLevel}`;
@@ -6801,11 +6806,12 @@ class LabyrinthClearRate {
             const scouted = this.buildPathTiles(flat, { threshold, unknownMode, chanceOf, unjudgedMode: playerMode });
             const combatToSim = [];
             const queued = new Set();
+            const inputsOf = this._tileInputsReader();
             for (const { room, roomLevel } of scouted.unjudged) {
                 const key = `${room.monsterHrid}:${roomLevel}`;
                 if (queued.has(key)) continue;
                 queued.add(key);
-                combatToSim.push({ monsterHrid: room.monsterHrid, roomLevel, key });
+                combatToSim.push({ monsterHrid: room.monsterHrid, roomLevel, key, inputs: inputsOf(room, roomLevel) });
             }
             // A sim that could not run is not a room that cannot be cleared.
             // `computeCombatClear` reports `failed` when its inputs are not ready
@@ -6827,10 +6833,11 @@ class LabyrinthClearRate {
                 if (hit && !hit.failed) {
                     chances.set(entry.key, hit.clearChance);
                     seconds.set(entry.key, timeOf(hit));
+                    fightResults.set(entry.key, { result: hit, inputs: entry.inputs });
                 } else pending.push(entry);
             }
             for (let i = 0; i < pending.length; i++) {
-                const { monsterHrid, roomLevel, key } = pending[i];
+                const { monsterHrid, roomLevel, key, inputs } = pending[i];
                 this.setTileStatus(`Pathing: fight sims ${i + 1}/${pending.length}`);
                 const result = await this.computeCombatClear(monsterHrid, roomLevel);
                 // A cancelled sim, a torn-down run or a different floor stops the whole pass: the
@@ -6852,6 +6859,7 @@ class LabyrinthClearRate {
                 }
                 chances.set(key, result.clearChance);
                 seconds.set(key, timeOf(result));
+                fightResults.set(key, { result, inputs });
             }
 
             // Second pass, against the board as it stands now. The sims take
@@ -6889,7 +6897,7 @@ class LabyrinthClearRate {
                 unjudgedMode: playerMode,
             });
             this._pathThreshold = threshold;
-            this.syncSkillingTileBadges(fresh, cells, cols, skillingResults);
+            this.syncPathTileBadges(fresh, cells, cols, skillingResults, fightResults);
 
             // A room entered costs a torch; a shrouded one is cleared without entering, so it costs a shroud
             // instead. The route is planned within what is held (unchanged when that is enough or unknown).

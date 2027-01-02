@@ -4270,7 +4270,7 @@ describe('re-planning a route after shrouds have been spent', () => {
         [...parent.children].map((cell) => {
             const overlay = cell.querySelector('.mwi-labyrinth-path-overlay');
             if (!overlay) return '';
-            return overlay.dataset.approach ? 'walk' : cell.textContent || 'route';
+            return overlay.dataset.approach ? 'walk' : overlay.textContent || 'route';
         });
 
     /** A revealed fight the sims judge unbeatable, so the route must shroud it */
@@ -4751,6 +4751,50 @@ describe('a skilling tile badge and the Path quote one clear chance', () => {
         await labyrinthClearRate.runPathCalculation();
         expect(badgePct(parent)).toBe('5%');
         expect(pathMark(parent)).toBe('Shroud');
+    });
+
+    test('Path puts the chance on a fight it judged, keeps a badge that still holds, and skips one that went stale', async () => {
+        current = FAST;
+        const { parent } = buildBoard(15);
+        const fight = (level) => ({
+            roomType: '/labyrinth_room_types/combat',
+            monsterHrid: '/monsters/mimic',
+            recommendedLevel: level,
+        });
+        labyrinthClearRate.roomData[0][1] = fight(229);
+        let inputs = 'build A';
+        const reader = vi.spyOn(labyrinthClearRate, '_tileInputsReader').mockImplementation(() => () => inputs);
+        const peek = vi.spyOn(labyrinthClearRate, 'peekCombatClear').mockReturnValue(null);
+        let chance = 0.03;
+        let during = () => {};
+        const sim = vi.spyOn(labyrinthClearRate, 'computeCombatClear').mockImplementation(async () => {
+            during();
+            return { clearChance: chance, expectedSeconds: 90 };
+        });
+        try {
+            // No Calc first: the red tag and the reason for it come together
+            await labyrinthClearRate.runPathCalculation();
+            expect(pathMark(parent)).toBe('Shroud');
+            expect(badgePct(parent)).toBe('3%');
+
+            // Under the same inputs the badge stands, also after a repaint wiped it
+            chance = 0.04;
+            room(parent).querySelector('.mwi-labyrinth-tile-badge').remove();
+            await labyrinthClearRate.runPathCalculation();
+            expect(badgePct(parent)).toBe('3%');
+
+            // New gear: the new chance. Gear changed mid-sim: the result is for the old gear, so it is not drawn
+            inputs = 'build B';
+            await labyrinthClearRate.runPathCalculation();
+            expect(badgePct(parent)).toBe('4%');
+            chance = 0.9;
+            inputs = 'build C';
+            during = () => (inputs = 'build D');
+            await labyrinthClearRate.runPathCalculation();
+            expect(badgePct(parent)).toBe('4%');
+        } finally {
+            for (const spy of [reader, peek, sim]) spy.mockRestore();
+        }
     });
 
     test('the Shroud step plan starts at the shroud nearest you, not the one beside the exit', async () => {

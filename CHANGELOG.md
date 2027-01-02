@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Labyrinth Path shows the clear chances it used
+
+Pressing Path now puts the clear chance on every room it checked, so a red Shroud tag shows how low the chance is without pressing Calc first.
+
 ### Equipment Watch: tools, and how much to craft
 
 - **Tools** can be picked in Edit mode, in a folded group under Belt.
