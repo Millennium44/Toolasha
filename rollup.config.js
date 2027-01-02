@@ -322,6 +322,8 @@ const utilsExternalGlobals = new Map([
     [normalize(join(__dirname, 'src/utils/equipment-savings-lock.js')), 'Toolasha.Utils.equipmentSavingsLock'],
     // Read by the market bundle only; it lives here to keep that one under the 2 MiB limit
     [normalize(join(__dirname, 'src/utils/market-volume-stats-math.js')), 'Toolasha.Utils.marketVolumeStatsMath'],
+    // Pure helpers the market and actions bundles both read; here for the same reason
+    [normalize(join(__dirname, 'src/utils/self-use-alchemy.js')), 'Toolasha.Utils.selfUseAlchemy'],
     [normalize(join(__dirname, 'src/utils/game-server.js')), 'Toolasha.Utils.gameServer'],
     [normalize(join(__dirname, 'src/utils/tester-shop.js')), 'Toolasha.Utils.testerShop'],
     // A party member's cached-profile age and gear check, read by the sim bundle (the in-game

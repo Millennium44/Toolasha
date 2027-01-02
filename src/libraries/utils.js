@@ -44,6 +44,7 @@ import * as reactInput from '../utils/react-input.js';
 import * as materialCalculator from '../utils/material-calculator.js';
 import * as equipmentSavingsLock from '../utils/equipment-savings-lock.js';
 import * as marketVolumeStatsMath from '../utils/market-volume-stats-math.js';
+import * as selfUseAlchemy from '../utils/self-use-alchemy.js';
 // Artisan rounding for every shopping list: material-calculator (utils) and the
 // crafting plan (actions) both size runs with it
 import * as artisanMaterialMode from '../utils/artisan-material-mode.js';
@@ -272,6 +273,7 @@ toolashaRoot.Utils = {
     materialCalculator,
     equipmentSavingsLock,
     marketVolumeStatsMath,
+    selfUseAlchemy,
     artisanMaterialMode,
     tokenValuation,
     cleanupRegistry,
