@@ -2854,6 +2854,36 @@ describe('Export', () => {
         });
     });
 
+    test.each([
+        [{ levels: { labyrinthCombatDamageLevel: 9 }, crates: [] }, "Running with Pal's crates and shop levels."],
+        [{ levels: null, crates: null }, "does not say Pal's crates or shop levels, so yours are used."],
+    ])('an import into the Lab takes your place and hands its setup over: %o', async (setup, note) => {
+        const onLabyrinthImport = vi.fn();
+        const onRosterReloaded = vi.fn();
+        const el = document.createElement('div');
+        const editor = new SimEditor({ editorEl: el, labMode: true, onLabyrinthImport, onRosterReloaded });
+        await editor.initEditor();
+        game.parseImport = () => ({
+            players: [emptyDTO('player2'), emptyDTO('player3')],
+            names: ['Pal', 'Other'],
+            skipped: [],
+            notes: [],
+            labyrinthSetups: [setup, { levels: null, crates: null }],
+        });
+        el.querySelector('#mwi-csim-import-text').value = 'whatever';
+        el.querySelector('#mwi-csim-import-go').click();
+
+        expect(editor.getPlayerInfo().map((p) => p.name)).toEqual(['Pal']);
+        expect(editor.getSelfHrid()).toBeNull();
+        expect(onLabyrinthImport).toHaveBeenCalledWith(setup);
+        expect(el.textContent).toContain(note);
+        expect(el.textContent).toContain('Only the first of the 2 pasted builds was loaded.');
+
+        el.querySelector('[data-reset-players="self"]').click();
+        expect(onRosterReloaded).toHaveBeenCalled();
+        game.parseImport = null;
+    });
+
     test('the Export Party button only appears once more than one player is loaded', () => {
         const el = document.createElement('div');
         const editor = new SimEditor({ editorEl: el });

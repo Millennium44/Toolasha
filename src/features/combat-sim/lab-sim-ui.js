@@ -1463,6 +1463,10 @@ class LabSimUI {
         // Only the ones deliberately set: an empty object is "simulate what this
         // character actually owns", which is where every panel starts.
         this._tokenBuffOverrides = {};
+        // An imported build's levels, used in place of the typed-over ones and never saved; null for none
+        this._importedLevels = null;
+        // This character's own crate picks while an imported build's are on
+        this._ownCratePicks = null;
         // Bumped by every save of the store it names. A restore captures it before its read and adopts nothing if
         // it moved: an edit made while the read was in flight is already saved, and the read holds the older value
         this._tokenBuffEdits = 0;
@@ -1684,6 +1688,8 @@ class LabSimUI {
             editorEl: editorArea,
             labMode: true,
             labyrinthSetup: () => ({ levels: this._resolvedTokenLevels(), crates: this.getSelectedCrates() }),
+            onLabyrinthImport: (setup) => this._useImportedSetup(setup),
+            onRosterReloaded: () => this._useImportedSetup(null),
             onRender: () => this._scheduleEditorEditCheck(),
         });
         // Most of the editor's inputs write straight into its DTOs without redrawing, so the edits that
@@ -3912,8 +3918,50 @@ class LabSimUI {
      */
     _resolvedTokenLevels() {
         const info = dataManager.characterData?.characterInfo;
-        if (!info && !Object.keys(this._tokenBuffOverrides || {}).length) return null;
-        return resolveTokenLevels(info, this._tokenBuffOverrides);
+        const overrides = this._levelOverrides();
+        if (!info && !Object.keys(overrides || {}).length) return null;
+        return resolveTokenLevels(info, overrides);
+    }
+
+    /**
+     * The levels laid over the live ones: an imported build's while one is loaded, else the typed ones.
+     * @returns {Object} buffKey → level
+     * @private
+     */
+    _levelOverrides() {
+        return this._importedLevels ?? this._tokenBuffOverrides;
+    }
+
+    /**
+     * Run under an imported build's crates and token levels, or go back to this character's own.
+     * @param {{levels: Object|null, crates: Array<string>|null}|null} setup - Null for this character's own; a null
+     *   part is one the export did not state, and keeps this character's
+     * @private
+     */
+    _useImportedSetup(setup) {
+        const selects = ['tea', 'coffee', 'food'].map((kind) => [
+            kind,
+            this.panel?.querySelector(`#mwi-labsim-${kind}`),
+        ]);
+        if (this._ownCratePicks) {
+            for (const [kind, select] of selects) if (select) select.value = this._ownCratePicks.values[kind];
+            this._combatCratesUserSet = this._ownCratePicks.userSet;
+            this._ownCratePicks = null;
+        }
+        if (setup?.crates) {
+            this._applyEquippedCombatCrates();
+            this._ownCratePicks = {
+                values: Object.fromEntries(selects.map(([kind, select]) => [kind, select?.value ?? ''])),
+                userSet: this._combatCratesUserSet,
+            };
+            for (const [kind, select] of selects) {
+                if (select) select.value = setup.crates.find((hrid) => hrid.endsWith(`_${kind}_crate`)) ?? '';
+            }
+            this._combatCratesUserSet = true;
+        }
+        this._importedLevels = setup?.levels ? { ...setup.levels } : null;
+        this._renderBuffsSection();
+        this._refreshBuffsHeaderNote();
     }
 
     /**
@@ -4016,16 +4064,17 @@ class LabSimUI {
                 const key = input.dataset.labTokenBuff;
                 const raw = input.value.trim();
                 if (raw === '') {
-                    delete this._tokenBuffOverrides[key];
+                    delete this._levelOverrides()[key];
                 } else {
                     const level = Math.min(MAX_LAB_TOKEN_LEVEL, Math.max(0, parseInt(raw, 10) || 0));
-                    this._tokenBuffOverrides[key] = level;
+                    this._levelOverrides()[key] = level;
                 }
-                void this._saveTokenBuffLevels();
+                if (!this._importedLevels) void this._saveTokenBuffLevels();
                 this._renderBuffsSection();
             });
         });
         container.querySelector('#mwi-labsim-buffs-reset')?.addEventListener('click', () => {
+            this._importedLevels = null;
             if (this._tokenBase) this._tokenReset = true;
             this._tokenBuffOverrides = {};
             void this._saveTokenBuffLevels();
@@ -4033,7 +4082,7 @@ class LabSimUI {
         });
 
         const note = container.querySelector('#mwi-labsim-buffs-body-note');
-        const summary = describeTokenOverrides(info, this._tokenBuffOverrides);
+        const summary = describeTokenOverrides(info, this._levelOverrides());
         if (note) note.textContent = summary ? `Simulating ${summary}` : '';
         this._refreshBuffsHeaderNote();
     }
@@ -4047,7 +4096,7 @@ class LabSimUI {
     _refreshBuffsHeaderNote() {
         const note = this.panel?.querySelector('#mwi-labsim-buffs-note');
         if (!note) return;
-        const summary = describeTokenOverrides(dataManager.characterData?.characterInfo, this._tokenBuffOverrides);
+        const summary = describeTokenOverrides(dataManager.characterData?.characterInfo, this._levelOverrides());
         note.textContent = summary ? `simulating ${summary}` : '';
     }
 
@@ -14125,6 +14174,8 @@ class LabSimUI {
         // preference; the stored value is re-read by the next build's
         // _restoreTokenBuffLevels().
         this._tokenBuffOverrides = {};
+        this._importedLevels = null;
+        this._ownCratePicks = null;
         // Every sim behind this panel is a worker run, and the feature's
         // `disable()` rejects all of them through `cancelSimulation()` — except
         // the Skilling tab's upgrade analysis, which is main-thread arithmetic

@@ -1766,6 +1766,18 @@ describe('buildShykaiExportPlayer round trips through parseShykaiImport', () => 
         expect(back(fullDTO()).mooPass).toBeUndefined();
     });
 
+    test.each([
+        ['levels and crates', { labyrinthCombatDamageLevel: 9 }, ['/items/expert_tea_crate'], 9],
+        ['known to be none', {}, [], 0],
+        ['not stated', undefined, undefined, null],
+    ])("an export's labyrinth setup comes back beside its player: %s", (_label, labyrinth, labyrinthCrates, damage) => {
+        const slot = { player: { attackLevel: 100 }, labyrinth, labyrinthCrates };
+        const [setup] = parseShykaiImport(JSON.stringify(slot)).labyrinthSetups;
+
+        expect(setup.levels?.labyrinthCombatDamageLevel ?? null).toBe(damage);
+        expect(setup.crates).toEqual(labyrinthCrates ?? null);
+    });
+
     test('an unknown Intelligence level exports as a number plus a marker and re-imports as unknown', () => {
         const dto = { ...fullDTO(), intelligenceUnknown: true };
         const exportObj = buildShykaiExportPlayer(dto, 'Milkman');

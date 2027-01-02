@@ -40,6 +40,7 @@ import { hasTalismanData } from '../../utils/patch-markers.js';
 import { maxEnhancementLevel, maxHouseRoomLevel, maxLevel } from '../../utils/game-maximums.js';
 import { COMBAT_TALISMAN_TYPE, talismanLimits } from '../../utils/talisman-line-sets.js';
 import { clampGrade } from './sim-talisman-edit.js';
+import { readShykaiLabyrinth } from './lab-token-buffs.js';
 
 /**
  * The combat scrolls the player currently has active.
@@ -779,6 +780,7 @@ function decodeShykaiImport(jsonString, clientData) {
 
     const players = [];
     const names = [];
+    const labyrinthSetups = [];
     // Equipment the export named but the item sheet cannot place. Reported so the
     // editor can say so on screen rather than leaving a hole only the console knows about.
     const skipped = [];
@@ -1075,6 +1077,13 @@ function decodeShykaiImport(jsonString, clientData) {
 
         players.push(dto);
         names.push(slotName);
+        // Kept beside the players, not on them: only the Lab has a use for it, and null says the export does not tell
+        labyrinthSetups.push({
+            levels: readShykaiLabyrinth(slotData.labyrinth),
+            crates: Array.isArray(slotData.labyrinthCrates)
+                ? slotData.labyrinthCrates.filter((hrid) => typeof hrid === 'string')
+                : null,
+        });
 
         const parts = [];
         if (clamped.size) parts.push(`${[...clamped].join(', ')} brought inside the game's limits`);
@@ -1084,7 +1093,7 @@ function decodeShykaiImport(jsonString, clientData) {
 
     if (!players.length) return null;
 
-    return { players, names, skipped, notes };
+    return { players, names, skipped, notes, labyrinthSetups };
 }
 
 /**

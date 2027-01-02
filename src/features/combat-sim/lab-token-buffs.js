@@ -162,6 +162,16 @@ export function buildShykaiLabyrinth(characterInfo) {
 }
 
 /**
+ * The levels a `labyrinth` block states. {@link buildShykaiLabyrinth} leaves zeros out, so a key it lacks is level 0.
+ * @param {*} block - As pasted
+ * @returns {Object|null} key → level, or null when there is no block to read
+ */
+export function readShykaiLabyrinth(block) {
+    if (!block || typeof block !== 'object' || Array.isArray(block)) return null;
+    return Object.fromEntries(SHYKAI_LABYRINTH_KEYS.map((key) => [key, clampLevel(block[key])]));
+}
+
+/**
  * Keep only the overrides that mean something: a known token, a level in range.
  *
  * A stored map survives game updates that rename or retire a token, so an

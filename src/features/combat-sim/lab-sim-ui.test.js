@@ -292,6 +292,9 @@ vi.mock('./combat-sim-runner.js', () => ({
 
 vi.mock('./sim-editor.js', () => ({
     SimEditor: class {
+        constructor(options) {
+            this.options = options;
+        }
         isInitialized() {
             return true;
         }
@@ -2581,6 +2584,41 @@ describe('the skilling crate dropdowns follow the equipped crates', () => {
         expect(ui._houseScanNote).toBeNull();
         expect(ui._restoredUpgradeAt).toBeNull();
         expect(ui._restoredUpgradeMeta).toBeNull();
+    });
+
+    test('an imported build runs under its own crates and levels, and a reset brings yours back', async () => {
+        game.labyrinth = {
+            isActive: true,
+            teaCrateItemHrid: '/items/advanced_tea_crate',
+            coffeeCrateItemHrid: '/items/advanced_coffee_crate',
+            foodCrateItemHrid: '/items/basic_food_crate',
+        };
+        game.characterInfo = { labyrinthCombatDamageLevel: 3 };
+        ui.buildPanel();
+        await Promise.resolve();
+        ui._tokenBuffOverrides = { labyrinthCombatDamageLevel: 5 };
+        const own = ui.getSelectedCrates();
+        const { onLabyrinthImport, onRosterReloaded, labyrinthSetup } = ui._editor.options;
+        const theirs = { levels: { labyrinthCombatDamageLevel: 9 }, crates: ['/items/expert_tea_crate'] };
+
+        onLabyrinthImport(theirs);
+        // A second import that does not say runs under yours, not the first one's
+        onLabyrinthImport({ levels: null, crates: null });
+        expect(labyrinthSetup().crates).toEqual(own);
+        expect(labyrinthSetup().levels.labyrinthCombatDamageLevel).toBe(5);
+
+        onLabyrinthImport(theirs);
+        expect(labyrinthSetup().crates).toEqual(['/items/expert_tea_crate']);
+        expect(labyrinthSetup().levels.labyrinthCombatDamageLevel).toBe(9);
+        const typed = ui.panel.querySelector('[data-lab-token-buff="labyrinthCombatDamageLevel"]');
+        typed.value = '7';
+        typed.dispatchEvent(new Event('change'));
+        expect(labyrinthSetup().levels.labyrinthCombatDamageLevel).toBe(7);
+
+        onRosterReloaded();
+        expect(labyrinthSetup().crates).toEqual(own);
+        expect(labyrinthSetup().levels.labyrinthCombatDamageLevel).toBe(5);
+        game.characterInfo = null;
     });
 
     test('combat crate dropdowns also default to the equipped crates', async () => {
