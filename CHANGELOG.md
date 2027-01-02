@@ -6,6 +6,11 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### XP earned in the Loot & XP Log and on alchemy
+
+- Each run in the Loot & XP Log now shows its total XP and XP per hour, with each skill on hover. Runs under 10 minutes show the total only.
+- The alchemy panel shows XP per hour beside Experience, without opening Level Progress.
+
 ### Equipment Watch: lock a method and follow its steps
 
 - Press a route on a card, such as "Craft from your +10", to lock it with the copy it starts from. Press it again to unlock. A card on Auto locks itself when you press its buy, Missing Mats or Next button.
