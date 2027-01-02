@@ -149,6 +149,14 @@ vi.mock('../../core/storage.js', () => ({
         },
         set: async (key, value, _store, _immediate, options = {}) => {
             game.writes.push({ key, value });
+            // Refused now, and put back in the queue by the store: it lands when `game.land` is called
+            if (game.refuse && key.startsWith('equipmentSavings')) {
+                game.land = () => {
+                    game.disk.set(key, structuredClone(options.fold(structuredClone(game.disk.get(key)), value)));
+                    options.onLanded();
+                };
+                return false;
+            }
             const next = options.fold && game.disk ? options.fold(structuredClone(game.disk.get(key)), value) : value;
             game.disk?.set(key, structuredClone(next ?? value));
             return true;
@@ -567,7 +575,7 @@ describe('integrated acquisition routes', () => {
             1,
             {
                 upgradeItemLevel: 13,
-                claimedBy: `equipmentWatch:${TARGET}::13`,
+                claimedBy: [`equipmentWatch:${TARGET}::13`],
                 upgradeBaseAcquisition: { kind: 'buy', itemHrid: BASE, startLevel: 13, targetLevel: 13 },
             },
         ]);
@@ -1325,7 +1333,7 @@ describe('routes that start from another copy', () => {
             1,
             {
                 upgradeItemLevel: 10,
-                claimedBy: `equipmentWatch:${TARGET}::7`,
+                claimedBy: [`equipmentWatch:${TARGET}::7`],
                 upgradeBaseAcquisition: { kind: 'buy', itemHrid: BASE, startLevel: 10, targetLevel: 10 },
             },
         ]);
@@ -2229,11 +2237,99 @@ describe('routes that start from another copy', () => {
                 await bagMoved();
                 expect([held(), held(other)]).toEqual(before);
 
-                // 30 for two bills of 20: each has what the other leaves, not the whole 30
+                // 30 for two bills of 20: the first on the list has its 20, the next what that leaves
                 game.inventory.find((item) => item.itemHrid === SHARD).count = 30;
                 await bagMoved();
                 expect(card().textContent).toContain('Shard 10/20');
-                expect(card().textContent).not.toContain('Shard 20/20');
+                expect(card().textContent.match(/Shard 20\/20/g)).toHaveLength(1);
+            });
+
+            describe('cards sharing a part crafted for them', () => {
+                const INGOT = '/items/ingot';
+                const ids = (levels) => levels.map((level) => `equipmentWatch:${TARGET}::${level}`);
+                const claimed = (levels) =>
+                    ids(levels).map((owner) =>
+                        Object.fromEntries(
+                            (held(owner) || [])
+                                .filter(([hrid]) => hrid === INGOT || hrid === RAW)
+                                .map(([hrid, , count]) => [hrid, count])
+                        )
+                    );
+                const stock = (itemHrid, count) => {
+                    drop(itemHrid);
+                    if (count) own(itemHrid, 0, { count });
+                };
+                const recount = async () => {
+                    settingChangeCallbacks.inventoryReservations.forEach((callback) => callback(true));
+                    await settle();
+                };
+
+                beforeEach(() => {
+                    game.details[INGOT] = { name: 'Ingot', isTradable: true };
+                    const craft = (name, inputHrid, count, outputHrid) => ({
+                        hrid: `/actions/${name}`,
+                        name,
+                        type: '/action_types/crafting',
+                        levelRequirement: { skillHrid: '/skills/crafting', level: 1 },
+                        inputItems: [{ itemHrid: inputHrid, count }],
+                        outputItems: [{ itemHrid: outputHrid, count: 1 }],
+                    });
+                    game.actions['/actions/plain'] = craft('plain', INGOT, 10, BASE);
+                    game.actions['/actions/ingot'] = craft('ingot', RAW, 1, INGOT);
+                    game.prices[BASE + ':0'] = { ask: 60 * M, bid: 50 * M };
+                    game.prices[INGOT + ':0'] = { ask: 9 * M, bid: 9 * M };
+                    game.prices[RAW + ':0'] = { ask: 100_000, bid: 100_000 };
+                });
+
+                const first = { [INGOT]: 10 };
+                const later = { [RAW]: 10 };
+                test.each([
+                    ['two, enough for one', [7, 6], 10, [first, later]],
+                    ['three, enough for one', [7, 6, 5], 10, [first, later, later]],
+                    ['two, enough for one and a half', [7, 6], 15, [first, { [INGOT]: 5, [RAW]: 5 }]],
+                    ['two, enough for both until it drops', [7, 6], 20, [first, first], 10, [first, later]],
+                ])(
+                    '%s: the claims settle in one count and stay',
+                    async (_label, levels, count, lines, dropsTo, after) => {
+                        game.holding = false;
+                        for (const level of levels) {
+                            if (level !== 7) watchTarget(TARGET, level);
+                            setRoutePin(TARGET, level, 'craft', { owned: false, level: 0, crafted: true });
+                        }
+                        stock(INGOT, count);
+                        stock(RAW, 10);
+                        await settle();
+                        game.holding = true;
+                        for (const [stocked, expected] of [[count, lines], ...(after ? [[dropsTo, after]] : [])]) {
+                            stock(INGOT, stocked);
+                            await bagMoved();
+                            await recount();
+                            expect(watchedTargets().every((target) => target.inForce)).toBe(true);
+                            expect(claimed(levels)).toEqual(expected);
+                            const writes = ledgerWrites().length;
+                            for (let again = 0; again < 3; again++) {
+                                await recount();
+                                expect(claimed(levels)).toEqual(expected);
+                            }
+                            expect(ledgerWrites()).toHaveLength(writes);
+                        }
+                        // One write for the first count, and one more where the stock moved
+                        expect(ledgerWrites()).toHaveLength(after ? 2 : 1);
+                    }
+                );
+            });
+
+            test('a lock whose save was refused is claimed for once the save lands', async () => {
+                watchTarget(TARGET, 6);
+                await settle();
+                game.refuse = true;
+                lockOwn();
+                await settle();
+                expect(held()).toBeUndefined();
+                game.refuse = false;
+                game.land();
+                await vi.advanceTimersByTimeAsync(60_000);
+                expect(held()).toEqual(MATS);
             });
 
             test.each([
@@ -2303,6 +2399,11 @@ describe('routes that start from another copy', () => {
                 settingChangeCallbacks.inventoryReservations.forEach((callback) => callback(true));
                 await settle();
                 expect(held()).toBeUndefined();
+
+                // And it is not asked about for ever
+                const get = vi.spyOn(game.disk, 'get');
+                await vi.advanceTimersByTimeAsync(300_000);
+                expect(get).not.toHaveBeenCalled();
             });
 
             test('a count under way when the character changes writes nothing for the next one', async () => {

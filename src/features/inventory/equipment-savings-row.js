@@ -102,7 +102,7 @@ import {
 import { navigateToMarketplace } from '../../utils/marketplace-tabs.js';
 import { createCardClaims, holdNote } from '../../utils/equipment-savings-claims.js';
 import {
-    cardOwner,
+    cardClaimants,
     lockedAlternatives,
     lockedRow,
     lockCard,
@@ -3240,6 +3240,8 @@ function costTarget(key, target, coins, perDay) {
 
     return {
         key,
+        // Its own claim on the bag and those its bill is not counted against, for the bill and the tabs it opens
+        claimants: cardClaimants(key, Object.keys(state.targets)),
         itemHrid,
         name: nameOf(itemHrid),
         enhancementLevel,
@@ -4484,7 +4486,7 @@ function missingMatsButton(target, label = 'Missing Mats Marketplace') {
         try {
             await open(target.recipe.actionHrid, 1, {
                 upgradeItemLevel: upgradeBaseLevel || 0,
-                claimedBy: cardOwner(target.key),
+                claimedBy: target.claimants,
                 ...(upgradeBaseAcquisition ? { upgradeBaseAcquisition } : {}),
             });
         } catch (error) {
@@ -4730,7 +4732,7 @@ function mirrorBillButton(target, label = 'Missing Mats Marketplace') {
             const opened = await open(build.bill, {
                 ownedInputs: build.ownedInputs,
                 enhancing: build.itemHrid,
-                claimedBy: cardOwner(target.key),
+                claimedBy: target.claimants,
             });
             if (opened === false) button.textContent = 'Could not open the marketplace';
         } catch (error) {

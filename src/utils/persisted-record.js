@@ -1536,6 +1536,8 @@ function createThreeWayRecord({ merge, threeWay, ...options }) {
             under: !waiting ? null : sameView ? waiting.under : waiting,
         });
     };
+    /** Whether an edit made here has yet to reach storage: waiting, or refused and not yet carried by a later write */
+    record.waiting = () => unlanded.has(keyNow());
     record.flushed = async () => {
         const [, landed] = await Promise.all([flushed(), lastLanding]);
         return landed;

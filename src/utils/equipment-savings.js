@@ -614,6 +614,11 @@ export async function storedSavingsTargets() {
     return probe.found ? migrateSavingsTargets(probe.value?.targets) : {};
 }
 
+/** @returns {boolean} Whether an edit made to the list in this tab has not reached storage yet */
+export function savingsSaveWaiting() {
+    return savings.waiting();
+}
+
 /** @returns {string|null} The character on screen now */
 function currentWho() {
     return dataManager.getCurrentCharacterId() || null;

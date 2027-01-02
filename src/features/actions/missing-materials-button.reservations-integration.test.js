@@ -306,13 +306,13 @@ describe('a bill a locked Equipment Watch card already claims', () => {
         'a list': () =>
             missingMaterials.openMaterialsList(lines, {
                 ownedInputs: [{ itemHrid: SWORD, enhancementLevel: 12, sourceLocation: BAG, count: 1 }],
-                claimedBy: CARD,
+                claimedBy: [CARD],
             }),
         'a craft': () => {
             state.actionMaterials = [
                 { itemHrid: MIRROR, itemName: 'Mirror', required: 1, missing: 1, isTradeable: true },
             ];
-            return missingMaterials.openMissingMaterials(ACTION, 1, { claimedBy: CARD });
+            return missingMaterials.openMissingMaterials(ACTION, 1, { claimedBy: [CARD] });
         },
     };
 

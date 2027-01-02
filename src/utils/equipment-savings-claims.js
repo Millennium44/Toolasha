@@ -17,7 +17,7 @@
 import config from '../core/config.js';
 import connectionState from '../core/connection-state.js';
 import dataManager from '../core/data-manager.js';
-import { storedSavingsTargets } from './equipment-savings.js';
+import { savingsSaveWaiting, storedSavingsTargets } from './equipment-savings.js';
 import { CARD_OWNERS, cardOwner, copiesHeld, craftBill, ownCopy, routePinOf } from './equipment-savings-lock.js';
 import { styleGameButton } from './game-look.js';
 import { MIRROR_ITEM_HRID } from './mirror-route.js';
@@ -30,6 +30,7 @@ import {
     reservationsEnabled,
     reservationsReadable,
     reserveMany,
+    withDraftClaims,
 } from './inventory-reservations.js';
 
 /** Between two counts asked for by the game's own events; an enhancing run moves its copy on every attempt */
@@ -144,7 +145,8 @@ function stands(held, { lines, label, enhances }) {
  * @param {(characterId: string) => boolean} card.loadedFor - Whether that list is this character's
  * @param {(key: string) => Object} card.cost - One target, costed now
  * @returns {{loaded: Function, recount: Function, moved: Function}} `loaded()` once the list was read back.
- *   `recount(soon)` counts again: at once for a press, after the gap for the game's events. `moved()` is for the bag: only when something a locked card needs did
+ *   `recount(soon)` counts again: at once for a press, after the gap for the game's events. `moved()` is for the bag: only when something a
+ *   locked card needs did
  */
 export function createCardClaims({ targets, loadedFor, cost }) {
     let timer = null;
@@ -174,7 +176,20 @@ export function createCardClaims({ targets, loadedFor, cost }) {
             .sort()
             .join('|');
 
-    /** @returns {Promise<boolean>} False when storage could not be read, and it has to be tried again */
+    /**
+     * Let go of every claim whose card the stored list does not say is locked and unfinished.
+     * @returns {Promise<Object|null>} The stored list; null when it cannot be relied on
+     */
+    async function sweep(gone) {
+        const stored = await storedSavingsTargets();
+        // Nothing stored under cards locked here is a save that has not landed, not a list emptied
+        if (gone() || !stored || (locked().length && !Object.keys(stored).length)) return null;
+        const stays = Object.keys(stored).filter((key) => isLocked(stored[key]) && !reached(stored[key]));
+        await releaseMissing(CARD_OWNERS, stays.map(cardOwner));
+        return stored;
+    }
+
+    /** @returns {Promise<boolean>} False when storage was not read, or not up to date, and it has to be tried again */
     async function count() {
         const character = who();
         const gone = () => who() !== character || !loadedFor(character);
@@ -183,86 +198,87 @@ export function createCardClaims({ targets, loadedFor, cost }) {
         const rows = bagRows();
         if (!rows.length) return true;
         lastRun = Date.now();
-
         const on = reservationsEnabled();
         hadLocked = locked().length > 0;
-        const live = [];
-        const plans = [];
-        const needs = new Set();
-        for (const [key, target] of locked()) {
-            needs.add(target.itemHrid);
-            if (reached(target)) continue;
-            live.push(key);
-            if (!on) continue;
-            // One card a task: costing a long list in one go freezes the page
-            await new Promise((resolve) => setTimeout(resolve, 0));
-            if (gone()) return true;
-            if (!isLocked(targets()[key])) continue;
-            try {
-                const costed = cost(key);
-                const plan = claimLines(costed);
-                const label = `${costed.name}${costed.enhancementLevel ? ` +${costed.enhancementLevel}` : ''}`;
-                plans.push({ key, ownerId: cardOwner(key), label: `${label} (Equipment Watch)`, plan });
-                const got = costed.upgradeBaseAcquisition;
-                const parts = Object.keys({ ...got?.inputCrafts, ...got?.baseCrafts });
-                for (const hrid of [costed.recipe?.upgradeItemHrid, ...parts]) needs.add(hrid);
-                for (const line of plan?.lines || []) needs.add(line.itemHrid);
-            } catch (error) {
-                console.error('[EquipmentSavings] Counting what a locked card needs failed:', error);
-            }
-        }
-        watched = needs;
-        seen = stampOf(rows);
 
         await ensureReservationsLoaded();
         if (gone()) return true;
         if (!reservationsReadable()) return false;
-        const ledger = allReservations();
+        const live = locked().filter(([, target]) => !reached(target));
+        const owners = new Set(live.map(([key]) => cardOwner(key)));
+        const sweepFor = `${character}|${[...owners].join('|')}`;
+        const orphaned = on
+            ? Object.keys(allReservations()).some((id) => id.startsWith(CARD_OWNERS) && !owners.has(id))
+            : sweepFor !== swept;
+        // First, so that no card is counted against a claim that is on its way out
+        if (orphaned) {
+            const stored = await sweep(gone);
+            if (gone()) return true;
+            if (!stored) return false;
+        }
+        swept = on ? null : sweepFor;
+        const needs = new Set(locked().map(([, target]) => target.itemHrid));
+        watched = needs;
+        seen = stampOf(rows);
+        if (!on) return true;
+
+        // In list order, each card against the claims of the ones before it as they come out of this count
+        const settled = new Map();
+        const taken = new Map();
         const changed = [];
         const same = [];
-        const taken = new Map();
-        for (const { key, ownerId, label, plan } of plans) {
-            const held = ledger[ownerId];
-            if (!plan) {
-                if (held && Date.now() - Number(held.updatedAt) > RENEW_MS) changed.push({ key, ownerId, ...held });
-                continue;
+        for (const [key] of live) {
+            // One card a task: costing a long list in one go freezes the page
+            await new Promise((resolve) => setTimeout(resolve, 0));
+            if (gone()) return true;
+            if (!isLocked(targets()[key])) continue;
+            const ownerId = cardOwner(key);
+            const held = allReservations()[ownerId];
+            try {
+                const costed = cost(key);
+                const plan = withDraftClaims(settled, () => claimLines(costed));
+                const got = costed.upgradeBaseAcquisition;
+                const parts = Object.keys({ ...got?.inputCrafts, ...got?.baseCrafts });
+                for (const hrid of [costed.recipe?.upgradeItemHrid, ...parts]) needs.add(hrid);
+                for (const line of plan?.lines || held?.lines || []) needs.add(line.itemHrid);
+                if (!plan) {
+                    if (held && Date.now() - Number(held.updatedAt) > RENEW_MS) changed.push({ key, ownerId, ...held });
+                    continue;
+                }
+                // One copy is one card's: the first on the list has it, and the next claims the rest of its bill
+                const lines = merged(
+                    plan.lines.filter((line) => {
+                        if (!line.copy) return true;
+                        const copy = `${line.itemHrid}@${line.enhancementLevel}`;
+                        const used = taken.get(copy) || 0;
+                        if (used >= copiesHeld(line.itemHrid, line.enhancementLevel)) return false;
+                        taken.set(copy, used + 1);
+                        return true;
+                    })
+                );
+                const name = `${costed.name}${costed.enhancementLevel ? ` +${costed.enhancementLevel}` : ''}`;
+                const { actions, enhances } = plan;
+                const entry = { key, ownerId, label: `${name} (Equipment Watch)`, lines, actions, enhances };
+                settled.set(ownerId, entry);
+                if (stands(held, entry)) same.push({ ownerId, actions, actionsOnly: true });
+                else if (held || lines.length) changed.push(entry);
+            } catch (error) {
+                console.error('[EquipmentSavings] Counting what a locked card needs failed:', error);
             }
-            // One copy is one card's: the first on the list has it, and the next claims the rest of its bill
-            const lines = plan.lines.filter((line) => {
-                if (!line.copy) return true;
-                const copy = `${line.itemHrid}@${line.enhancementLevel}`;
-                const used = taken.get(copy) || 0;
-                if (used >= copiesHeld(line.itemHrid, line.enhancementLevel)) return false;
-                taken.set(copy, used + 1);
-                return true;
-            });
-            const entry = { key, ownerId, label, lines: merged(lines), actions: plan.actions, enhances: plan.enhances };
-            if (stands(held, entry)) same.push({ ownerId, actions: plan.actions, actionsOnly: true });
-            else if (held || entry.lines.length) changed.push(entry);
         }
+        seen = stampOf(rows);
 
-        const owners = new Set(live.map(cardOwner));
-        const sweep = `${character}|${[...owners].join('|')}`;
-        const orphaned = on
-            ? Object.keys(ledger).some((id) => id.startsWith(CARD_OWNERS) && !owners.has(id))
-            : sweep !== swept;
         let claims = [];
-        if (changed.length || orphaned) {
-            const stored = await storedSavingsTargets();
+        if (changed.length) {
+            const stored = await sweep(gone);
             if (gone()) return true;
-            // Nothing stored under cards locked here is a save that has not landed, not a list emptied
-            if (!stored || (live.length && !Object.keys(stored).length)) return false;
-            const stays = Object.entries(stored).filter(([, target]) => isLocked(target) && !reached(target));
-            await releaseMissing(
-                CARD_OWNERS,
-                stays.map(([key]) => cardOwner(key))
-            );
-            if (gone()) return true;
-            swept = on ? null : sweep;
+            if (!stored) return false;
             claims = changed.filter(({ key }) => isLocked(stored[key]) && isLocked(targets()[key]));
         }
-        if (on) await reserveMany([...claims, ...same], { abandoned: gone });
-        return true;
+        await reserveMany([...claims, ...same], { abandoned: gone });
+        // A lock this tab has yet to save is claimed for once it is; one another tab took away is not waited for
+        const left = changed.some(({ key }) => isLocked(targets()[key]) && !claims.some((claim) => claim.key === key));
+        return !(left && savingsSaveWaiting());
     }
 
     async function run() {

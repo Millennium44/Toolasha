@@ -162,12 +162,18 @@ let storedMaterialList = null;
 const NO_CREDIT = Object.freeze({ openFilled: 0, addBack: 0 });
 /** The level the open bill's upgrade item is wanted at, kept so live updates do not lose it */
 let storedUpgradeBaseAcquisition = null;
-/** The locked Equipment Watch card the open bill is for: while its own claim stands, the tabs make none beside it */
+/**
+ * The locked Equipment Watch card the open bill is for, then the cards whose claims it is not counted against: while
+ * the first one's claim stands, the tabs make none beside it
+ */
 let storedClaimedBy = null;
+
+/** Whether the card behind the open bill holds its materials itself */
+const cardHoldsBill = () => Boolean(storedClaimedBy && allReservations()[storedClaimedBy[0]]);
 
 /** Who the open craft's bill is counted for: the tabs, and the card behind them */
 function billOwners(claimedBy = storedClaimedBy) {
-    return claimedBy ? [RESERVATION_OWNER, claimedBy] : RESERVATION_OWNER;
+    return claimedBy ? [RESERVATION_OWNER, ...claimedBy] : RESERVATION_OWNER;
 }
 let storedUpgradeItemLevel = 0; // null: the panel's upgrade slot was empty
 let storedLoadoutId = null; // the panel's Loadout pick the open craft bill was counted with
@@ -1634,7 +1640,7 @@ async function handleMissingMaterialsClick(
  */
 async function claimOpenBill(materials) {
     // One bill, one claim: the card's, which outlives the tabs
-    if (storedClaimedBy && allReservations()[storedClaimedBy]) return release(RESERVATION_OWNER);
+    if (cardHoldsBill()) return release(RESERVATION_OWNER);
     return reserve(
         RESERVATION_OWNER,
         (materials || []).flatMap((material) => {
@@ -3291,7 +3297,7 @@ function setupInventoryListener() {
         // would reserve again and recursively trigger this same notification.
         const validateBase = () => {
             // The card claimed after the tabs did; a release with nothing held is not a change
-            if (storedClaimedBy && allReservations()[storedClaimedBy]) release(RESERVATION_OWNER);
+            if (cardHoldsBill()) release(RESERVATION_OWNER);
             if (storedMaterialList?.ownedInputs?.length) {
                 if (listMaterials(storedMaterialList).some((line) => line.acquisitionUnavailable))
                     handleMarketplaceCleanup();
@@ -3633,7 +3639,7 @@ function listMaterials(context) {
     const ownerId = context.ownerId || RESERVATION_OWNER;
     // The goals this bill is shopping for: their claims are this bill's own materials
     const goalOwners = (context.rooms || []).flatMap((room) => goalPlanner()?.houseClaimOwners?.(room) || []);
-    const sameBill = [...goalOwners, context.claimedBy].filter(Boolean);
+    const sameBill = [...goalOwners, ...(context.claimedBy || [])];
     const notAgainst = sameBill.length ? [ownerId, ...sameBill] : ownerId;
     const { enhancing } = context;
     const ownedMaterials = [];
@@ -3903,7 +3909,7 @@ function assertOwnedListAvailable(materials) {
  * @param {() => Array<Object>|null} [options.recount] - The lines as of now, for a caller whose need moves with the
  *   queue or its own plan: asked at every update, so what a queued craft delivers is not counted off twice. A stack
  *   newly short gets a tab; null keeps the last count
- * @param {string|null} [options.claimedBy] - As {@link openMissingMaterials}'s
+ * @param {Array<string>|null} [options.claimedBy] - As {@link openMissingMaterials}'s
  * @param {Array<string>} [options.rooms] - The house rooms the bill is for: their goals' claims are not either
  * @returns {Promise<boolean>} Whether the marketplace opened and the tabs were drawn
  */
@@ -4053,8 +4059,9 @@ export function openBillOwner() {
  *   is wanted at. A refinement that retains enhancement is made FROM a base already at the
  *   output's level, so a caller saving towards a ★+12 needs the +12 listing rather than the
  *   +0 one. Defaults to 0, which is every action panel and every plain craft — unchanged.
- * @param {string|null} [options.claimedBy] - The reservation owner of a caller that claims this same bill for
- *   longer than the tabs are up: its claim is not counted against the bill, and while it stands the tabs make none
+ * @param {Array<string>|null} [options.claimedBy] - First the reservation owner of a caller that claims this same bill
+ *   for longer than the tabs are up: while its claim stands the tabs make none. Neither its claim nor those of the
+ *   owners after it are counted against the bill
  * @returns {Promise<void>}
  */
 export async function openMissingMaterials(

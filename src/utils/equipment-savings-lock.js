@@ -41,6 +41,15 @@ export const CARD_OWNERS = 'equipmentWatch:';
  */
 export const cardOwner = (key) => `${CARD_OWNERS}${key}`;
 
+/**
+ * Whose claims a card's own bill is not counted against: its own, and those of the cards after it on the list. Each
+ * card has what the ones before it leave. Were two to count each other's, each would move the other's at every count.
+ * @param {string} key - The target's key
+ * @param {Array<string>} keys - Every key, in list order
+ * @returns {Array<string>} Its own owner id first
+ */
+export const cardClaimants = (key, keys) => [key, ...keys.slice(keys.indexOf(key) + 1)].map(cardOwner);
+
 /** Short names, for the table and the chip */
 export const ROUTE_LABELS = {
     buy: 'Buy',
@@ -577,8 +586,8 @@ export function craftBill(target) {
             1,
             !config.getSetting('actions_missingMaterialsButton_ignoreQueue'),
             {
-                // Its own claim is for this bill; another card's is not
-                ownerId: [BILL_OWNER, cardOwner(target.key)],
+                // Its own claim is for this bill; that of a card before it on the list is not
+                ownerId: [BILL_OWNER, ...target.claimants],
                 upgradeItemLevel: target.upgradeBaseLevel || 0,
                 upgradeBaseAcquisition: target.upgradeBaseAcquisition || null,
                 loadoutId: null,

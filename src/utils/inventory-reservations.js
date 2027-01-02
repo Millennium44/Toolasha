@@ -565,6 +565,26 @@ let loading = null;
  */
 const claimActions = new Map();
 
+/** Claims read in place of the ledger's while {@link withDraftClaims} runs: owner to its entry, null for none */
+let drafts = null;
+
+/**
+ * Read the ledger as it would be with these claims in it, for a consumer that settles several owners, each against
+ * the ones before, and writes them once. Nothing is stored and nobody is told.
+ * @param {Map<string, {lines: Array<Object>, label?: string, enhances?: string|null, actions?: Array<string>}>} claims
+ * @param {() => *} read - Synchronous; every reader it calls sees the claims
+ * @returns {*} What `read` returned
+ */
+export function withDraftClaims(claims, read) {
+    const outer = drafts;
+    drafts = claims;
+    try {
+        return read();
+    } finally {
+        drafts = outer;
+    }
+}
+
 /** Owner ids that spell out the items their plan makes: `<prefix><itemHrid>[+<itemHrid>...]` */
 const PLAN_OWNER_PREFIXES = ['craftingPlan:', 'taskWalk:', 'equipmentWatch:'];
 
@@ -579,7 +599,8 @@ const isCard = (ownerId) => typeof ownerId === 'string' && ownerId.startsWith('e
  * @returns {boolean}
  */
 function worksOn(ownerId, actionHrids) {
-    const actions = claimActions.get(ownerId);
+    const drafted = drafts?.get(ownerId)?.actions;
+    const actions = drafted ? new Set(drafted) : claimActions.get(ownerId);
     if (actions && actionHrids.some((hrid) => actions.has(hrid))) return true;
     const prefix = PLAN_OWNER_PREFIXES.find((start) => ownerId.startsWith(start));
     if (!prefix) return false;
@@ -811,7 +832,8 @@ async function ensureLoaded() {
 export function allReservations() {
     if (!reservationsEnabled()) return {};
     claim();
-    return ownersOnly(record.get());
+    const held = ownersOnly(record.get());
+    return drafts ? { ...held, ...Object.fromEntries(drafts) } : held;
 }
 
 /**
