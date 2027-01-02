@@ -1364,6 +1364,20 @@ describe('routes that start from another copy', () => {
             expect(watch().lock.crafted).toBe(true);
         });
 
+        test('Crafts: last only still crafts a locked base nobody sells, beside a listed higher copy', () => {
+            card().querySelector('[data-target-route] button, button[data-target-route]').click();
+            expect(watch()).toMatchObject({ inForce: true, lock: { crafted: true, level: 0 } });
+            game.prices[BASE + ':0'] = { ask: 60 * M, bid: 60 * M, askEstimated: true };
+            game.prices[BASE + ':1'] = { ask: 1 * M, bid: 1 * M };
+
+            card().querySelector('[data-craft-depth]').click();
+            card().querySelector('[data-craft-depth]').click();
+
+            expect(watch()).toMatchObject({ craftDepth: 'lastOnly', inForce: true, start: { crafted: true } });
+            expect(watch().forcedCrafts).toContain(BASE);
+            expect(card().querySelector('[data-target-route]').textContent).toContain('both from +0');
+        });
+
         test('Crafts: last only buys the base, on a card locked to crafting it', () => {
             const crafts = () => card().querySelector('[data-craft-depth]');
             card().querySelector('[data-target-route] button, button[data-target-route]').click();

@@ -2761,9 +2761,7 @@ function costOf(
         });
     // The routes that start from another copy: their outlay is the upgrade tables' own, and the trade-in this card's
     const { route: way, owned, level, crafted, unheld } = lock || {};
-    // Under `lastOnly` a base locked as crafted is bought instead: the same starting level, got the other way
-    const wantedCrafted = craftDepth === 'lastOnly' && crafted ? false : crafted;
-    const wanted = lock ? { route: way, owned, level, crafted: wantedCrafted, unheld } : null;
+    const wanted = lock ? { route: way, owned, level, crafted, unheld } : null;
     const start = { ...lowerStartsOf(itemHrid, enhancementLevel, worn, noSell, wanted, craftDepth) };
     const addStart = (id, quote, extra) => {
         const copy = quote.copy && { itemHrid: quote.copy.itemHrid, level: quote.copy.level };
