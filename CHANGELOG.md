@@ -6,6 +6,13 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Equipment Watch: tools, and how much to craft
+
+- **Tools** can be picked in Edit mode, in a folded group under Belt.
+- A **Crafts** button on each craft target chooses what you make yourself: _cheapest_ as before, _no processing_ (buy
+  the lumber, cheese and fabric) or _last only_ (buy every part and do just the final craft). Costs, steps and the
+  shopping list follow it.
+
 ### XP earned in the Loot & XP Log and on alchemy
 
 - Each run in the Loot & XP Log now shows its total XP and XP per hour, with each skill on hover. Runs under 10 minutes show the total only.
