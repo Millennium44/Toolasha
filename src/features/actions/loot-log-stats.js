@@ -41,7 +41,7 @@ import expectedValueCalculator from '../market/expected-value-calculator.js';
 import lootLogHistory from './loot-log-history.js';
 import { resolveCurrencyValue, isCurrencyValueGuessed } from './loot-log-currency.js';
 import { describeChestValue, markedPair, sideMinimums, valueMark } from '../../utils/chest-value-minimum.js';
-import { getEntryDurationMs, lootEntryIdentity } from './loot-log-analytics.js';
+import { EXCLUDED_XP_SKILL_HRID, getEntryDurationMs, lootEntryIdentity } from './loot-log-analytics.js';
 import {
     reconstructEnhancingRun,
     computeEnhancingSummary,
@@ -313,6 +313,45 @@ function currencySides(baseHrid) {
 }
 
 /**
+ * How long a run took as the row's duration and profit rate lines count it: end time minus start time.
+ * @param {Object} logData - Log entry
+ * @returns {number} Seconds, 0 without both times
+ */
+function runSeconds(logData) {
+    if (!logData?.startTime || !logData?.endTime) return 0;
+    return (new Date(logData.endTime) - new Date(logData.startTime)) / 1000;
+}
+
+/**
+ * The XP one run gave. Total Level is left out, as it repeats the other skills.
+ * @param {Object} logData - Log entry (`xpGains` is `{skillHrid: amount}`)
+ * @returns {{total: number, perHour: number|null, skills: Array}|null} Null when the run gave no XP; the rates
+ *   are null for a run too short (or without a duration) to have one
+ */
+function readRunXp(logData) {
+    const gains = Object.entries(logData?.xpGains || {}).filter(
+        ([hrid, amount]) => hrid !== EXCLUDED_XP_SKILL_HRID && amount > 0
+    );
+    if (!gains.length) return null;
+    const seconds = runSeconds(logData);
+    const rate = (amount) => (seconds >= MIN_DAILY_EXTRAPOLATION_SECONDS ? (amount * 3600) / seconds : null);
+    const total = gains.reduce((sum, [, amount]) => sum + amount, 0);
+    return {
+        total,
+        perHour: rate(total),
+        skills: gains
+            .sort(([, a], [, b]) => b - a)
+            .map(([skillHrid, amount]) => ({ skillHrid, amount, perHour: rate(amount) })),
+    };
+}
+
+/** "6.0M total, 807K/hr", or the amount alone where there is no rate */
+function describeXp(amount, perHour, noun = ' total') {
+    const rate = perHour === null ? '' : `, ${formatLargeNumber(Math.round(perHour), 1)}/hr`;
+    return `${formatLargeNumber(Math.round(amount), 1)}${noun}${rate}`;
+}
+
+/**
  * Loot log entries as CSV rows, one per item per session.
  *
  * Pure: the pricing and naming come in as functions, so the arithmetic can be
@@ -418,6 +457,8 @@ export function buildLootLogSummaryText(logData, { itemInfo, actionName, profit 
     if (profit) {
         lines.push(`Profit: ${shownProfit(profit, { shared: true }).text}`);
     }
+    const xp = readRunXp(logData);
+    if (xp) lines.push(`XP: ${describeXp(xp.total, xp.perHour)}`);
 
     return lines.join('\n');
 }
@@ -1032,6 +1073,7 @@ class LootLogStats {
         // is off, return before stamping so turning it on later re-processes.
         if (isEnhancing && !config.getSetting('lootLogEnhancingCost')) {
             this.clearRowOverlays(lootElem);
+            this.injectXpOnly(secondDiv, logData);
             return;
         }
 
@@ -1039,7 +1081,7 @@ class LootLogStats {
         // ongoing entries keep updating (endTime/actionCount grow) and must be refreshed
         // What the run used can change on its own: the fight history arriving, or another tea slotted
         const used = isEnhancing ? '' : JSON.stringify(this.runningUsage(logData));
-        const stamp = `${logData.endTime || ''}|${logData.actionCount || 0}|${used}`;
+        const stamp = `${logData.endTime || ''}|${logData.actionCount || 0}|${readRunXp(logData)?.total || 0}|${used}`;
         if (lootElem.dataset.mwiLootLogStamp === stamp) return;
         // A new run at the top moves every entry one row down, and the game reuses the rows: what the row showed
         // for another entry goes, whichever kind of entry that was
@@ -1047,6 +1089,7 @@ class LootLogStats {
         lootElem.dataset.mwiLootLogStamp = stamp;
 
         if (isEnhancing) {
+            this.injectXpOnly(secondDiv, logData);
             this.injectEnhancingSummary(secondDiv, logData);
             return;
         }
@@ -2051,6 +2094,44 @@ class LootLogStats {
     }
 
     /**
+     * The XP line of one run, its skills on hover.
+     * @param {Object} logData - Log entry
+     * @returns {HTMLElement|null} Null when the run gave no XP
+     */
+    buildXpLine(logData) {
+        const xp = readRunXp(logData);
+        if (!xp) return null;
+        const line = document.createElement('div');
+        line.className = 'mwi-loot-log-xp';
+        line.style.cssText = `text-align: right; font-weight: bold; color: ${config.COLOR_INFO};`;
+        line.textContent = `XP: ${describeXp(xp.total, xp.perHour)}`;
+        const skillMap = dataManager.getInitClientData()?.skillDetailMap;
+        line.title = xp.skills
+            .map(({ skillHrid, amount, perHour }) => {
+                const name = skillMap?.[skillHrid]?.name || skillHrid.split('/').pop();
+                return `${name}: ${describeXp(amount, perHour, '')}`;
+            })
+            .join('\n');
+        return line;
+    }
+
+    /**
+     * A value block holding only the XP line, for a row with no value figures to sit under.
+     * @param {HTMLElement} targetDiv - Where to append it
+     * @param {Object} logData - Log entry
+     */
+    injectXpOnly(targetDiv, logData) {
+        targetDiv.querySelector('.mwi-loot-log-value')?.remove();
+        const line = this.buildXpLine(logData);
+        if (!line) return;
+        const wrapper = document.createElement('div');
+        wrapper.className = 'mwi-loot-log-value';
+        wrapper.style.cssText = 'float: right; margin-left: 8px;';
+        wrapper.appendChild(line);
+        targetDiv.appendChild(wrapper);
+    }
+
+    /**
      * Inject expandable total value into second div
      * @param {HTMLElement} secondDiv - Second div element
      * @param {Object} logData - Log data object
@@ -2060,7 +2141,12 @@ class LootLogStats {
         const oldValue = secondDiv.querySelector('.mwi-loot-log-value');
         if (oldValue) oldValue.remove();
 
-        if (!logData || !logData.drops) return;
+        if (!logData) return;
+        if (!logData.drops) {
+            this.injectXpOnly(secondDiv, logData);
+            return;
+        }
+        const xpLine = this.buildXpLine(logData);
 
         // Calculate total value
         const total = this.calculateTotalValue(logData.drops);
@@ -2088,6 +2174,7 @@ class LootLogStats {
             if (profit && (profit.askCost || profit.bidCost || profit.unpricedAsk || profit.unpricedBid)) {
                 wrapper.appendChild(this.buildProfitLine(logData, profit));
             }
+            if (xpLine) wrapper.appendChild(xpLine);
             secondDiv.appendChild(wrapper);
             return;
         }
@@ -2125,6 +2212,7 @@ class LootLogStats {
         });
         wrapper.appendChild(chatButton);
         if (profit) wrapper.appendChild(this.buildProfitLine(logData, profit));
+        if (xpLine) wrapper.appendChild(xpLine);
 
         // Actual-vs-expected line — only available for actions with a static drop table
         // (gathering); combat and production have no comparable per-action baseline here.
@@ -2862,10 +2950,7 @@ class LootLogStats {
         if (!logData) return;
 
         // Calculate duration
-        let duration = 0;
-        if (logData.startTime && logData.endTime) {
-            duration = (new Date(logData.endTime) - new Date(logData.startTime)) / 1000;
-        }
+        const duration = runSeconds(logData);
 
         // Calculate average time
         const avgTime = this.calculateAverageTime(logData.startTime, logData.endTime, logData.actionCount);

@@ -1176,7 +1176,7 @@ export const settingsGroups = {
                 label: 'Loot Log Statistics',
                 type: 'checkbox',
                 default: true,
-                help: 'Display total value, average time, profit per hour and per day, and daily output in loot logs',
+                help: 'Display total value, average time, profit per hour and per day, daily output, and XP earned in loot logs',
             },
             lootLogProfitPrices: {
                 id: 'lootLogProfitPrices',
