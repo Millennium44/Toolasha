@@ -385,7 +385,8 @@ export function lockLabel(pin, lock) {
 /** The lock to name: a base locked as crafted reads as bought where the card's Crafts choice now buys it */
 function lockAsCounted(target) {
     const got = target.upgradeBaseAcquisition;
-    const bought = target.inForce && target.craftDepth === 'lastOnly' && got?.kind !== 'craft' && !got?.baseCrafts;
+    const bought =
+        target.inForce && (target.craftDepth || 'cheapest') !== 'cheapest' && got?.kind !== 'craft' && !got?.baseCrafts;
     return bought && target.lock?.crafted ? { ...target.lock, crafted: false } : target.lock;
 }
 

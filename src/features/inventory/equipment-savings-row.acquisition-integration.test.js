@@ -1338,6 +1338,32 @@ describe('routes that start from another copy', () => {
         const asked = (lines) =>
             Object.fromEntries(lines.filter((line) => !line.crafted).map((line) => [line.itemHrid, line.missing]));
 
+        test('Crafts: no processing buys a base dearer to craft from bought parts, and the lock walks on', () => {
+            game.actions = {
+                ...game.actions,
+                '/actions/ingot': {
+                    hrid: '/actions/ingot',
+                    name: 'Ingot',
+                    type: '/action_types/crafting',
+                    category: '/action_categories/cheesesmithing/material',
+                    levelRequirement: { skillHrid: '/skills/crafting', level: 1 },
+                    inputItems: [{ itemHrid: RAW, count: 2 }],
+                    outputItems: [{ itemHrid: INGOT, count: 1 }],
+                },
+            };
+            ingots(9 * M);
+            game.prices[RAW + ':0'] = { ask: 100_000, bid: 100_000 };
+            card().querySelector('[data-target-route] button, button[data-target-route]').click();
+            expect(watch()).toMatchObject({ inForce: true, start: { crafted: true } });
+
+            card().querySelector('[data-craft-depth]').click();
+
+            expect(watch()).toMatchObject({ craftDepth: 'noProcessing', inForce: true, start: { crafted: false } });
+            expect(card().querySelector('[data-route-steps]')).not.toBeNull();
+            expect(card().querySelector('[data-target-route]').textContent).not.toContain('both');
+            expect(watch().lock.crafted).toBe(true);
+        });
+
         test('Crafts: last only buys the base, on a card locked to crafting it', () => {
             const crafts = () => card().querySelector('[data-craft-depth]');
             card().querySelector('[data-target-route] button, button[data-target-route]').click();

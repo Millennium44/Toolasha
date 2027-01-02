@@ -5679,8 +5679,11 @@ export function lowerStartRoutes(
             return { ...lowerQuote(bought, null), owned: true, gross: bought.finish, copy: null, floor: null };
         }
         if (!match && !lock.owned) {
-            const from = lock.crafted ? 'craft' : 'buy';
-            match = routes.find((route) => route.baseAcquisition === from && levelOf(route) === lock.level);
+            const got = (from) =>
+                routes.find((route) => route.baseAcquisition === from && levelOf(route) === lock.level);
+            match = got(lock.crafted ? 'craft' : 'buy');
+            // A crafted base the choice of what to craft leaves dearer than its price is bought at the same level
+            if (!match && lock.crafted && craftDepth !== 'cheapest') match = got('buy');
         }
         if (!match) return null;
         const reason = byHand(match, shopping([match]));

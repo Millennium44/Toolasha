@@ -3144,7 +3144,7 @@ function costEveryTarget() {
 /**
  * The items a craft route still crafts although the card's choice buys them: nobody can sell them to you.
  * @param {string} craftDepth - The choice as counted
- * @param {string|null} route - The route the card is counted along
+ * @param {string|null} route - The route of the method the card is counted along
  * @param {Object|null|undefined} acquisition - The craft's base descriptor, with the crafts its plan makes
  * @returns {string[]} Item hrids
  */
@@ -3250,7 +3250,7 @@ function costTarget(key, target, coins, perDay) {
         upgradeBaseAcquisition,
         // The card's Crafts choice as counted, and what is crafted in spite of it
         craftDepth,
-        forcedCrafts: forcedCrafts(craftDepth, route, upgradeBaseAcquisition),
+        forcedCrafts: forcedCrafts(craftDepth, method?.route ?? route, upgradeBaseAcquisition),
         // What the craft counts for each recipe input ({cost, crafted, units}), for the base, in all, and for what it
         // sells, so the card's lines add up
         inputCosts: inputCosts || {},
