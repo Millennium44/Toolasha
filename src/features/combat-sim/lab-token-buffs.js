@@ -135,6 +135,33 @@ export function readLiveTokenLevels(characterInfo) {
 }
 
 /**
+ * Labyrinth token keys Shykai's `labyrinth` block takes. It applies them in labyrinth sims
+ * only; they are the game's own characterInfo key names.
+ * @type {string[]}
+ */
+const SHYKAI_LABYRINTH_KEYS = [
+    'labyrinthCombatDamageLevel',
+    'labyrinthAttackSpeedLevel',
+    'labyrinthCastSpeedLevel',
+    'labyrinthCriticalRateLevel',
+    'labyrinthExperienceLevel',
+];
+
+/**
+ * The `labyrinth` block for Shykai, from a character's characterInfo.
+ * @param {Object} [characterInfo] - characterData.characterInfo
+ * @returns {Object|null} key → level 1…12, or null when no token is owned
+ */
+export function buildShykaiLabyrinth(characterInfo) {
+    const live = readLiveTokenLevels(characterInfo);
+    const block = {};
+    for (const key of SHYKAI_LABYRINTH_KEYS) {
+        if (live[key] > 0) block[key] = live[key];
+    }
+    return Object.keys(block).length > 0 ? block : null;
+}
+
+/**
  * Keep only the overrides that mean something: a known token, a level in range.
  *
  * A stored map survives game updates that rename or retire a token, so an

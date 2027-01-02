@@ -2815,6 +2815,23 @@ describe('Export', () => {
         expect(JSON.parse(payload['1'])).toEqual({ houseRooms: { '/house_rooms/dojo': 3 } });
     });
 
+    test("carries the own character's Labyrinth shop levels, and nobody else's", async () => {
+        const { editor } = editorWithStrangers();
+        game.buildExport = (dto) => ({ marker: dto.hrid });
+        const levels = { labyrinthCombatDamageLevel: 12, labyrinthCastSpeedLevel: 0, labyrinthCriticalRateLevel: 7 };
+        game.characterData.characterInfo = { ...levels, labyrinthTorchCap: 200 };
+
+        await editor._exportActivePlayer();
+        expect(JSON.parse(writeText.mock.calls[0][0])).not.toHaveProperty('labyrinth');
+
+        editor.resetToSelf();
+        await editor._exportActivePlayer();
+        await editor._exportParty();
+        const own = { labyrinthCombatDamageLevel: 12, labyrinthCriticalRateLevel: 7 };
+        expect(JSON.parse(writeText.mock.calls[1][0]).labyrinth).toEqual(own);
+        expect(JSON.parse(JSON.parse(writeText.mock.calls[2][0])['1']).labyrinth).toEqual(own);
+    });
+
     test('the Export Party button only appears once more than one player is loaded', () => {
         const el = document.createElement('div');
         const editor = new SimEditor({ editorEl: el });

@@ -79,6 +79,7 @@ import {
 import { markToolashaSurface } from '../../utils/surface-marker.js';
 import { MAX_TRIGGERS, triggersForStorage } from './trigger-tuning.js';
 import { applyTriggerRows, rowSignature } from './lab-condition-search.js';
+import { buildShykaiLabyrinth } from './lab-token-buffs.js';
 import { neverFiresReason } from './trigger-checks.js';
 import { BUTTON_LOOK, GAME_COLORS, GAME_FRAME } from '../../utils/game-look.js';
 import { maxEnhancementLevel, maxHouseRoomLevel, maxLevel } from '../../utils/game-maximums.js';
@@ -3251,6 +3252,18 @@ export class SimEditor {
     }
 
     /**
+     * One player's export. The own character's carries their Labyrinth shop levels, which no zone sim reads and so no
+     * DTO holds; another player's are never known.
+     * @private
+     */
+    _exportedPlayer(hrid, dto, name, clientData) {
+        const player = buildShykaiExportPlayer(dto, name, clientData);
+        const own = Boolean(this._selfHrid) && hrid === this._selfHrid;
+        const labyrinth = own ? buildShykaiLabyrinth(dataManager.characterData?.characterInfo) : null;
+        return labyrinth ? { ...player, labyrinth } : player;
+    }
+
+    /**
      * Export the active player's build in the same format "+ Import" accepts,
      * so it can be pasted back in (this session, another character, or a
      * teammate's) and land as an identical build.
@@ -3267,7 +3280,7 @@ export class SimEditor {
         const dto = this.getEditedDTOs()?.[hrid];
         if (!dto) return;
         const name = this._editedPlayerInfo?.find((p) => p.hrid === hrid)?.name || 'Player';
-        const exportObj = buildShykaiExportPlayer(dto, name, this._simClientData());
+        const exportObj = this._exportedPlayer(hrid, dto, name, this._simClientData());
         await this._exportToClipboard(JSON.stringify(exportObj), `Copied ${name}'s build to the clipboard.`);
     }
 
@@ -3294,7 +3307,7 @@ export class SimEditor {
         for (const { hrid, name } of info) {
             const dto = editedDTOs[hrid];
             if (!dto) continue;
-            exportObj[String(slot)] = JSON.stringify(buildShykaiExportPlayer(dto, name, clientData));
+            exportObj[String(slot)] = JSON.stringify(this._exportedPlayer(hrid, dto, name, clientData));
             slot++;
         }
         await this._exportToClipboard(

@@ -7,7 +7,7 @@
 
 import dataManager from '../../core/data-manager.js';
 import storage from '../../core/storage.js';
-import { readLiveTokenLevels } from '../combat-sim/lab-token-buffs.js';
+import { buildShykaiLabyrinth } from '../combat-sim/lab-token-buffs.js';
 import { runningCombatAction } from '../../utils/combat-actions.js';
 import { BATTLE_BRIDGE_KEY, BATTLE_BRIDGE_REQUEST_KEY, battleBridgeKeyFor } from '../../utils/battle-bridge-keys.js';
 import { gmGetValue, gmSetValue } from '../../utils/gm-traffic.js';
@@ -492,33 +492,6 @@ function buildShykaiGuildBuffs(levels) {
         if (level > 0) buffs[buffHrid] = level;
     }
     return Object.keys(buffs).length > 0 ? buffs : null;
-}
-
-/**
- * Labyrinth token keys Shykai's `labyrinth` block takes. It applies them in labyrinth sims
- * only; they are the game's own characterInfo key names.
- * @type {string[]}
- */
-const SHYKAI_LABYRINTH_KEYS = [
-    'labyrinthCombatDamageLevel',
-    'labyrinthAttackSpeedLevel',
-    'labyrinthCastSpeedLevel',
-    'labyrinthCriticalRateLevel',
-    'labyrinthExperienceLevel',
-];
-
-/**
- * The `labyrinth` block for Shykai, from a character's characterInfo.
- * @param {Object} [characterInfo] - characterData.characterInfo
- * @returns {Object|null} key → level 1…12, or null when no token is owned
- */
-function buildShykaiLabyrinth(characterInfo) {
-    const live = readLiveTokenLevels(characterInfo);
-    const block = {};
-    for (const key of SHYKAI_LABYRINTH_KEYS) {
-        if (live[key] > 0) block[key] = live[key];
-    }
-    return Object.keys(block).length > 0 ? block : null;
 }
 
 /**

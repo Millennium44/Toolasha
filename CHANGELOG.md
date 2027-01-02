@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Combat Sim's Export includes your Labyrinth shop upgrades
+
+Export and Export Party now carry your own damage, attack speed, cast speed, crit and experience levels, so others can test your labyrinth setup.
+
 ### Labyrinth Path shows the clear chances it used
 
 Pressing Path now puts the clear chance on every room it checked, so a red Shroud tag shows how low the chance is without pressing Calc first.
