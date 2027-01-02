@@ -957,6 +957,50 @@ describe('the slot layout', () => {
     });
 });
 
+describe('the tool slots', () => {
+    const ALEMBIC = '/items/celestial_alembic';
+    const find = (selector) => equipmentSavingsPanel.panel.querySelectorAll(selector);
+
+    test('fold under the other slots, open while one is watched and take a +10 from the picker', () => {
+        game.details[ALEMBIC] = {
+            name: 'Celestial Alembic',
+            equipmentDetail: { type: '/equipment_types/alchemy_tool' },
+        };
+        game.details['/items/holy_alembic'] = {
+            name: 'Holy Alembic',
+            equipmentDetail: { type: '/equipment_types/alchemy_tool' },
+        };
+        game.equipment.set('/item_locations/alchemy_tool', {
+            itemHrid: '/items/holy_alembic',
+            enhancementLevel: 5,
+        });
+        game.prices[`${ALEMBIC}:10`] = { ask: 900_000_000, bid: 800_000_000 };
+        game.prices['/items/holy_alembic:5'] = { ask: 60_000_000, bid: 50_000_000 };
+        setLocked(false);
+        equipmentSavingsPanel.show();
+
+        // Nothing watched: folded, with no count
+        expect(find('[data-tools-toggle]')[0].getAttribute('aria-expanded')).toBe('false');
+        expect(find('[data-watch-slot="alchemy_tool"]')).toHaveLength(0);
+        find('[data-tools-toggle]')[0].click();
+        find('[data-watch-slot="alchemy_tool"]')[0].click();
+        find(`[data-item-hrid="${ALEMBIC}"]`)[0].click();
+        find('[data-pick-level="10"]')[0].click();
+        find('[data-pick-add]')[0].click();
+
+        expect(isTargeted(ALEMBIC, 10)).toBe(true);
+        expect(find(`[data-remove-target="${ALEMBIC}"]`)).toHaveLength(1);
+        // Sold to pay for it: the worn tool's bid after tax
+        expect(watchedTargets()[0].cost).toBe(900_000_000 - Math.floor(calculatePriceAfterTax(50_000_000)));
+
+        // And the player can still fold it while one is watched
+        find('[data-tools-toggle]')[0].click();
+        expect(find('[data-tools-toggle]')[0].getAttribute('aria-expanded')).toBe('false');
+        expect(find(`[data-remove-target="${ALEMBIC}"]`)).toHaveLength(0);
+        expect(text()).not.toContain(FAILED);
+    });
+});
+
 describe('the item picker', () => {
     test('it opens under the slot that asked for it', () => {
         // Not at the top of the panel: the question is "what goes in this slot",

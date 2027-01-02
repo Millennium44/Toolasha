@@ -212,6 +212,20 @@ const SLOTS = [
     'belt',
 ];
 
+/** The skilling tool slots, folded into one group under the others: ten more rows would bury the gear */
+const TOOL_SLOTS = [
+    'alchemy_tool',
+    'brewing_tool',
+    'cheesesmithing_tool',
+    'cooking_tool',
+    'crafting_tool',
+    'enhancing_tool',
+    'foraging_tool',
+    'milking_tool',
+    'tailoring_tool',
+    'woodcutting_tool',
+];
+
 /** A slot's name as a heading */
 const slotLabel = (slot) => slot.replace(/_/g, ' ').replace(/\b\w/g, (letter) => letter.toUpperCase());
 
@@ -248,6 +262,8 @@ const editing = {
     houseLevel: 0,
     houseCost: '',
     addingHouse: false,
+    // The tool group: null until pressed, which reads as open while a tool is watched. Not saved
+    toolsOpen: null,
 };
 
 /** Whether `state` holds the list as last read back; false while a read is under way and after a reset */
@@ -934,6 +950,7 @@ export function resetEquipmentSavings() {
     editing.houseLevel = 0;
     editing.houseCost = '';
     editing.addingHouse = false;
+    editing.toolsOpen = null;
     state.targets = {};
     state.noSell = false;
     state.marketValue = true;
@@ -4955,6 +4972,55 @@ function slotSection(slot, targets) {
 }
 
 /**
+ * The ten tool slots under one heading that folds: open while a tool is watched, until the player says otherwise.
+ *
+ * @param {Array<Object>} targets - From `watchedTargets`
+ * @returns {HTMLElement}
+ */
+function toolsGroup(targets) {
+    const wrap = document.createElement('div');
+    Object.assign(wrap.style, { display: 'flex', flexDirection: 'column', gap: '3px' });
+
+    const watched = targets.filter((target) => TOOL_SLOTS.includes(slotOf(target.itemHrid))).length;
+    const open = editing.toolsOpen ?? watched > 0;
+    const toggleRow = document.createElement('button');
+    toggleRow.type = 'button';
+    toggleRow.dataset.toolsToggle = 'true';
+    toggleRow.dataset.panelControl = 'equipment-tools-toggle';
+    toggleRow.setAttribute('aria-expanded', String(open));
+    toggleRow.textContent = `${open ? '\u25BE' : '\u25B8'} Tools${watched ? ` (${watched} watched)` : ''}`;
+    Object.assign(toggleRow.style, {
+        background: 'none',
+        border: 'none',
+        color: 'rgba(232, 236, 245, 0.6)',
+        cursor: 'pointer',
+        fontSize: '11px',
+        minHeight: '28px',
+        padding: '3px 0',
+        textAlign: 'left',
+        touchAction: 'manipulation',
+        width: '100%',
+    });
+    toggleRow.addEventListener('click', () => {
+        editing.toolsOpen = !open;
+        // A picker under a slot that is folding away goes with it
+        if (open && TOOL_SLOTS.includes(editing.slot)) {
+            editing.slot = '';
+            editing.itemHrid = '';
+            editing.itemSearch = '';
+            editing.itemReopened = false;
+            editing.itemHighlight = null;
+            editing.enhancementLevel = 0;
+        }
+        equipmentSavingsPanel.render();
+        equipmentSavingsPanel.panel?.querySelector('[data-tools-toggle]')?.focus({ preventScroll: true });
+    });
+    wrap.appendChild(toggleRow);
+    if (open) for (const slot of TOOL_SLOTS) wrap.appendChild(slotSection(slot, targets));
+    return wrap;
+}
+
+/**
  * The invitation on a slot with nothing watched.
  *
  * @param {string} slot - The slot
@@ -5901,11 +5967,13 @@ export const equipmentSavingsPanel = createPanel({
             for (const target of plan.targets) list.appendChild(targetCard(target));
         } else {
             for (const slot of SLOTS) list.appendChild(slotSection(slot, plan.targets));
+            list.appendChild(toolsGroup(plan.targets));
 
             // Anything watched whose slot is not in the list above — a slot the
             // game added, or a piece whose type this does not know. Better an
             // odd section than a target that silently disappears.
-            const stray = plan.targets.filter((target) => !SLOTS.includes(slotOf(target.itemHrid)));
+            const listed = [...SLOTS, ...TOOL_SLOTS];
+            const stray = plan.targets.filter((target) => !listed.includes(slotOf(target.itemHrid)));
             for (const target of stray) list.appendChild(targetCard(target));
         }
 
