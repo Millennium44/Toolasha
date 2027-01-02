@@ -338,4 +338,16 @@ describe('open with only you', () => {
 
         expect(editor.ignoresParty()).toBe(false);
     });
+
+    test.each([{ labMode: true }, { labMode: true, skillingMode: true }])(
+        'the lab editors open with only this character, and no food or drinks: %o',
+        async (options) => {
+            const el = document.createElement('div');
+            const editor = new SimEditor({ editorEl: el, ...options });
+            await editor.initEditor();
+
+            expect(names(editor)).toEqual(['Milkman']);
+            expect(el.querySelector('[data-arrow="consumable-section"]')).toBeNull();
+        }
+    );
 });

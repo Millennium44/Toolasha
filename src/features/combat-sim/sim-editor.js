@@ -229,7 +229,7 @@ export class SimEditor {
     /**
      * @param {Object} options
      * @param {HTMLElement} options.editorEl - Container element the editor renders into
-     * @param {boolean} [options.labMode=false] - When true, filters coffees from consumable picker
+     * @param {boolean} [options.labMode=false] - When true, only this character is loaded, without food and drinks
      * @param {boolean} [options.skillingMode=false] - When true, shows skilling skills/loadouts/token upgrades
      * @param {boolean} [options.soloMode=false] - Initial state of the Solo checkbox (combat mode only)
      * @param {function(): boolean} [options.openWithSelf] - Whether a load brings in only this character (combat only)
@@ -1212,7 +1212,8 @@ export class SimEditor {
      * @param {boolean} [options.reload=false] - This build puts the live character back in place of whatever was
      *   loaded (Fetch, Reset to Party): the owner is told through `onRosterReloaded`. A first load, and the
      *   automatic rebuild when a party member's profile arrives, are not reloads
-     * @param {boolean} [options.party=false] - Load the party whatever "Open with only you" says
+     * @param {boolean} [options.party=false] - Load the party whatever "Open with only you" says; the lab and
+     *   skilling editors load only this character either way
      */
     async initEditor({ restoreLoadout = true, onlyIf = null, reload = false, party = false } = {}) {
         const editorArea = this._editorEl;
@@ -1229,7 +1230,8 @@ export class SimEditor {
         // adopted while the build was out is newer than this build, which must
         // not overwrite it (a party-loadout fetch's resetToParty lands here).
         const scenario = this._scenarioToken;
-        const selfOnly = !party && this.ignoresParty();
+        // A labyrinth run is always solo, and its editor offers no way back to the party
+        const selfOnly = this.labMode || this.skillingMode || (!party && this.ignoresParty());
 
         try {
             const { players, playerInfo, selfHrid, missingMembers, missingMemberIds, profileStatus } =
@@ -3609,7 +3611,8 @@ export class SimEditor {
             html += `<div data-level-warnings>${this._levelWarningsHtml(dto, gameData)}</div>`;
             html += this._renderEquipmentSection(dto, gameData);
             html += this._renderAbilitiesSection(dto, gameData);
-            html += this._renderConsumablesSection(dto, gameData);
+            // The labyrinth allows no food or drink, and its sims drop both; the crates are picked in the Lab's own row
+            if (!this.labMode) html += this._renderConsumablesSection(dto, gameData);
         }
         html += this._renderSkillLevelsSection(dto);
         html += this._renderHouseRoomsSection(dto, gameData);
@@ -4184,9 +4187,6 @@ export class SimEditor {
             const isFoodItem = cat.includes('food');
             const isDrinkItem =
                 (cat.includes('drink') || hrid.includes('coffee')) && item.consumableDetail.cooldownDuration > 0;
-
-            // In lab mode, filter out coffees from drink picker (they come from crate selectors)
-            if (this.labMode && !isFood && (hrid.includes('coffee') || cat.includes('coffee'))) continue;
 
             if (isFood ? isFoodItem : isDrinkItem) {
                 const cType = getConsumableType(hrid);

@@ -10,6 +10,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 Export and Export Party now carry your own damage, attack speed, cast speed, crit and experience levels, so others can test your labyrinth setup.
 
+### Lab Simulator shows only what counts in the labyrinth
+
+It opens with only you instead of your whole party, and no longer lists your food and drinks, which the labyrinth doesn't allow. Crates are still picked at the top, and + Import still tests someone else's build.
+
 ### Labyrinth Path shows the clear chances it used
 
 Pressing Path now puts the clear chance on every room it checked, so a red Shroud tag shows how low the chance is without pressing Calc first.
