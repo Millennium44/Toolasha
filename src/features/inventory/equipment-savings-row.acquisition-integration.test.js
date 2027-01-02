@@ -2406,6 +2406,19 @@ describe('routes that start from another copy', () => {
                 expect(get).not.toHaveBeenCalled();
             });
 
+            test('a card another tab locked another way keeps the claim made for that way', async () => {
+                lockOwn();
+                await settle();
+                expect(held()).toEqual(MATS);
+                // The newer choice is on disk with its claim; this tab is then left with an older one, to buy it
+                const disk = structuredClone(game.disk.get(RECORD));
+                const set = game.disk.set.bind(game.disk);
+                game.disk.set = (key, value) => set(key, key === RECORD ? disk : value);
+                setRoutePin(TARGET, 7, 'buy');
+                await bagMoved();
+                expect(held()).toEqual(MATS);
+            });
+
             test('a count under way when the character changes writes nothing for the next one', async () => {
                 // The next character has the same piece locked, so only who asked tells the two apart
                 game.holding = false;

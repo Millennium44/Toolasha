@@ -138,6 +138,16 @@ function stands(held, { lines, label, enhances }) {
 }
 
 /**
+ * How a target is locked, everything its bill follows from: two that differ have different bills.
+ * @param {Object|undefined} target - A stored target
+ * @returns {string}
+ */
+function lockedAs(target) {
+    const { mode, route, craft, craftDepth, noSell, lock } = target || {};
+    return JSON.stringify([mode, route, craft, craftDepth, Boolean(noSell), lock].map((value) => value ?? null));
+}
+
+/**
  * Keep the claims of the locked cards, whether or not a card is on screen.
  *
  * @param {Object} card - The card module's side
@@ -232,6 +242,7 @@ export function createCardClaims({ targets, loadedFor, cost }) {
             await new Promise((resolve) => setTimeout(resolve, 0));
             if (gone()) return true;
             if (!isLocked(targets()[key])) continue;
+            const as = lockedAs(targets()[key]);
             const ownerId = cardOwner(key);
             const held = allReservations()[ownerId];
             try {
@@ -242,7 +253,8 @@ export function createCardClaims({ targets, loadedFor, cost }) {
                 for (const hrid of [costed.recipe?.upgradeItemHrid, ...parts]) needs.add(hrid);
                 for (const line of plan?.lines || held?.lines || []) needs.add(line.itemHrid);
                 if (!plan) {
-                    if (held && Date.now() - Number(held.updatedAt) > RENEW_MS) changed.push({ key, ownerId, ...held });
+                    if (held && Date.now() - Number(held.updatedAt) > RENEW_MS)
+                        changed.push({ key, as, ownerId, ...held });
                     continue;
                 }
                 // One copy is one card's: the first on the list has it, and the next claims the rest of its bill
@@ -258,7 +270,7 @@ export function createCardClaims({ targets, loadedFor, cost }) {
                 );
                 const name = `${costed.name}${costed.enhancementLevel ? ` +${costed.enhancementLevel}` : ''}`;
                 const { actions, enhances } = plan;
-                const entry = { key, ownerId, label: `${name} (Equipment Watch)`, lines, actions, enhances };
+                const entry = { key, as, ownerId, label: `${name} (Equipment Watch)`, lines, actions, enhances };
                 settled.set(ownerId, entry);
                 if (stands(held, entry)) same.push({ ownerId, actions, actionsOnly: true });
                 else if (held || lines.length) changed.push(entry);
@@ -273,7 +285,14 @@ export function createCardClaims({ targets, loadedFor, cost }) {
             const stored = await sweep(gone);
             if (gone()) return true;
             if (!stored) return false;
-            claims = changed.filter(({ key }) => isLocked(stored[key]) && isLocked(targets()[key]));
+            // Another tab may have locked the card another way: its claim is not replaced by the bill counted here
+            claims = changed.filter(
+                ({ key, as }) =>
+                    isLocked(stored[key]) &&
+                    isLocked(targets()[key]) &&
+                    lockedAs(stored[key]) === as &&
+                    lockedAs(targets()[key]) === as
+            );
         }
         await reserveMany([...claims, ...same], { abandoned: gone });
         // A lock this tab has yet to save is claimed for once it is; one another tab took away is not waited for
